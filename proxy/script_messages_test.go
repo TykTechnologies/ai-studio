@@ -40,7 +40,7 @@ var scriptViews = []struct {
 	complete                 bool
 }{
 	// Plain requests.
-	{"openai", "openai", "/v1/chat/completions", `{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":[{"type":"text","text":"a SECRET"},{"type":"image_url","image_url":{"url":"data:x"}}]},{"role":"assistant","content":"ok"}]}`,
+	{"openai", "openai", "/v1/chat/completions", `{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":[{"type":"text","text":"a SECRET"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}]},{"role":"assistant","content":"ok"}]}`,
 		[]string{"system: s", "user: a SECRET", "assistant: ok"}, true},
 	{"anthropic", "anthropic", "/v1/messages", `{"system":[{"type":"text","text":"SECRET s","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":"a SECRET"},{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA"}}]}]}`,
 		[]string{"system: SECRET s", "user: a SECRET", "user: "}, true},
@@ -151,9 +151,9 @@ var scriptViews = []struct {
 	{"known key under an unknown one", "openai", "/x", `{"KEY":{"content":null},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
 	{"unknown key, null", "openai", "/x", `{"KEY":null,"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
 	{"unknown role", "openai", "/x", `{"messages":[{"role":"KEY","content":"a"}]}`, []string{"user: a"}, false},
-	{"text under an image", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"u","note":"x"}}]}]}`, []string{"user: "}, false},
+	{"text under an image", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x/i","note":"x"}}]}]}`, []string{"user: "}, false},
 	// What clients send with a plain chat.
-	{"openai client", "openai", "/x", `{"tools":[],"tool_choice":"auto","messages":[{"role":"developer","content":"d"},{"role":"assistant","content":"SECRET","refusal":null,"audio":null,"function_call":null,"tool_calls":null,"annotations":[]},{"role":"user","content":[{"type":"text","text":"b"},{"type":"image_url","image_url":{"url":"data:x","detail":"auto"}}]}]}`, []string{"user: d", "assistant: SECRET", "user: b"}, true},
+	{"openai client", "openai", "/x", `{"tools":[],"tool_choice":"auto","messages":[{"role":"developer","content":"d"},{"role":"assistant","content":"SECRET","refusal":null,"audio":null,"function_call":null,"tool_calls":null,"annotations":[]},{"role":"user","content":[{"type":"text","text":"b"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA","detail":"auto"}}]}]}`, []string{"user: d", "assistant: SECRET", "user: b"}, true},
 	{"google settings", "google_ai", "/x", `{"generationConfig":{"temperature":1},"contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, true},
 	{"previous_response_id", requestFilterFormatOpenAIResponses, "/v1/responses", `{"previous_response_id":"r","input":"a"}`, []string{"user: a"}, false},
 	{"conversation", requestFilterFormatOpenAIResponses, "/v1/responses", `{"conversation":"c","input":"a"}`, []string{"user: a"}, false},
@@ -163,11 +163,11 @@ var scriptViews = []struct {
 	{"responses item with a content nobody reads", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"user","content":"a"},{"type":"item_reference","id":"i","content":"b"}]}`, []string{"user: a"}, false},
 	{"responses refusal with a text", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"assistant","content":[{"type":"refusal","refusal":"a","text":"b"}]}]}`, []string{"assistant: a"}, false},
 	{"responses history", requestFilterFormatOpenAIResponses, "/v1/responses", `{"model":"m","instructions":null,"stop":["x"],"metadata":{"a":"b"},"input":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"a","annotations":[],"logprobs":[]}]},{"role":"user","content":[{"type":"input_text","text":"b"},{"type":"input_image","image_url":null,"file_id":"file_1","detail":"high"}]}]}`, []string{"assistant: a", "user: b"}, true},
-	{"responses image", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_image","image_url":"data:x"}]}]}`, []string{"user: a"}, true},
-	{"moderation parts", requestFilterFormatOpenAIInput, "/v1/moderations", `{"input":[{"type":"image_url","image_url":{"url":"u"},"text":"b"},{"type":"text","text":"a"}]}`, []string{"user: a"}, false},
+	{"responses image", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_image","image_url":"data:image/png;base64,AA"}]}]}`, []string{"user: a"}, true},
+	{"moderation parts", requestFilterFormatOpenAIInput, "/v1/moderations", `{"input":[{"type":"image_url","image_url":{"url":"https://x/i"},"text":"b"},{"type":"text","text":"a"}]}`, []string{"user: a"}, false},
 	{"ollama generate context", "ollama", "/api/generate", `{"model":"m","prompt":"a","context":[1,2]}`, []string{"user: a"}, false},
 	{"ollama generate images", "ollama", "/api/generate", `{"model":"m","prompt":"a","images":["AA"]}`, []string{"user: a", "user: AA"}, true},
-	{"google video", "google_ai", "/x", `{"contents":[{"parts":[{"text":"a"},{"fileData":{"mimeType":"video/mp4","fileUri":"u"}}]}]}`, []string{"user: a"}, true},
+	{"google video", "google_ai", "/x", `{"contents":[{"parts":[{"text":"a"},{"fileData":{"mimeType":"video/mp4","fileUri":"gs://b/v"}}]}]}`, []string{"user: a"}, true},
 	{"openai audio", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"text","text":"a"},{"type":"input_audio","input_audio":{"data":"AA","format":"wav"}}]}]}`, []string{"user: a"}, true},
 	{"ollama prompt beside messages", "ollama", "/x", `{"prompt":"b","messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
 	{"token array", "ollama", "/v1/completions", `{"model":"m","prompt":[1,2]}`, nil, false},
@@ -183,6 +183,37 @@ var scriptViews = []struct {
 	{"decision question names", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"input":"SECRET","questions":[{"name":"n","instructions":"i"}]}`, []string{"system: i", "user: SECRET"}, false},
 	{"key of an unknown part", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"text","text":"a","facts":{"b":1}}]}]}`, []string{"user: a"}, false},
 	{"converse model fields", "bedrock", "/x", `{"additionalModelRequestFields":{"a":"b"},"messages":[{"role":"user","content":[{"text":"a"}]}]}`, []string{"user: a"}, false},
+	// An address that holds a document, or may.
+	{"document as an image", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: "}, false},
+	{"document as an image address", "google_ai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":"data:application/pdf;base64,JVBERi0="}]}]}`, []string{"user: "}, false},
+	{"document as an image, upper case", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"DATA:Application/PDF;base64,JVBERi0="}}]}]}`, []string{"user: "}, false},
+	{"document as an image address, upper case", "google_ai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":"DATA:Application/PDF;base64,JVBERi0="}]}]}`, []string{"user: "}, false},
+	{"document as an image, text", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:,hello"}}]}]}`, []string{"user: "}, false},
+	{"document as an image address, text", "google_ai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":"data:,hello"}]}]}`, []string{"user: "}, false},
+	{"document as an image, blank first", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":" data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: "}, false},
+	{"document as an image address, blank first", "google_ai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":" data:application/pdf;base64,JVBERi0="}]}]}`, []string{"user: "}, false},
+	{"document as an image, unknown scheme", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"x:y"}}]}]}`, []string{"user: "}, false},
+	{"document as an image address, unknown scheme", "google_ai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":"x:y"}]}]}`, []string{"user: "}, false},
+	{"document as an input_image", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_image","image_url":"data:application/pdf;base64,JVBERi0="}]}]}`, []string{"user: a"}, false},
+	{"document as an image source", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: "}, false},
+	{"document as a file address", "google_ai", "/x", `{"contents":[{"parts":[{"text":"a"},{"fileData":{"mimeType":"image/png","fileUri":"data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: a"}, false},
+	{"document as image data", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"data:application/pdf;base64,JVBERi0="}}]}]}`, []string{"user: "}, false},
+	{"image address", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"HTTPS://x/i.png"}},{"type":"text","text":"a"}]}]}`, []string{"user: a"}, true},
+	// Settings that hold objects.
+	{"responses settings", requestFilterFormatOpenAIResponses, "/v1/responses", `{"text":{"verbosity":"low","format":{"type":"text"}},"reasoning":{"effort":"low","summary":"auto"},"tool_choice":{"type":"function","name":"f"},"input":"a"}`, []string{"user: a"}, true},
+	{"responses schema", requestFilterFormatOpenAIResponses, "/v1/responses", `{"text":{"format":{"type":"json_schema","name":"n","description":"d","schema":{"type":"object"}}},"input":"a"}`, []string{"user: a"}, false},
+	{"anthropic settings", "anthropic", "/v1/messages", `{"output_config":{"effort":"low"},"thinking":{"type":"enabled","budget_tokens":1024},"tool_choice":{"type":"tool","name":"f"},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, true},
+	{"anthropic schema", "anthropic", "/v1/messages", `{"output_config":{"format":{"type":"json_schema","schema":{"description":"d"}}},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"openai settings", "openai", "/x", `{"audio":{"voice":"v","format":"wav"},"modalities":["text"],"stream_options":{"include_usage":true},"tool_choice":{"type":"function","function":{"name":"f"}},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, true},
+	{"google speech", "google_ai", "/x", `{"generationConfig":{"speechConfig":{"voiceConfig":{"prebuiltVoiceConfig":{"voiceName":"v"}}}},"safetySettings":[{"category":"c","threshold":"t"}],"contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, true},
+	{"converse settings", "bedrock", "/model/m/converse", `{"guardrailConfig":{"guardrailIdentifier":"g","guardrailVersion":"1","trace":"enabled"},"requestMetadata":{"k":"v"},"inferenceConfig":{"stopSequences":["x"]},"messages":[{"role":"user","content":[{"text":"a"}]}]}`, []string{"user: a"}, true},
+	{"converse schema", "bedrock", "/model/m/converse", `{"outputConfig":{"textFormat":{"type":"json_schema","structure":{"jsonSchema":{"schema":"{}","name":"n","description":"d"}}}},"messages":[{"role":"user","content":[{"text":"a"}]}]}`, []string{"user: a"}, false},
+	// Shapes the gateway has no list of.
+	{"vertex predict", "vertex", "/x:predict", `{"instances":[{"prompt":"SECRET"}],"parameters":{"sampleCount":1}}`, []string{"user: SECRET"}, false},
+	{"google countTokens", "google_ai", "/v1beta/models/m:countTokens", `{"generateContentRequest":{"model":"m","contents":[{"parts":[{"text":"SECRET"}]}]}}`, []string{"user: m", "user: SECRET"}, false},
+	{"google batch embeddings", "google_ai", "/v1beta/models/m:batchEmbedContents", `{"requests":[{"content":{"parts":[{"text":"SECRET"}]}}]}`, []string{"user: SECRET"}, false},
+	{"bedrock cohere chat", "bedrock", "/model/m/invoke", `{"message":"SECRET","chat_history":[{"role":"USER","message":"b"}]}`, []string{"user: SECRET", "user: USER", "user: b"}, false},
+	{"bedrock cohere embeddings", "bedrock", "/model/m/invoke", `{"texts":["SECRET"],"input_type":"search_query"}`, []string{"user: SECRET", "user: search_query"}, false},
 	// Bodies that can't be read.
 	{"not JSON", "google_ai", "/x", `{"contents":[]} x`, nil, false},
 	{"empty", "openai", "/x", ``, nil, false},
@@ -224,12 +255,16 @@ var notShown = []struct {
 	path   *regexp.Regexp
 	reason string
 }{
-	{regexp.MustCompile(`^/(model|user|metadata|stop|anthropic_version)(/|$)`), "names, metadata and stop sequences: no part of the prompt"},
-	{regexp.MustCompile(`^/(generationConfig|textGenerationConfig|parameters|options)/MARK$`), "a switch or number the gateway doesn't know, by a name"},
-	{regexp.MustCompile(`^/(tool_choice|response_format/type|format)$`), "a keyword; the vendor refuses any other"},
-	{regexp.MustCompile(`^/response_format/MARK$`), "null only"},
+	{regexp.MustCompile(`^/(model|user|metadata|requestMetadata|anthropic_version)(/|$)`), "names and metadata: no part of the prompt"},
+	{regexp.MustCompile(`^/(stop(/\d+)?|inferenceConfig/stopSequences/\d+)$`), "where the answer ends, not shown to the model"},
+	{regexp.MustCompile(`^/(tool_choice|response_format/type|format|modalities/\d+|text/verbosity|text/format/type|reasoning/(effort|summary)|output_config/effort|output_config/format/type|thinking/type|audio/format|safetySettings/\d+/(category|threshold)|outputConfig/textFormat/type|guardrailConfig/trace)$`),
+		"a keyword; the vendor refuses any other"},
+	{regexp.MustCompile(`^/tool_choice/(type|name|function/name)$|^/audio/voice$|/voiceName$|^/guardrailConfig/guardrail(Identifier|Version)$`), "the name or id of a tool, a voice or a guardrail"},
+	{regexp.MustCompile(`^/(generationConfig|textGenerationConfig|inferenceConfig|guardrailConfig|outputConfig|options|stream_options|text|reasoning|thinking|output_config|audio|tool_choice|safetySettings)/(.+/)?MARK( text)?$`),
+		"a setting the gateway doesn't know, inside one it knows; the vendor defines them, and raw_input has it"},
+	{regexp.MustCompile(`^/(parameters|response_format)/MARK$`), "a number, a switch or null: a text there makes the view incomplete"},
 	{regexp.MustCompile(`^/input/\d+/id$`), "an id"},
-	{regexp.MustCompile(`/(data|bytes|url|image_url|file_id|fileUri)$`), "an image, audio or video"},
+	{regexp.MustCompile(`/(data|bytes|file_id)$`), "an image, audio or video"},
 }
 
 // Whatever is put into a request, scripts are shown it or are told that they
@@ -276,9 +311,13 @@ func TestScriptMessages_CompleteHidesNothing(t *testing.T) {
 					put(path+"/"+strconv.Itoa(i), e, func(e any) { v[i] = e }, without)
 				}
 			case map[string]any:
-				for _, e := range []any{"", nil, 0, false, map[string]any{}, []any{}, map[string]any{"content": nil}} {
+				for _, e := range []any{mark, "", nil, 0, false, map[string]any{}, []any{}, map[string]any{"content": nil}} {
 					v[mark] = e
-					check(path + "/" + mark)
+					if place := path + "/" + mark; e == mark {
+						check(place + " text")
+					} else {
+						check(place)
+					}
 				}
 				delete(v, mark)
 				for _, k := range slices.Sorted(maps.Keys(v)) {

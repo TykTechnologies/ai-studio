@@ -425,18 +425,28 @@ func promptFields(format, shape string, doc *segments.Doc) map[string]json.RawMe
 					return false
 				}
 			}
-		case "response_format": // a type, or what the answer must match
-			for k, e := range object {
-				if k != "type" && e != nil {
-					return false
-				}
-			}
+		case "response_format":
+			return onlyType(object) && !hasSchema(v)
+		case "text", "output_config": // the Responses API's and Anthropic's
+			answer, _ := object["format"].(map[string]any)
+			return onlyType(answer) && !hasSchema(v)
 		case "context_management":
 			return knownContextManagement(v)
 		}
 		return !hasSchema(v)
 	})
 	return fields
+}
+
+// onlyType reports that the format of an answer is a type, and not what the
+// answer must match.
+func onlyType(format map[string]any) bool {
+	for k, e := range format {
+		if k != "type" && e != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // contextManagementValue are the texts of an Anthropic context_management that
@@ -501,15 +511,19 @@ var (
 	responsesText   = regexp.MustCompile(`^/(instructions|input|input/\d+/content(/\d+/text)?)$`)
 	openAIInputText = regexp.MustCompile(`^/(input|prompt|suffix)(/\d+)?$`)
 	mediaMIME       = regexp.MustCompile(`^(image|audio|video)/[\w.+-]+$`)
+	// mediaAddress is where media is: elsewhere, or in the address itself, which
+	// then says what it is. Some vendors read a PDF that is sent as an image.
+	mediaAddress = regexp.MustCompile(`(?i)^((https?|gs|s3)://|data:(image|audio|video)/[\w.+-]+[;,])`)
 )
 
 // The strings of knownMembers that are not a list of keywords.
 const (
-	isText  = "text"  // text for the model: a script must have been shown it
-	isEmpty = ""      // seen only when it holds nothing
-	isMIME  = "mime"  // an image's, audio's or video's type
-	isMedia = "media" // the image, audio or video, or its address
-	isID    = "id"
+	isText    = "text"  // text for the model: a script must have been shown it
+	isEmpty   = ""      // seen only when it holds nothing
+	isMIME    = "mime"  // an image's, audio's or video's type
+	isMedia   = "media" // the image, audio or video, or its id: no address
+	isAddress = "address"
+	isID      = "id"
 )
 
 const (
@@ -538,13 +552,13 @@ var knownMembers = map[string]string{
 	"part/annotations": isEmpty, "part/citations": isEmpty, "part/logprobs": isEmpty,
 	"part/cache_control": isEmpty, "part/cache_control/type": "ephemeral", "part/cache_control/ttl": "5m|1h",
 	"part/cachePoint/type": "default", "part/cachePoint/ttl": "5m|1h",
-	"part/image_url": isMedia, "part/image_url/url": isMedia, "part/image_url/detail": "auto|low|high|original", "part/detail": "auto|low|high|original", "part/file_id": isMedia,
-	"part/source/type": "base64|url|file", "part/source/media_type": isMIME, "part/source/data": isMedia, "part/source/url": isMedia, "part/source/file_id": isMedia,
+	"part/image_url": isAddress, "part/image_url/url": isAddress, "part/image_url/detail": "auto|low|high|original", "part/detail": "auto|low|high|original", "part/file_id": isMedia,
+	"part/source/type": "base64|url|file", "part/source/media_type": isMIME, "part/source/data": isMedia, "part/source/url": isAddress, "part/source/file_id": isMedia,
 	"part/input_audio/data": isMedia, "part/input_audio/format": "wav|mp3",
-	"part/image/format": "png|jpeg|gif|webp", "part/image/source/bytes": isMedia, "part/image/source/s3Location/uri": isMedia,
-	"part/video/format": "mkv|mov|mp4|webm|flv|mpeg|mpg|wmv|three_gp", "part/video/source/bytes": isMedia, "part/video/source/s3Location/uri": isMedia,
+	"part/image/format": "png|jpeg|gif|webp", "part/image/source/bytes": isMedia, "part/image/source/s3Location/uri": isAddress,
+	"part/video/format": "mkv|mov|mp4|webm|flv|mpeg|mpg|wmv|three_gp", "part/video/source/bytes": isMedia, "part/video/source/s3Location/uri": isAddress,
 	"part/inlineData/mimeType": isMIME, "part/inlineData/data": isMedia, "part/inline_data/mime_type": isMIME, "part/inline_data/data": isMedia,
-	"part/fileData/mimeType": isMIME, "part/fileData/fileUri": isMedia, "part/file_data/mime_type": isMIME, "part/file_data/file_uri": isMedia,
+	"part/fileData/mimeType": isMIME, "part/fileData/fileUri": isAddress, "part/file_data/mime_type": isMIME, "part/file_data/file_uri": isAddress,
 }
 
 // places are the objects whose members knownMembers lists under one name.
@@ -573,8 +587,12 @@ func readsWhole(format, shape string, doc *segments.Doc, read func(path string) 
 				return read(path)
 			case values == isMIME:
 				return mediaMIME.MatchString(v)
+			case values == isAddress:
+				return mediaAddress.MatchString(v)
+			case values == isMedia:
+				return !strings.Contains(v, ":")
 			}
-			return values == isMedia || values == isID || slices.Contains(strings.Split(values, "|"), v)
+			return values == isID || slices.Contains(strings.Split(values, "|"), v)
 		case []any:
 			for i, e := range v {
 				if !whole(path+"/"+strconv.Itoa(i), at+"[]", e) {
