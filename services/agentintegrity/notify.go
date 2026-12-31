@@ -173,6 +173,9 @@ func (n *Notifications) text(ev agentgovernance.IntegrityAlertV2) (title, body s
 	if hides && !tooMany {
 		headline += " It has text that a reader does not see."
 	}
+	if !tooMany && slices.Contains(ev.Flags, models.FlagMaybePasted) && !slices.Contains(ev.Flags, contextledger.FlagChanged) {
+		headline += " It changed during a session, but it may be a text that the user pasted."
+	}
 	add("Agent type", show(ev.AgentType))
 	add("Namespace", show(ev.Namespace))
 	if ev.AppID != 0 && !tooMany {

@@ -23,6 +23,11 @@ type FileSighting struct {
 // LedgerSettings.RequireApprovedFiles is on.
 const FlagNotApproved = "not_approved"
 
+// FlagMaybePasted is the hub's flag of a file that changed in a session, if the
+// new text may be one that the user pasted: the edge's FlagChanged of a sighting
+// that is not sure. An alert has FlagChanged too once the change is sure.
+const FlagMaybePasted = "changed_maybe_pasted"
+
 var fileVersions = versionTable{
 	kind: IntegrityInstructionFile, name: "instruction_file_versions", model: &InstructionFileVersion{},
 	key:     fileKeyColumns,
@@ -84,7 +89,7 @@ func betterFileSession() clause.OnConflict {
 }
 
 func opensFileAlert(flags []string) bool {
-	return contextledger.Alarming(flags) || slices.Contains(flags, FlagNotApproved)
+	return contextledger.Alarming(flags) || slices.Contains(flags, FlagNotApproved) || slices.Contains(flags, FlagMaybePasted)
 }
 
 // seenFile is a version of an instruction file that a batch had.
@@ -98,17 +103,24 @@ type seenFile struct {
 
 func (f *seenFile) sure() bool { return sureness(f.Confidence) > 0 }
 
-// alarming are the flags its alert has. Of a text that may be pasted, only what
-// it hides counts: that it differs from another one says nothing.
+// alarming are the flags its alert has. A text that may be pasted needs no
+// approval.
 func (f *seenFile) alarming(approvalRequired bool) []string {
 	flags := mergeFlags(f.Flags, f.sightingFlags)
-	if !f.sure() {
-		return slices.DeleteFunc(flags, func(flag string) bool { return flag == contextledger.FlagChanged })
-	}
-	if approvalRequired {
+	if approvalRequired && f.sure() {
 		flags = mergeFlags(flags, []string{FlagNotApproved})
 	}
 	return flags
+}
+
+// sightingFlags are the flags of a sighting. That a change is sure depends on the
+// sighting, not on the version: a pasted text can be a file elsewhere.
+func sightingFlags(s FileSighting) []string {
+	if sureness(s.Confidence) > 0 || !slices.Contains(s.Flags, contextledger.FlagChanged) {
+		return s.Flags
+	}
+	out := slices.DeleteFunc(slices.Clone(s.Flags), func(f string) bool { return f == contextledger.FlagChanged })
+	return append(out, FlagMaybePasted)
 }
 
 // hidingPaths are the sessions that had it under a path that hides something.
@@ -140,7 +152,7 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 				InstructionFileVersion: InstructionFileVersion{Namespace: *c.Call.EdgeNamespace, Name: s.Name, HashVersion: s.HashVersion,
 					KeyID: c.Call.KeyID, ContentHash: s.Hash, Confidence: s.Confidence, IntegrityVersion: versionOf(c, own, at)},
 				seenVersion:   seenVersion{sessions: []IntegrityAlertSession{session}},
-				sightingFlags: s.Flags,
+				sightingFlags: sightingFlags(s),
 			}
 			f.key = fileKey(&f.InstructionFileVersion)
 			all = append(all, f)
@@ -169,8 +181,8 @@ func seenFiles(calls []*LedgerCallRows, now time.Time) []*seenFile {
 // StoreInstructionFiles keeps the versions of the calls' instruction files
 // inside tx, and raises an alert for each version nobody approved that hides
 // text or changed in a session; with LedgerSettings.RequireApprovedFiles, for each
-// version nobody approved. A text that may be pasted has an alert only for what
-// it hides (seenFile.alarming). A session with a version that has an alert already is
+// version nobody approved, unless the text may be pasted. A change to such a text
+// has a flag of its own (FlagMaybePasted). A session with a version that has an alert already is
 // added to it, whatever that session's own call says. An approved version has an
 // alert only for the sessions that had it under a path that hides something. It
 // is as StoreToolDefinitions in all else.
