@@ -182,6 +182,7 @@ func TestIntegrityAPI_Approve(t *testing.T) {
 	f.call(200, f.admin, "POST", path+"/approve", nil, &one)
 	assert.Equal(t, []any{"approved", models.IntegrityApproved, f.admin.ID}, []any{one.Data.Status, one.Data.VersionStatus, one.Data.ClosedBy.ID})
 	assert.NotNil(t, one.Data.ClosedAt)
+	assert.Equal(t, []audit.Change{{Names: []string{"docs", "search"}}}, f.trail.changes, "the alert may be deleted before the record")
 	f.see("three", "docs", "search", contextledger.Hash{2}, "")
 	f.call(200, f.admin, "GET", path, nil, &one)
 	assert.Equal(t, []any{"approved", int64(2)}, []any{one.Data.Status, one.Data.Sessions})

@@ -9,6 +9,9 @@ import "github.com/gin-gonic/gin"
 type Change struct {
 	// ID is the object's id.
 	ID string
+	// Names name the object together, such as a server and its tool, if its row
+	// does not say what it is. Empty ones are left out.
+	Names []string
 	// Old and New are the object's row before and after, pointers to its
 	// model. Nil is none: Old of a new object, New of one that was removed.
 	// With both nil the record has the object that the route names.

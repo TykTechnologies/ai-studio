@@ -449,6 +449,8 @@ func (a *API) approveIntegrityAlert(c *gin.Context) {
 	if !a.approveIntegrity(c, alert.Kind, alert.VersionID) {
 		return
 	}
+	// An alert's row has only the version's id, and the retention deletes both.
+	audit.ReportChange(c, audit.Change{Names: []string{alert.Server, alert.Name}})
 	a.writeIntegrityAlert(c)
 }
 
