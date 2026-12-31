@@ -179,6 +179,25 @@ The MCP OAuth token endpoint issues short-lived access tokens and single-use ref
 
 A value that is not a positive duration stops AI Studio from starting.
 
+### Trusted proxies
+
+AI Studio limits sign-in attempts per address and records the address in the [audit trail](./audit-trail.md). Microgateway plugins get it as `RemoteAddr`. Behind a proxy or load balancer, the client's address is in the `X-Forwarded-For` header. `TRUSTED_PROXIES` says which proxies are believed about it, on AI Studio and on each Microgateway.
+
+| `TRUSTED_PROXIES` | Who is believed |
+|---|---|
+| not set | A sender with a private address, about the last address in the header. This fits one ingress controller or load balancer in the same network that adds the client's address. |
+| IP addresses and CIDR ranges, with commas between them | Only these. List every proxy that adds the client's address to the header. A range can be at most `/8` for IPv4 and `/16` for IPv6. |
+| `none` | No proxy. The address is that of the connection. |
+
+Set it in these cases:
+
+- **The load balancer has public addresses:** list them. Without that, everyone behind it counts as one address.
+- **Two proxies stand in a row:** list both. Without that, everyone behind the first one counts as one address.
+- **The load balancer or a Kubernetes Service only passes connections on**, or replaces the client's address with a node's, and does not write the header: set `none`. If its address is private, do this even if you never set `TRUSTED_PROXIES`. AI Studio can't detect this case, so nothing warns you. Everyone behind it then counts as one address.
+- **Clients on a private network connect directly**, without a proxy: set `none`. If others come through a proxy, list the proxy instead.
+
+To check the setting, open **Settings > Rate limiting**: it shows your own address as AI Studio sees it. In the first two cases, a warning in the log names the setting, at most once an hour. A value that can't be read or a range that is too wide, such as `fd00::/8`, stops AI Studio and the Microgateway from starting. Both Helm charts have it as `config.trustedProxies`.
+
 ### Serving under a path prefix
 
 To serve AI Studio under a path such as `https://example.com/ai-studio` instead of at the root of its own host name, set `BASE_PATH=/ai-studio` and include the prefix in `SITE_URL` (`SITE_URL=https://example.com/ai-studio`). The admin interface, portal, chat and API are then served under the prefix, and session and CSRF cookies are scoped to it. A reverse proxy in front of Studio may forward requests with or without the prefix; both work. OAuth clients that discover the authorization server from its issuer URL look for the metadata at `/.well-known/oauth-authorization-server/ai-studio` on the host root. Studio answers that path itself, so a reverse proxy that forwards it unchanged needs nothing more; one that only forwards the prefix must also forward `/.well-known/oauth-authorization-server/ai-studio` and every path below it, unchanged. The paths below it are for [coding tools](./coding-agent-sign-in.md): OpenCode asks for `/.well-known/oauth-authorization-server/ai-studio/x/opencode`. The OAuth consent redirect and the endpoints in that metadata are built from the origin of `SITE_URL` (`AUTH_SERVER_URL`) plus `BASE_PATH`, so a path in `SITE_URL` without `BASE_PATH` does not move them.

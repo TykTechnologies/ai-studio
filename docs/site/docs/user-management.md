@@ -68,7 +68,7 @@ Groups are central to managing permissions:
         | Registrations | 10 per client IP per hour |
         | `/oauth/token` requests | 120 per client IP per minute |
 
-        Once a login limit is reached, even the right password is refused until the window passes. An email address with no account is throttled the same way, with the same answer, so the throttle does not reveal which addresses have accounts. Counters are kept in memory on each Studio replica, so with several replicas each one counts separately. The client IP is read from `X-Forwarded-For` when the request carries it, and Studio does not yet restrict which proxies may set it. A client can therefore change the IP it is counted under; the per-email limits still apply.
+        Once a login limit is reached, even the right password is refused until the window passes. An email address with no account is throttled the same way, with the same answer, so the throttle does not reveal which addresses have accounts. Counters are kept in memory on each Studio replica, so with several replicas each one counts separately. Behind a proxy or load balancer, check that [Trusted proxies](./configuration.md#trusted-proxies) fits your setup, so that each client is counted under its own IP address.
     *   Forgot-password and resend-verification answer the same way whether or not the address has an account.
 *   **API Key Authentication:**
     1.  An administrator issues an API Key on the user's detail page (self-registered users receive one automatically).
