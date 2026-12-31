@@ -70,6 +70,7 @@ A price for a day that already has one replaces it. If you delete a price, the o
 - **Everyone who was active at the vendor in the month** counts with the price of one seat. Active means that the connector imported use of that person.
 - **What is left** is listed as **seats without a known user**. Together, the parts are always the full amount.
 - **If more people were active than you have seats,** they share the full amount equally.
+- **Not yet checked with a real account.** The connectors and this split were made from the vendors' documentation. Compare the first month with your own list of seats.
 
 **Anthropic:** the whole amount is listed as **seats without a known user**. Anthropic's reports don't tell who uses a Claude seat. They do name people who use Claude Code with an API key, but those may have no seat, so AI Studio gives them no part of the cost.
 
