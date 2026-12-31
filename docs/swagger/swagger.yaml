@@ -369,6 +369,64 @@ definitions:
           $ref: '#/definitions/services.AgentSetup'
         type: array
     type: object
+  api.AgentSpanCall:
+    properties:
+      coding_session_id:
+        description: CodingSessionID is the session that made the call, null for none.
+        type: integer
+      id:
+        description: as in /analytics/coding-sessions/{id}/calls
+        type: integer
+      last:
+        description: Last is set on the latest one.
+        type: boolean
+      llm_id:
+        type: integer
+      model:
+        type: string
+      time:
+        type: string
+      vendor:
+        type: string
+    type: object
+  api.AgentSpanCallList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.AgentSpanCall'
+        type: array
+      total_count:
+        description: |-
+          TotalCount can be more than Data has. The list has no pages, so it has no
+          meta either.
+        type: integer
+    type: object
+  api.AgentSpanContextCost:
+    properties:
+      data:
+        description: |-
+          Data has the rows that /analytics/coding-sessions/{id}/tool-calls has for the
+          tool call, without screening_hits. There are several when the result came
+          again in another place, as after a compaction.
+        items:
+          $ref: '#/definitions/api.CodingSessionToolCall'
+        type: array
+      missing_reason:
+        description: MissingReason is only there when Data is empty.
+        enum:
+        - no_tool_call_id
+        - no_coding_session
+        - ledger_off
+        - not_covered
+        - expired
+        - no_result
+        type: string
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are
+          gone, null while they are there.
+        type: string
+    type: object
   api.AgentStatusResponse:
     properties:
       data:
@@ -380,6 +438,34 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  api.AgentTraceCodingSession:
+    properties:
+      agent_type:
+        type: string
+      app_id:
+        type: integer
+      calls:
+        description: Calls is how many of the session's own calls are in the trace.
+        type: integer
+      first_call_id:
+        type: integer
+      id:
+        description: as in /analytics/coding-sessions
+        type: integer
+      parent_id:
+        type: integer
+      started_at:
+        type: string
+    type: object
+  api.AgentTraceCodingSessionList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.AgentTraceCodingSession'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
     type: object
   api.AgentTypeCreateInput:
     properties:
@@ -1332,6 +1418,17 @@ definitions:
       type:
         type: string
     type: object
+  api.BudgetLogOnlyHits:
+    properties:
+      count:
+        type: integer
+      first_seen_at:
+        type: string
+      last_seen_at:
+        type: string
+      period_start:
+        type: string
+    type: object
   api.BudgetSettings:
     properties:
       alert_thresholds:
@@ -1351,6 +1448,39 @@ definitions:
         items:
           type: integer
         type: array
+      edges_without_log_only_budgets:
+        description: |-
+          EdgesWithoutLogOnlyBudgets lists those Microgateways, only for callers
+          who may list Microgateways (edges:read, as GET /edges).
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
+      log_only_hits:
+        allOf:
+        - $ref: '#/definitions/api.BudgetLogOnlyHits'
+        description: |-
+          LogOnlyHits are the requests that log-only mode let through in the
+          current budget period, up to an hour late; left out when there are none.
+      mode:
+        description: |-
+          Mode is "enforce" (requests over the budget are refused) or "log_only"
+          (they go on and are counted). Teams and projects have none: their
+          enforcement setting is with their budget.
+        enum:
+        - enforce
+        - log_only
+        type: string
+      mode_available:
+        description: ModeAvailable says whether the mode of this budget can be changed
+          here.
+        type: boolean
+      some_edges_without_log_only_budgets:
+        description: |-
+          SomeEdgesWithoutLogOnlyBudgets says that a connected Microgateway
+          predates log-only mode: it counts no hits, and applies a change of the
+          mode of an App's, LLM's or project member's budget only once it gets its
+          configuration again. Left out when it could not be checked.
+        type: boolean
     type: object
   api.BudgetSettingsBody:
     properties:
@@ -1366,6 +1496,14 @@ definitions:
         items:
           type: integer
         type: array
+      mode:
+        description: |-
+          Mode is "enforce" or "log_only". Teams and projects have none, and a
+          project role is not enough to change that of a member's budget.
+        enum:
+        - enforce
+        - log_only
+        type: string
     type: object
   api.BulkActionInput:
     description: Bulk action request
@@ -2096,6 +2234,20 @@ definitions:
         type: integer
       total_tokens:
         type: integer
+      trace_missing_reason:
+        enum:
+        - not_traced
+        - expired
+        - unavailable
+        type: string
+      trace_session_id:
+        description: |-
+          TraceSessionID and TraceSpanID are the call's step in agent tracing, or
+          TraceMissingReason says why there is none. Only while tracing is on, and
+          with permission to read traces.
+        type: string
+      trace_span_id:
+        type: string
       turn_id:
         type: string
       vendor:
@@ -2132,6 +2284,137 @@ definitions:
         type: array
       meta:
         $ref: '#/definitions/api.CodingSessionPageMeta'
+    type: object
+  api.CodingSessionDetail:
+    properties:
+      agent_type:
+        description: |-
+          AgentType is the id the catalog lists the agent type under, "" when it
+          is not known: any client can name a session.
+        type: string
+      agent_type_version:
+        type: string
+      app_id:
+        type: integer
+      app_name:
+        type: string
+      governance:
+        $ref: '#/definitions/api.CodingSessionGovernance'
+      id:
+        type: integer
+      incomplete:
+        description: |-
+          Incomplete says that calls that could belong to it are deleted by now, so
+          the usage can be too low, or missing: it is not zero cost.
+        type: boolean
+      last_call_at:
+        type: string
+      parent_id:
+        description: ParentID is the session that started this one, as a sub-agent.
+        type: integer
+      project_id:
+        type: integer
+      project_name:
+        type: string
+      purged_before:
+        description: PurgedBefore is the day before which calls are deleted, null
+          when none are.
+        type: string
+      session_id:
+        description: |-
+          SessionID is the id the client sent, which can be any text. Only with
+          permission to read the proxy logs, which show it too.
+        type: string
+      started_at:
+        description: |-
+          StartedAt and LastCallAt are the first and the latest call. Nothing says
+          that a session is over. LastCallAt is null for a session known only as
+          another one's parent.
+        type: string
+      turns:
+        description: |-
+          Turns is how many user prompts the session's own calls name, null when
+          the harness names none.
+        type: integer
+      usage:
+        description: |-
+          Usage has one entry per currency. It includes the sessions this one
+          started, which are listed too: do not add up the list.
+        items:
+          $ref: '#/definitions/api.CodingSessionUsage'
+        type: array
+      user_id:
+        description: |-
+          UserID is null when no Studio user is known. Such a session is not one
+          person's: callers of an App who send the same session id share it.
+        type: integer
+      user_name:
+        type: string
+    type: object
+  api.CodingSessionGovernance:
+    properties:
+      agent_type_mismatches:
+        description: |-
+          AgentTypeMismatches has unexpected or unknown when the project expects
+          other agent types than a call's.
+        items:
+          type: string
+        type: array
+      agent_type_sources:
+        description: |-
+          AgentTypeSources is how the agent type of its own calls was established:
+          registry, token, declared or detected. Only the first two are verified.
+        items:
+          type: string
+        type: array
+      calls_without_policy:
+        type: integer
+      more_policies:
+        type: boolean
+      more_repositories:
+        type: boolean
+      policies:
+        description: Policies are at most 5, most used first; MorePolicies says there
+          are others.
+        items:
+          $ref: '#/definitions/api.CodingSessionPolicy'
+        type: array
+      repositories:
+        description: |-
+          Repositories are the addresses the client gave, without credentials: at
+          most 5, last used first. MoreRepositories says there are others.
+        items:
+          type: string
+        type: array
+      session_cap:
+        allOf:
+        - $ref: '#/definitions/api.SessionCap'
+        description: |-
+          SessionCap is the spend cap set now for such a session (Enterprise). It is
+          not there when there is none, for a session without a known user, which is
+          not capped, and when SessionCapNeeds has something. What was used of it is
+          the session's usage; Microgateways enforce it by their own count, which can
+          be lower. autonomy_class says that it is the cap for autonomous sessions: it
+          can only be there if the latest call that says how the agent runs says so.
+          Microgateways also refuse a session once one above it has spent its own cap;
+          that is not shown here.
+      session_cap_needs:
+        description: |-
+          SessionCapNeeds is the permissions the caller lacks to see whether the
+          session has a cap: projects:read for a session in a project, unless they
+          hold it in the project's Workspace or are a Lead or Coordinator of the
+          project, and agent-types:read for one with an agent type. It says nothing about whether
+          there is a cap.
+        items:
+          type: string
+        type: array
+      version_flags:
+        description: |-
+          VersionFlags has below_min or blocked when a call's agent version was not
+          accepted by the catalog.
+        items:
+          type: string
+        type: array
     type: object
   api.CodingSessionHitToolCall:
     properties:
@@ -2183,10 +2466,24 @@ definitions:
       total_count:
         type: integer
     type: object
+  api.CodingSessionPolicy:
+    properties:
+      calls:
+        type: integer
+      id:
+        type: string
+      verification:
+        description: |-
+          Verification is "verified" when a token issued by the gateway named the
+          policy; with any other value it is the client's word.
+        type: string
+      version:
+        type: string
+    type: object
   api.CodingSessionResponse:
     properties:
       data:
-        $ref: '#/definitions/api.CodingSession'
+        $ref: '#/definitions/api.CodingSessionDetail'
     type: object
   api.CodingSessionScreeningHit:
     properties:
@@ -2328,6 +2625,37 @@ definitions:
         description: |-
           RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are
           gone, null while they are there. The list is then empty.
+        type: string
+    type: object
+  api.CodingSessionTrace:
+    properties:
+      app_id:
+        type: integer
+      calls:
+        description: Calls is how many of the coding session's calls are in it.
+        type: integer
+      first_span_id:
+        type: string
+      started_at:
+        type: string
+      trace_session_id:
+        type: string
+    type: object
+  api.CodingSessionTraceList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionTrace'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+      missing_reason:
+        description: MissingReason is only there when the session has no traces.
+        enum:
+        - tracing_off
+        - not_traced
+        - expired
+        - unavailable
         type: string
     type: object
   api.CodingSessionTurn:
@@ -6613,6 +6941,11 @@ definitions:
     type: object
   api.RateLimitSettingsListResponse:
     properties:
+      client_address:
+        description: |-
+          ClientAddress is the caller's own address as Studio sees it, for the
+          check that TRUSTED_PROXIES fits.
+        type: string
       llm_namespaces:
         items:
           type: string
@@ -6883,6 +7216,246 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.ResourceSigningStatus'
+    type: object
+  api.RetentionDailyTotals:
+    properties:
+      days_done:
+        type: integer
+      days_left:
+        description: |-
+          DaysLeft is how many expired days have none yet, at most: it can include
+          days without records.
+        type: integer
+    type: object
+  api.RetentionDatasetSettings:
+    properties:
+      confirmed_at:
+        type: string
+      dataset:
+        enum:
+        - llm_chat_records
+        - proxy_logs
+        - compliance_events
+        type: string
+      days_in_effect:
+        description: |-
+          DaysInEffect is the period the purge uses: longer than retention_days when
+          the minimum has risen since; null when everything is kept.
+        type: integer
+      minimum_days:
+        description: |-
+          MinimumDays is the shortest period allowed, and MinimumSetBy what needs it;
+          empty when it is only the shortest there is.
+        type: integer
+      minimum_set_by:
+        items:
+          type: string
+        type: array
+      retention_days:
+        description: RetentionDays is the period that was set, null when everything
+          is kept.
+        type: integer
+      updated_at:
+        description: |-
+          UpdatedAt and UpdatedBy are when and by whom it was last saved, null for
+          never. UpdatedByName is empty for a user that was deleted.
+        type: string
+      updated_by:
+        type: integer
+      updated_by_name:
+        type: string
+      warnings:
+        description: Warnings are for all periods; the preview has those of one.
+        items:
+          $ref: '#/definitions/api.RetentionWarning'
+        type: array
+    type: object
+  api.RetentionPreview:
+    properties:
+      cutoff:
+        description: Cutoff is the UTC midnight before which records would be deleted.
+        type: string
+      dataset:
+        enum:
+        - llm_chat_records
+        - proxy_logs
+        - compliance_events
+        type: string
+      days:
+        type: integer
+      more_records:
+        type: boolean
+      oldest:
+        description: |-
+          Oldest is the time of the oldest record that would be deleted, null when
+          there is none or it wasn't found in time.
+        type: string
+      records:
+        description: |-
+          Records is how many would be deleted, null when counting took too long. With
+          more_records there are more than that.
+        type: integer
+      up_to:
+        description: |-
+          UpTo says that some of them can stay for now: chat records of a day that has
+          its daily total. Either the purge is about to delete them, or the day needs a
+          repair, and they are deleted once it is repaired.
+        type: boolean
+      warnings:
+        items:
+          $ref: '#/definitions/api.RetentionWarning'
+        type: array
+    type: object
+  api.RetentionPreviewResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.RetentionPreview'
+    type: object
+  api.RetentionPurge:
+    properties:
+      checked_at:
+        description: |-
+          CheckedAt is when a pass last reported, null for never, and Replica which
+          replica did.
+        type: string
+      daily_totals:
+        allOf:
+        - $ref: '#/definitions/api.RetentionDailyTotals'
+        description: |-
+          DailyTotals is how far the chat records are added up, null when all of them
+          are kept or when it isn't known.
+      dataset:
+        enum:
+        - llm_chat_records
+        - proxy_logs
+        - compliance_events
+        type: string
+      reason:
+        description: Reason is why it waits or failed.
+        type: string
+      replica:
+        type: string
+      state:
+        description: |-
+          State is "off" when everything is kept; "pending" or "overdue" when no
+          replica has reported a pass lately; "running"; "idle" between two passes;
+          "waiting" when nothing is deleted for now; "failed" when the last pass did
+          before it came to the data sets. The failure of one data set is in
+          /retention-runs, and the state is "idle" after it.
+        enum:
+        - "off"
+        - pending
+        - overdue
+        - running
+        - idle
+        - waiting
+        - failed
+        type: string
+      step:
+        description: |-
+          Step is what a running pass does with the records of dataset: "summarising"
+          adds chat records up into daily totals, which comes before "deleting" them.
+          Both are empty between two data sets.
+        enum:
+        - summarising
+        - deleting
+        type: string
+      waiting_until:
+        description: |-
+          WaitingUntil is when a wait ends by itself, null when something has to be
+          done first.
+        type: string
+    type: object
+  api.RetentionRemoved:
+    properties:
+      compliance_events:
+        type: string
+      llm_chat_records:
+        type: string
+      proxy_logs:
+        type: string
+    type: object
+  api.RetentionRemovedResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.RetentionRemoved'
+    type: object
+  api.RetentionRun:
+    properties:
+      cutoff:
+        description: Cutoff is the time before which records were deleted.
+        type: string
+      dataset:
+        enum:
+        - llm_chat_records
+        - proxy_logs
+        - compliance_events
+        type: string
+      duration_ms:
+        description: DurationMS is null while it runs, and when Studio stopped during
+          it.
+        type: integer
+      error:
+        description: Error can hold SQL that repairs the problem.
+        type: string
+      id:
+        type: integer
+      method:
+        description: |-
+          Method is "batch", or "late" for chat records that came after their day was
+          summarised.
+        enum:
+        - batch
+        - late
+        type: string
+      outcome:
+        description: |-
+          Outcome is "stopped" when there was more to do, which a later run goes on
+          with.
+        enum:
+        - running
+        - done
+        - stopped
+        - failed
+        - interrupted
+        type: string
+      rows_removed:
+        type: integer
+      started_at:
+        type: string
+    type: object
+  api.RetentionRunList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.RetentionRun'
+        type: array
+    type: object
+  api.RetentionSettings:
+    properties:
+      datasets:
+        items:
+          $ref: '#/definitions/api.RetentionDatasetSettings'
+        type: array
+      purge:
+        $ref: '#/definitions/api.RetentionPurge'
+    type: object
+  api.RetentionSettingsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.RetentionSettings'
+    type: object
+  api.RetentionWarning:
+    properties:
+      below_days:
+        description: |-
+          BelowDays is the period from which on it shows everything, 0 when any
+          period cuts it short.
+        type: integer
+      consumer:
+        type: string
+      message:
+        type: string
     type: object
   api.RoleAttributes:
     description: Role attributes
@@ -7260,8 +7833,59 @@ definitions:
       role:
         type: string
     type: object
+  api.SessionCap:
+    properties:
+      amount:
+        description: Amount is above 0. Like a budget, it has no currency.
+        type: number
+      autonomy_class:
+        description: |-
+          AutonomyClass is empty for every session, or autonomous for those that the
+          agent says run without a person. The lower cap applies.
+        enum:
+        - autonomous
+        type: string
+    type: object
+  api.SessionCapsBody:
+    properties:
+      caps:
+        items:
+          $ref: '#/definitions/api.SessionCap'
+        type: array
+    required:
+    - caps
+    type: object
+  api.SessionCapsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.SessionCapsView'
+    type: object
+  api.SessionCapsView:
+    properties:
+      caps:
+        items:
+          $ref: '#/definitions/api.SessionCap'
+        type: array
+      edges_without_session_caps:
+        description: |-
+          EdgesWithoutSessionCaps lists those Microgateways, only for callers who
+          may list Microgateways (edges:read, as GET /edges).
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
+      some_edges_without_session_caps:
+        description: |-
+          SomeEdgesWithoutSessionCaps says that a connected Microgateway does not
+          enforce caps, or not the one for autonomous sessions if there is one,
+          because it predates them or is a Community Edition build; null when it
+          could not be checked.
+        type: boolean
+        x-nullable: true
+    type: object
   api.SessionQueryBody:
     properties:
+      acting_agent:
+        type: string
       agent:
         type: string
       app_id:
@@ -7289,6 +7913,8 @@ definitions:
       limit:
         type: integer
       model:
+        type: string
+      on_behalf_of:
         type: string
       session_id:
         type: string
@@ -8865,6 +9491,20 @@ definitions:
       type:
         type: string
     type: object
+  api.VCSReportInput:
+    properties:
+      repository:
+        description: Repository is its address on a server, empty for none.
+        type: string
+      revision:
+        type: string
+      session_id:
+        description: SessionID is the agent's id of the session, as in its calls.
+        type: string
+      type:
+        description: Type is git, jj, hg, svn or unknown.
+        type: string
+    type: object
   api.ValidateAndLoadResponse:
     properties:
       attributes:
@@ -8995,6 +9635,11 @@ definitions:
         type: string
       name:
         type: string
+      no_email:
+        description: |-
+          NoEmail: the vendor reports user names, which are mapped to Studio users
+          with /vendor-identities.
+        type: boolean
       notes:
         items:
           type: string
@@ -9010,6 +9655,77 @@ definitions:
         items:
           $ref: '#/definitions/api.VendorConnectorVendor'
         type: array
+    type: object
+  api.VendorIdentitiesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.VendorIdentity'
+        type: array
+      total:
+        description: |-
+          Total is how many users the filters leave, and Unmapped how many of all
+          have no Studio user.
+        type: integer
+      unmapped:
+        type: integer
+    type: object
+  api.VendorIdentity:
+    properties:
+      id:
+        description: ID is the vendor's own id of the user, which stays when the name
+          changes.
+        type: string
+      last_day:
+        description: LastDay is the last UTC day with use, as 2026-12-31, null for
+          none.
+        type: string
+      name:
+        description: Name is the user name, "" if no use of the user is stored.
+        type: string
+      user:
+        allOf:
+        - $ref: '#/definitions/api.VendorIdentityUser'
+        description: User is the Studio user, null if none is set.
+    type: object
+  api.VendorIdentityImportInput:
+    properties:
+      csv:
+        description: |-
+          CSV has a first line with the names of the columns, of which username and
+          email are read.
+        type: string
+    required:
+    - csv
+    type: object
+  api.VendorIdentityImportResponse:
+    properties:
+      mapped:
+        type: integer
+      refused:
+        description: Refused are the lines that were left out.
+        items:
+          $ref: '#/definitions/vendorusage.RefusedLine'
+        type: array
+      unchanged:
+        type: integer
+    type: object
+  api.VendorIdentityInput:
+    properties:
+      email:
+        description: Email is the address of the Studio user.
+        type: string
+    required:
+    - email
+    type: object
+  api.VendorIdentityUser:
+    properties:
+      email:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
     type: object
   api.VendorListResponse:
     description: Vendor list response model
@@ -9426,7 +10142,8 @@ definitions:
       id:
         description: |-
           ID and Name are left out (Hidden set) for an object the caller cannot
-          see: an App or router in a Workspace their read does not cover.
+          see: a router, or an App's guardrails, in a Workspace their read does not
+          cover.
         type: integer
       name:
         description: display name at the time of the query
@@ -9434,8 +10151,8 @@ definitions:
       namespace:
         type: string
       type:
-        description: llm, app, filter, tool, datasource, plugin, model_router, semantic_router,
-          embedder, model_price
+        description: llm, app_guardrails, filter, tool, datasource, plugin, model_router,
+          semantic_router, embedder, model_price
         type: string
       workspace_id:
         description: |-
@@ -12053,6 +12770,14 @@ definitions:
         type: string
       time_stamp:
         type: string
+      trace_id:
+        description: |-
+          TraceID and TraceSpanID are the call's trace and step in agent tracing
+          (hex); absent for a call that was not traced. The trace can be absent for
+          some time after the call, until it is known.
+        type: string
+      trace_span_id:
+        type: string
       ttft_ms:
         type: integer
       user_id:
@@ -14172,14 +14897,15 @@ definitions:
       id:
         description: |-
           ID and Name are left out (Hidden set) for an object the caller cannot
-          see: an App or router in a Workspace their read does not cover.
+          see: a router, or an App's guardrails, in a Workspace their read does not
+          cover.
         type: integer
       name:
         description: display name at the time of the query
         type: string
       type:
-        description: llm, app, filter, tool, datasource, plugin, model_router, semantic_router,
-          embedder, model_price
+        description: llm, app_guardrails, filter, tool, datasource, plugin, model_router,
+          semantic_router, embedder, model_price
         type: string
       workspace_id:
         description: |-
@@ -15796,6 +16522,13 @@ definitions:
       label:
         type: string
     type: object
+  vendorusage.RefusedLine:
+    properties:
+      line:
+        type: integer
+      reason:
+        type: string
+    type: object
   webhooks.DeliveryDetail:
     properties:
       attempts:
@@ -16147,9 +16880,9 @@ paths:
   /agent-tracing/sessions:
     get:
       description: 'Sessions in a time range (default the last 24 h), newest first,
-        with the spec §6.1 filters and cursor pagination. end_user and external_id
-        are refused here: use POST /agent-tracing/sessions/query so they stay out
-        of URLs.'
+        with the spec §6.1 filters and cursor pagination. end_user, external_id and
+        on_behalf_of are refused here: use POST /agent-tracing/sessions/query so they
+        stay out of URLs.'
       parameters:
       - description: RFC 3339 start (default 24 h before to)
         in: query
@@ -16174,6 +16907,11 @@ paths:
       - description: Agent name
         in: query
         name: agent
+        type: string
+      - description: Agent that made the calls for a user, exactly as the session
+          shows it (see the query endpoint)
+        in: query
+        name: acting_agent
         type: string
       - description: Model
         in: query
@@ -16313,6 +17051,55 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       summary: Get an agent session (Enterprise)
+      tags:
+      - agent-tracing
+  /agent-tracing/sessions/{session_id}/coding-sessions:
+    get:
+      description: The coding-agent sessions that made the session's model calls,
+        newest first. A session that another one started is listed too, with its parent_id.
+        Needs permission to read analytics as well as traces.
+      parameters:
+      - description: Session id (UUID)
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Sessions per page (default and at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentTraceCodingSessionList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List the coding sessions of an agent session (Enterprise)
       tags:
       - agent-tracing
   /agent-tracing/sessions/{session_id}/export:
@@ -16457,8 +17244,10 @@ paths:
     post:
       consumes:
       - application/json
-      description: The sessions list with every filter in the body, including end_user
-        and external_id.
+      description: 'The sessions list with every filter in the body, including end_user,
+        external_id and on_behalf_of. on_behalf_of and acting_agent match exactly,
+        and a session takes both together, from its first call that has either: one
+        of them can stay empty, and later calls do not change them.'
       parameters:
       - description: Filters
         in: body
@@ -16514,6 +17303,104 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       summary: Get an agent span (Enterprise)
+      tags:
+      - agent-tracing
+  /agent-tracing/spans/{span_id}/coding-calls:
+    get:
+      description: 'The usage records of one model call, oldest first, with the coding-agent
+        session that made each. Failover attempts share a span, so there can be several:
+        last marks the latest. Only the latest 100 are listed; total_count is of all.
+        Needs permission to read analytics as well as traces.'
+      parameters:
+      - description: Span id (16 lowercase hex)
+        in: path
+        name: span_id
+        required: true
+        type: string
+      - description: App the span belongs to (ids are unique per App)
+        in: query
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentSpanCallList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List the usage records of an agent span (Enterprise)
+      tags:
+      - agent-tracing
+  /agent-tracing/spans/{span_id}/context-cost:
+    get:
+      description: 'Size and cost of a tool result in the coding-agent session that
+        asked for the tool: in the call that first sent it, and in the later calls
+        that sent it again. The figures are those of /analytics/coding-sessions/{id}/tool-calls,
+        from the context ledger, which covers edge traffic only. missing_reason says
+        why there are none: no_tool_call_id, no_coding_session, ledger_off (now),
+        not_covered, expired or no_result. Needs permission to read analytics as well
+        as traces.'
+      parameters:
+      - description: Span id of a tool step (16 lowercase hex)
+        in: path
+        name: span_id
+        required: true
+        type: string
+      - description: App the span belongs to (ids are unique per App)
+        in: query
+        name: app_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentSpanContextCost'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: 'Tracing is off, or busy: then try again after the seconds
+            in Retry-After'
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Get what a tool step's result cost in context (Enterprise)
       tags:
       - agent-tracing
   /agent-tracing/spans/{span_id}/payloads/{part}:
@@ -16817,6 +17704,84 @@ paths:
       summary: Update an agent type
       tags:
       - agent-types
+  /agent-types/{id}/session-caps:
+    get:
+      description: What one session of the agent type may spend, in any project or
+        none. Enterprise.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SessionCapsResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an agent type's session spend caps
+      tags:
+      - session-caps
+    put:
+      consumes:
+      - application/json
+      description: Replaces every cap of the agent type; an empty list removes them.
+        As PUT /projects/{id}/session-caps. The type may be one the client only declares
+        or the gateway detected, so a client that hides its type is not capped by
+        it. A discovered type with a cap stays in the catalog. Needs agent-types write.
+        Enterprise.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Caps
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SessionCapsBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SessionCapsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set an agent type's session spend caps
+      tags:
+      - session-caps
   /analytics/app-activity:
     get:
       description: 'The Agents list''s per-row figures (TAS-118) in one call: each
@@ -17194,8 +18159,12 @@ paths:
     get:
       consumes:
       - application/json
-      description: One session with its usage, which includes the sessions it started.
-        session_id is only there with permission to read the proxy logs.
+      description: One session with its usage, which includes the sessions it started,
+        and the rules it ran under (governance). incomplete says that calls that could
+        belong to it are deleted by now. session_id is only there with permission
+        to read the proxy logs, and governance.session_cap only with permission to
+        read the settings it can come from; governance.session_cap_needs names what
+        is missing.
       parameters:
       - description: Session ID (id, not session_id)
         in: path
@@ -17273,7 +18242,9 @@ paths:
       - application/json
       description: The calls of the session and of the sessions it started, oldest
         first, without their content. request_id, which finds a call in the proxy
-        logs, is only there with permission to read those.
+        logs, is only there with permission to read those. With permission to read
+        traces, and while agent tracing is on (Enterprise), each call also has trace_session_id
+        and trace_span_id, or trace_missing_reason.
       parameters:
       - description: Session ID (id, not session_id)
         in: path
@@ -17516,6 +18487,58 @@ paths:
       security:
       - BearerAuth: []
       summary: List the tool calls of a coding-agent session
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/traces:
+    get:
+      description: 'The agent trace sessions with calls of the session or of the sessions
+        it started, newest first. missing_reason says why there are none: tracing_off
+        (now), not_traced, expired, or unavailable when that is not known. Needs permission
+        to read traces as well as analytics.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Traces per page (default and at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionTraceList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the agent traces of a coding-agent session (Enterprise)
       tags:
       - Analytics
   /analytics/coding-sessions/{id}/turns:
@@ -29938,6 +30961,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
       summary: Change the settings of a user's or agent type's budget
@@ -37258,7 +38285,8 @@ paths:
       consumes:
       - application/json
       description: Changes the settings sent; omitted ones stay. Needs projects write
-        or a Lead role on the project, as the member's allocation does. Enterprise.
+        or a Lead role on the project, as the member's allocation does; the mode needs
+        projects write. Enterprise.
       parameters:
       - description: Project ID
         in: path
@@ -37297,6 +38325,10 @@ paths:
             $ref: '#/definitions/api.ErrorResponse'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
@@ -37551,6 +38583,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
       summary: Change the settings of an agent member's budget
@@ -37639,6 +38675,91 @@ paths:
       summary: Replace a project's Leads and Coordinators
       tags:
       - projects
+  /projects/{id}/session-caps:
+    get:
+      description: What one coding session in the project may spend, as protection
+        against runaway sessions. Projects read, or a Lead or Coordinator role on
+        the project. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SessionCapsResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a project's session spend caps
+      tags:
+      - session-caps
+    put:
+      consumes:
+      - application/json
+      description: 'Replaces every cap of the project; an empty list removes them.
+        A session is what the coding agent names one, within its App and its verified
+        user. Hub-managed Enterprise Microgateways refuse its next request once it
+        has spent the cap; Studio''s embedded gateway does not enforce caps. A request
+        without a session or a verified user is not capped. If the project and the
+        agent type have a cap, the lower one applies. A cap with the autonomy_class
+        autonomous counts for sessions that the agent says run without a person, such
+        as claude -p and codex exec, beside the one for every session: the lower one
+        applies. The agent says so itself, so a hard limit for CI needs an App or
+        agent identity of its own, with a budget. A cap is no budget: a client that
+        starts another session gets a new count. Needs projects write. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Caps
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SessionCapsBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SessionCapsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a project's session spend caps
+      tags:
+      - session-caps
   /projects/{id}/unarchive:
     post:
       parameters:
@@ -38156,6 +39277,146 @@ paths:
       summary: Get reload operation status
       tags:
       - namespaces
+  /retention-removed:
+    get:
+      description: For each data set, the UTC midnight before which records were deleted,
+        null when none were. Pages that list records say so for a period that reaches
+        further back. Every administrator can read it.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RetentionRemovedResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get before when records were removed by retention
+      tags:
+      - retention
+  /retention-runs:
+    get:
+      description: The last runs that had something to delete or failed, the latest
+        first. A pass that finds nothing to do has none. An error can hold SQL that
+        repairs the problem. Full administrators only.
+      parameters:
+      - description: Only this data set
+        enum:
+        - llm_chat_records
+        - proxy_logs
+        - compliance_events
+        in: query
+        name: dataset
+        type: string
+      - description: How many (default 20, at most 100)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RetentionRunList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the last purges
+      tags:
+      - retention
+  /retention-settings:
+    get:
+      description: How long chat records, proxy logs and compliance events are kept,
+        the shortest period allowed and what needs it, and what the purge does now.
+        By default everything is kept. The purge deletes whole UTC days, so a record
+        is kept for at least the period. Full administrators only.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RetentionSettingsResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get how long records are kept
+      tags:
+      - retention
+  /retention-settings/preview:
+    get:
+      description: 'How many records the purge would delete now, and from when, if
+        a data set were kept for that many days. Changes nothing. It counts up to
+        1,000,000 records, and stops after 2 seconds: records is null then. up_to
+        is true when some of the chat records counted can stay for now: those of a
+        day that has its daily total are deleted next, or, when the day needs a repair,
+        once it is repaired. Full administrators only.'
+      parameters:
+      - description: Data set
+        enum:
+        - llm_chat_records
+        - proxy_logs
+        - compliance_events
+        in: query
+        name: dataset
+        required: true
+        type: string
+      - description: Period in days
+        in: query
+        name: days
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RetentionPreviewResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Preview what a retention period would delete
+      tags:
+      - retention
   /secrets:
     get:
       consumes:
@@ -45109,6 +46370,183 @@ paths:
       summary: Test a vendor usage connector
       tags:
       - vendor-usage
+  /vendor-identities/{vendor}:
+    get:
+      description: Those with imported use or a mapping, with the Studio user that
+        each is mapped to (Enterprise).
+      parameters:
+      - description: Vendor, one with no_email in the list of connectors
+        in: path
+        name: vendor
+        required: true
+        type: string
+      - description: Part of the user name, or of the Studio user's name or email
+          address
+        in: query
+        name: search
+        type: string
+      - description: Only users without a Studio user
+        in: query
+        name: unmapped
+        type: boolean
+      - description: Page, from 1
+        in: query
+        name: page
+        type: integer
+      - description: Users per page, at most 200
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VendorIdentitiesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the users of a vendor that reports user names
+      tags:
+      - vendor-usage
+  /vendor-identities/{vendor}/{id}:
+    delete:
+      parameters:
+      - description: Vendor
+        in: path
+        name: vendor
+        required: true
+        type: string
+      - description: The vendor's id of the user
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove the Studio user of a vendor's user
+      tags:
+      - vendor-usage
+    put:
+      consumes:
+      - application/json
+      description: Counts for all days, also those imported before. It ends when the
+        Studio user is deleted (Enterprise).
+      parameters:
+      - description: Vendor
+        in: path
+        name: vendor
+        required: true
+        type: string
+      - description: The vendor's id of the user
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Studio user
+        in: body
+        name: user
+        required: true
+        schema:
+          $ref: '#/definitions/api.VendorIdentityInput'
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Say which Studio user a vendor's user is
+      tags:
+      - vendor-usage
+  /vendor-identities/{vendor}/import:
+    post:
+      consumes:
+      - application/json
+      description: Each line has a user name of the vendor and the email address of
+        a Studio user. Lines that cannot be used are left out and named in the answer;
+        a user who is mapped already gets the user in the file (Enterprise).
+      parameters:
+      - description: Vendor
+        in: path
+        name: vendor
+        required: true
+        type: string
+      - description: CSV
+        in: body
+        name: file
+        required: true
+        schema:
+          $ref: '#/definitions/api.VendorIdentityImportInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.VendorIdentityImportResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Map many users of a vendor from a CSV file
+      tags:
+      - vendor-usage
   /vendors/embedders:
     get:
       consumes:
@@ -46400,6 +47838,58 @@ paths:
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: Upload decisions of tool rules
+      tags:
+      - oauth
+  /x/{agentType}/vcs-report:
+    post:
+      consumes:
+      - application/json
+      description: The repository and revision a coding agent's session works on (Enterprise).
+        For tyk-ai. It counts for the calls of the session that have no X-Tyk-Vcs
+        headers, from now on. A report without a repository removes the one before.
+        Whose session it is comes from the sign-in token.
+      parameters:
+      - description: The agent's name in its sign-in URL, such as claude-code
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: The working copy
+        in: body
+        name: report
+        required: true
+        schema:
+          $ref: '#/definitions/api.VCSReportInput'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Stored
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Report the working copy of a session
       tags:
       - oauth
 securityDefinitions:

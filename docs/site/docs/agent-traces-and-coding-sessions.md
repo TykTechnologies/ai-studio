@@ -77,7 +77,7 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 | Difference | Reason |
 |---|---|
 | **The trace appears later** | A call is added to its trace after 30 seconds or more. Microgateways send their traces every 10 seconds |
-| **Fewer tokens in the trace** | Coding sessions includes tokens read from and written to the prompt cache in the total. The trace header doesn't. In one session we saw 196,620 and 5,589 |
+| **Fewer tokens in the trace** | Coding sessions includes tokens read from and written to the prompt cache in the total. The trace header doesn't. For the same session, Coding sessions showed 196,620 and the trace 5,589 |
 | **Several people in one trace** | Coding sessions keeps users apart. A trace doesn't, if they use the same App and session ID |
 | **OpenCode sub-agents** | Each has a coding session of its own, but is part of the main session's trace |
 | **OpenCode turns** | Coding sessions has none. In a trace, each trace ID that OpenCode sends is a turn, so there can be more turns than prompts: 2 prompts with one background sub-agent gave 4 |
