@@ -53,7 +53,7 @@ func (s *Service) batch(ctx context.Context, run *models.RetentionRun, f func(tx
 // position is the last row that a run has deleted, in the order of time_stamp and
 // id. Its next batch searches after it: from the oldest row, each would read again
 // all that Postgres can't clean up yet, as something still reads, and all that is
-// kept. A row that is stored behind it waits for the next run.
+// kept. A run that its time has stopped leaves it to the next (stopAt).
 //
 // It only leaves rows out, and every statement has all its conditions as well, so
 // a wrong one can't delete more.
@@ -72,10 +72,11 @@ type deletedRow struct {
 }
 
 // returningRow is the SQL of a deletedRow. On Postgres it is in UTC, as the name of
-// another zone can be ambiguous.
+// another zone can be ambiguous, and year first, whatever DateStyle says, as last
+// compares it.
 func returningRow(db *gorm.DB) string {
 	if isPostgres(db) {
-		return "id, CAST(time_stamp AT TIME ZONE 'UTC' AS text) AS at"
+		return "id, to_char(time_stamp AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS at"
 	}
 	return "id, CAST(time_stamp AS text) AS at"
 }

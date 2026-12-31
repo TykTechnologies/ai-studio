@@ -50,6 +50,9 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 	u := s.unheld()
 	unread := u.lookAtStart(ctx) // also when nothing can be deleted yet
 	if !leads() {
+		u.watch.mu.Lock()
+		clear(u.watch.stopped)
+		u.watch.mu.Unlock()
 		return nil, unread
 	}
 	runs, err := u.interrupted(ctx)
@@ -284,38 +287,85 @@ func (s *Service) purgeEvents(ctx context.Context, w *work, dataset models.Reten
 		return nil
 	}
 	w.run.Cutoff = cutoff
-	var p position
+	err = s.deleteAll(ctx, w, cutoff, func(p *position) (int64, error) {
+		// The setting is in the statement: when it was changed, nothing more goes.
+		return s.deleteEventsBatch(ctx, dataset, cutoff, p, &w.run)
+	})
+	if err != nil {
+		return err
+	}
+	// Not finished when the setting has let nothing go meanwhile. One that was also
+	// changed back, or on SQLite a clock that was set back over midnight, isn't
+	// noticed: what is left then waits for the next day.
+	now, ok, err := s.cutoff(ctx, dataset)
+	if err != nil || !ok || !now.Equal(cutoff) {
+		return err
+	}
+	if err := s.countKept(ctx, dataset, cutoff); err != nil {
+		return err
+	}
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	s.watch.finished[dataset] = cutoff
+	return nil
+}
+
+// deleteAll deletes batch by batch until nothing is left. before is the cutoff, or
+// the day of chat records. The last search is always from the oldest row: rows can
+// have been stored behind the position, which can be of an earlier pass, and
+// another replica, whose lease has just ended, can have deleted the rows that a
+// batch picked.
+func (s *Service) deleteAll(ctx context.Context, w *work, before time.Time, batch func(p *position) (int64, error)) error {
+	p := s.goOn(w, before)
 	empty := false
 	for {
 		// The search after an empty one may take longer than a pass works, or a slow
 		// one would never finish.
 		if err := w.next(); err != nil && (!empty || !w.leads()) {
+			s.stopAt(w, before, p)
 			return err
 		}
-		// The setting is in the statement: when it was changed, nothing more goes.
-		n, err := s.deleteEventsBatch(ctx, dataset, cutoff, &p, &w.run)
-		if err != nil {
+		n, err := batch(&p)
+		if err != nil || n == 0 && empty {
 			return err
 		}
-		if n == 0 && empty {
-			// Not when the setting has let nothing go meanwhile. One that was also
-			// changed back, or on SQLite a clock that was set back over midnight, isn't
-			// noticed: what is left then waits for the next day.
-			now, ok, err := s.cutoff(ctx, dataset)
-			if err != nil || !ok || !now.Equal(cutoff) {
-				return err
-			}
-			return s.countKept(ctx, dataset, cutoff)
-		}
-		// Once more: another replica, whose lease has just ended, can have deleted
-		// the rows that this batch picked.
 		if empty = n == 0; empty {
+			p = position{}
 			continue
 		}
 		if err := w.betweenBatches(ctx); err != nil {
 			return err
 		}
 	}
+}
+
+// stopped is where a run was stopped by its time.
+type stopped struct {
+	cutoff, before time.Time // as for deleteAll
+	position       position
+}
+
+// goOn returns the position at which the pass before was stopped in the same rows,
+// or else none. It is used once, so a run that fails leaves none.
+func (s *Service) goOn(w *work, before time.Time) position {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	last := s.watch.stopped[w.run.Dataset]
+	if !last.cutoff.Equal(w.run.Cutoff) || !last.before.Equal(before) {
+		return position{}
+	}
+	delete(s.watch.stopped, w.run.Dataset)
+	return last.position
+}
+
+// stopAt keeps the position for the next pass, unless the lease has ended.
+func (s *Service) stopAt(w *work, before time.Time, p position) {
+	if p.id == 0 || !w.leads() {
+		return
+	}
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	s.watch.stopped[w.run.Dataset] = stopped{cutoff: w.run.Cutoff, before: before, position: p}
 }
 
 // purgeChatRecords seals the days that have expired and deletes their records. A
@@ -447,25 +497,12 @@ func (s *Service) purgeDay(ctx context.Context, w *work, day time.Time) error {
 	if err != nil {
 		return err
 	}
-	var p position
-	for left > 0 {
-		if err := w.next(); err != nil {
-			return err
-		}
-		n, err := s.deleteSealedBatch(ctx, day, &p, &w.run)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			// Records that stay (countKept), the setting was changed, or another
-			// replica has just deleted them.
-			return nil
-		}
-		if err := w.betweenBatches(ctx); err != nil {
-			return err
-		}
+	if left == 0 {
+		return nil
 	}
-	return nil
+	// It ends too when only records are left that stay (countKept), or when the
+	// setting was changed.
+	return s.deleteAll(ctx, w, day, func(p *position) (int64, error) { return s.deleteSealedBatch(ctx, day, p, &w.run) })
 }
 
 // sealedDays returns the sealed days before cutoff that have records.
@@ -525,10 +562,12 @@ func (s *Service) finished(dataset models.RetentionDataset, cutoff time.Time) bo
 // countKept counts the records that are never deleted, because they have no time,
 // or, before cutoff, no usable time at which they were stored. It logs the number
 // when it changes. It counts once for each cutoff, so once a day: that reads all
-// that is kept, and with old statistics Postgres can read the whole table. The
-// data set is finished then.
+// that is kept, and with old statistics Postgres can read the whole table.
 func (s *Service) countKept(ctx context.Context, dataset models.RetentionDataset, cutoff time.Time) error {
-	if s.finished(dataset, cutoff) {
+	s.watch.mu.Lock()
+	counted := s.watch.keptAt[dataset].Equal(cutoff)
+	s.watch.mu.Unlock()
+	if counted {
 		return nil
 	}
 	db := s.db.WithContext(ctx)
@@ -563,7 +602,7 @@ func (s *Service) countKept(ctx context.Context, dataset models.RetentionDataset
 	}
 	s.watch.mu.Lock()
 	defer s.watch.mu.Unlock()
-	s.watch.finished[dataset] = cutoff
+	s.watch.keptAt[dataset] = cutoff
 	if s.watch.kept[dataset] != kept {
 		s.watch.kept[dataset] = kept
 		logger.Warnf("Retention: %d rows of %s are never deleted, as they have no usable time_stamp or created_at", kept, dataset)

@@ -72,11 +72,14 @@ type clockWatch struct {
 	older    string                                // replicas
 	raised   map[models.RetentionDataset]int       // to a minimum
 	kept     map[models.RetentionDataset]int64     // records without a time
-	finished map[models.RetentionDataset]time.Time // the cutoff of the last run that got to its end
+	keptAt   map[models.RetentionDataset]time.Time // the cutoff when they were last counted
+	finished map[models.RetentionDataset]time.Time // the cutoff of the last run that got to its end, not of chat records
+	stopped  map[models.RetentionDataset]stopped   // where the next pass goes on
 }
 
 func newClockWatch(now reading) *clockWatch {
-	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{}, finished: map[models.RetentionDataset]time.Time{}}
+	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{},
+		keptAt: map[models.RetentionDataset]time.Time{}, finished: map[models.RetentionDataset]time.Time{}, stopped: map[models.RetentionDataset]stopped{}}
 }
 
 // log returns ErrClock with the reason, and logs it once.

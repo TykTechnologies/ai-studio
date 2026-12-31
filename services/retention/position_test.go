@@ -22,6 +22,7 @@ func nextDay(s *Service) {
 	s.watch.mu.Lock()
 	defer s.watch.mu.Unlock()
 	clear(s.watch.finished)
+	clear(s.watch.keptAt)
 }
 
 // set changes a setting of the test's Postgres database.
@@ -65,23 +66,168 @@ func TestPurge_Position_Postgres(t *testing.T) {
 	})
 }
 
-// A row that is stored behind the position is deleted by the next run that searches.
+// A row that is stored behind the position is deleted before the run is done.
 func TestPurge_StoredBehindPosition_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		stored := false
 		s, _ := purger(t, db, func() {
 			if !stored {
 				stored = true
-				proxyLogs(t, db, 1, ago(60), ago(60))
+				proxyLogs(t, db, deleteBatch+1, ago(60), ago(60))
 			}
 		})
 		keep(db, logs, ptr(40))
 		proxyLogs(t, db, deleteBatch+5, ago(50), ago(50))
-		assert.Equal(t, []result{{logs, models.RetentionBatch, deleteBatch + 5, models.RetentionDone}}, results(purge(t, s)))
-		assert.EqualValues(t, 1, count(t, db, &models.ProxyLog{}))
-		nextDay(s)
-		assert.Equal(t, []result{{logs, models.RetentionBatch, 1, models.RetentionDone}}, results(purge(t, s)))
+		assert.Equal(t, []result{{logs, models.RetentionBatch, 2*deleteBatch + 6, models.RetentionDone}}, results(purge(t, s)))
 		assert.Zero(t, count(t, db, &models.ProxyLog{}))
+	})
+}
+
+// batches says of each batch of a data set whether it went on after a position.
+func batches(t *testing.T, db *gorm.DB, dataset models.RetentionDataset) *[]bool {
+	t.Helper()
+	after := new([]bool)
+	require.NoError(t, db.Callback().Row().Before("*").Register("test:batches", func(tx *gorm.DB) {
+		if sql := tx.Statement.SQL.String(); strings.HasPrefix(sql, "DELETE FROM") && strings.Contains(sql, string(dataset)) {
+			*after = append(*after, strings.Contains(sql, ".id > "))
+		}
+	}))
+	return after
+}
+
+// stoppedPass is a pass whose time is up after n batches.
+func stoppedPass(t *testing.T, s *Service, c *testClock, after *[]bool, n int) []Run {
+	t.Helper()
+	*after = nil
+	runs, err := s.Purge(context.Background(), func() bool {
+		if len(*after) == n {
+			c.uptime += workTime
+		}
+		return true
+	})
+	require.NoError(t, err)
+	s.watch.last = s.clock()
+	return runs
+}
+
+// A run that its time has stopped is taken up after the last row deleted, and is
+// done only when a search from the oldest row finds nothing.
+func TestPurge_GoesOnInNextPass_Postgres(t *testing.T) {
+	for _, dataset := range []models.RetentionDataset{logs, chats} {
+		t.Run(string(dataset), func(t *testing.T) {
+			pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+				s, c := purger(t, db, nil)
+				after := batches(t, db, dataset)
+				if dataset == logs {
+					keep(db, chats, nil)
+					keep(db, logs, ptr(40))
+					proxyLogs(t, db, 2*deleteBatch+5, ago(50), ago(50))
+				} else {
+					old(t, db, ago(50), 2*deleteBatch+5)
+				}
+				stopped := []result{{dataset, models.RetentionBatch, deleteBatch, models.RetentionStopped}}
+				assert.Equal(t, stopped, results(stoppedPass(t, s, c, after, 1)))
+				assert.Equal(t, []bool{false}, *after)
+				assert.Equal(t, stopped, results(stoppedPass(t, s, c, after, 1)))
+				assert.Equal(t, []bool{true}, *after)
+
+				rows := int64(5)
+				if dataset == logs { // a late chat record is not deleted in its day
+					proxyLogs(t, db, 1, ago(60), ago(60))
+					rows++
+				}
+				*after = nil
+				assert.Equal(t, []result{{dataset, models.RetentionBatch, rows, models.RetentionDone}}, results(purge(t, s)))
+				want := []bool{true, true, false}
+				if dataset == logs {
+					want = append(want, true, false) // the row behind it, and once more
+				}
+				assert.Equal(t, want, *after)
+				var n int64
+				require.NoError(t, db.Table(string(dataset)).Count(&n).Error)
+				assert.Zero(t, n)
+				assert.Empty(t, s.watch.stopped)
+			})
+		})
+	}
+}
+
+// The position isn't used again after anything but the end of a pass's time.
+func TestPurge_PositionDropped_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		after := batches(t, db, logs)
+		broken, fails := errors.New("no answer"), false
+		require.NoError(t, db.Callback().Row().Before("*").Register("test:fails", func(tx *gorm.DB) {
+			if fails && strings.HasPrefix(tx.Statement.SQL.String(), "DELETE FROM") {
+				_ = tx.AddError(broken)
+			}
+		}))
+		for name, between := range map[string]func(s *Service){
+			"new cutoff": func(*Service) { keep(db, logs, ptr(39)) },
+			"lease lost between passes": func(s *Service) {
+				_, err := s.Purge(ctx, never)
+				require.NoError(t, err)
+			},
+			"lease lost in a pass": func(s *Service) {
+				n := len(*after)
+				_, err := s.Purge(ctx, func() bool { return len(*after) == n })
+				require.NoError(t, err)
+			},
+			"failure": func(s *Service) {
+				fails = true
+				defer func() { fails = false }()
+				runs, err := s.Purge(ctx, always)
+				require.NoError(t, err)
+				require.Equal(t, []result{{logs, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				s, c := purger(t, db, nil)
+				require.NoError(t, db.Exec("DELETE FROM proxy_logs").Error)
+				keep(db, chats, nil)
+				keep(db, logs, ptr(40))
+				proxyLogs(t, db, 3*deleteBatch, ago(50), ago(50))
+				stoppedPass(t, s, c, after, 1)
+				require.Len(t, s.watch.stopped, 1)
+				between(s)
+				*after = nil
+				require.Len(t, purge(t, s), 1)
+				require.NotEmpty(t, *after)
+				assert.False(t, (*after)[0])
+				assert.Zero(t, count(t, db, &models.ProxyLog{}))
+			})
+		}
+	})
+}
+
+// Of chat records it is only for the same day and cutoff.
+func TestPurge_PositionOfDay_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, c := purger(t, db, nil)
+		after := batches(t, db, chats)
+		wrong, day := ago(60), ago(50)
+		old(t, db, wrong, 3)
+		old(t, db, day, 3*deleteBatch)
+		seal(t, s, wrong, day)
+		sealedAgo(t, db, time.Hour)
+		add := func(n int) {
+			res := db.Model(&models.UsageDailyState{}).Where("day = ?", wrong).Update("records", gorm.Expr("records + ?", n))
+			require.NoError(t, res.Error)
+			require.EqualValues(t, 1, res.RowsAffected)
+		}
+		add(1) // so that its records stay
+		stoppedPass(t, s, c, after, 1)
+		require.Equal(t, []bool{false}, *after)
+		keep(db, chats, ptr(39))
+		stoppedPass(t, s, c, after, 1)
+		require.Equal(t, []bool{false}, *after, "another cutoff")
+
+		add(-1)
+		*after = nil
+		assert.Equal(t, []result{{chats, models.RetentionBatch, deleteBatch + 3, models.RetentionDone}}, results(purge(t, s)))
+		assert.Equal(t, []bool{false, true, false, true, true, false}, *after, "the earlier day, then the one that was stopped")
+		assert.Zero(t, count(t, db, &models.LLMChatRecord{}))
 	})
 }
 
@@ -354,4 +500,22 @@ func TestPurge_EmptyBatchIsNotTheEnd_Postgres(t *testing.T) {
 	require.NoError(t, other.Commit().Error)
 	assert.Equal(t, []result{{logs, models.RetentionBatch, 5, models.RetentionDone}}, results(<-done))
 	assert.Zero(t, count(t, db, &models.ProxyLog{}))
+}
+
+// How the database writes a time makes no difference to where the next batch goes
+// on: after the newest row, to the microsecond.
+func TestDelete_PositionDateStyle_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	s, _ := purger(t, db, nil)
+	set(t, db, "DateStyle", "German, DMY")
+	keep(db, logs, ptr(40))
+	newest := time.Date(2025, 2, 1, 12, 0, 0, 123456000, time.UTC)
+	storeEvent(t, db, logs, newest, newest)
+	january := time.Date(2025, 1, 31, 12, 0, 0, 0, time.UTC)
+	storeEvent(t, db, logs, january, january)
+	var p position
+	n, err := s.deleteEventsBatch(context.Background(), logs, ago(40), &p, nil)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, n)
+	assert.Equal(t, position{at: "2025-02-01 12:00:00.123456", id: 1}, p)
 }
