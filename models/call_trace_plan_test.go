@@ -46,11 +46,4 @@ func TestCallSpansSQL_SQLitePlans(t *testing.T) {
 		assert.Contains(t, p, "idx_llm_chat_records_request_id")
 		assert.Contains(t, p, ChatRecordTraceSpanIndex)
 	}
-	var fill string
-	require.NoError(t, db.Callback().Update().After("gorm:update").Register("fill", func(tx *gorm.DB) {
-		fill = tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...)
-	}))
-	_, err = FillProxyLogTraceIDs(db, 1, "t", []string{"a", "b"})
-	require.NoError(t, err)
-	assert.Contains(t, plan(fill), "idx_proxy_logs_trace_span")
 }

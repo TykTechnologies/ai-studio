@@ -181,58 +181,6 @@ func TestCallTraces_OwnSpan(t *testing.T) {
 	})
 }
 
-func TestFillProxyLogTraceIDs(t *testing.T) {
-	eachTraceDB(t, func(t *testing.T, db *gorm.DB) {
-		trace, other := fmt.Sprintf("%032x", 1), fmt.Sprintf("%032x", 2)
-		for name, l := range map[string]models.ProxyLog{
-			"one":       {AppID: 1, TraceSpanID: spanHex(1)},
-			"failover":  {AppID: 1, TraceSpanID: spanHex(1)},
-			"two":       {AppID: 1, TraceSpanID: spanHex(2)},
-			"known":     {AppID: 1, TraceSpanID: spanHex(2), TraceID: other},
-			"not named": {AppID: 1, TraceSpanID: spanHex(3)},
-			"untraced":  {AppID: 1},
-			"other App": {AppID: 2, TraceSpanID: spanHex(1)},
-		} {
-			l.RequestID = name
-			require.NoError(t, db.Create(&l).Error)
-		}
-		// As on a row from before the column.
-		require.NoError(t, db.Exec("UPDATE proxy_logs SET trace_id = NULL WHERE request_id = 'two'").Error)
-		logs := func() map[string]models.ProxyLog {
-			var rows []models.ProxyLog
-			require.NoError(t, db.Raw("SELECT * FROM proxy_logs").Scan(&rows).Error)
-			out := map[string]models.ProxyLog{}
-			for _, l := range rows {
-				out[l.RequestID] = l
-			}
-			return out
-		}
-		want := logs()
-
-		spans := []string{spanHex(1), "", spanHex(2)}
-		n, err := models.FillProxyLogTraceIDs(db, 1, trace, spans)
-		require.NoError(t, err)
-		assert.EqualValues(t, 3, n)
-		for _, name := range []string{"one", "failover", "two"} {
-			l := want[name]
-			l.TraceID = trace
-			want[name] = l
-		}
-		assert.Equal(t, want, logs(), "nothing else changes, updated_at included")
-		assert.Equal(t, []string{spanHex(1), "", spanHex(2)}, spans)
-
-		for _, again := range []struct {
-			trace string
-			spans []string
-		}{{other, spans}, {trace, []string{""}}, {trace, nil}, {"", []string{spanHex(3)}}} {
-			n, err = models.FillProxyLogTraceIDs(db, 1, again.trace, again.spans)
-			require.NoError(t, err)
-			assert.Zero(t, n, again)
-		}
-		assert.Equal(t, want, logs())
-	})
-}
-
 // Starting on a database from before the trace and call ids adds the columns,
 // also to partitions that exist, and leaves the rows as they were.
 func TestTraceIDColumnsUpgrade(t *testing.T) {

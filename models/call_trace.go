@@ -242,23 +242,3 @@ func SpanCalls(db *gorm.DB, scope AgentTraceAppScope, appID uint, spanID []byte,
 	slices.Reverse(out)
 	return out, err
 }
-
-// FillProxyLogTraceIDs sets the trace id (hex) of an App's proxy logs with one
-// of the span ids (hex), where they have none yet, and returns how many it set.
-// The writer of a log knows only a trace that the client declared; the others
-// are decided when the calls are assembled into traces.
-func FillProxyLogTraceIDs(db *gorm.DB, appID uint, traceID string, spanIDs []string) (int64, error) {
-	// Every log of an untraced call has the empty span id.
-	spanIDs = slices.DeleteFunc(slices.Clone(spanIDs), func(id string) bool { return id == "" })
-	if traceID == "" || len(spanIDs) == 0 {
-		return 0, nil
-	}
-	app := "app_id = ?"
-	if db.Dialector.Name() != "postgres" {
-		app = "+app_id = ?" // else SQLite reads all logs of the App
-	}
-	// Unscoped, as the condition on deleted_at would offer its index too.
-	res := db.Unscoped().Model(&ProxyLog{}).Where("trace_span_id IN ? AND COALESCE(trace_id, '') = ''", spanIDs).Where(app, appID).
-		UpdateColumn("trace_id", traceID)
-	return res.RowsAffected, res.Error
-}

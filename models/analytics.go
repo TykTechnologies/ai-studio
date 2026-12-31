@@ -563,8 +563,9 @@ type ProxyLog struct {
 	// points the other way.
 	TraceSpanID string `gorm:"size:16;index:idx_proxy_logs_trace_span"`
 	// TraceID is the agent trace (32 hex) of that span. A trace the client
-	// declared is known when the row is written; any other is filled in later
-	// (FillProxyLogTraceIDs), and empty until then. NULL on older rows.
+	// declared is known when the row is written. Any other is decided when the
+	// calls are assembled into traces: it is empty until then, and follows a
+	// call that moves to another trace. NULL on older rows.
 	TraceID string `gorm:"size:32"`
 	// RequestID is the gateway's id for the request (pkg/requestid: the
 	// X-Tyk-AI-Request-ID it answered with, and the request_id of the
