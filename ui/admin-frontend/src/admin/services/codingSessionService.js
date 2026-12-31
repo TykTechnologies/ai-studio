@@ -19,8 +19,17 @@ export const codingSessionService = {
   },
 
   // The calls of the session and of those it started, oldest first.
-  // request_id is only there with proxy-logs:read.
+  // request_id is only there with proxy-logs:read. While agent tracing is on,
+  // and with traces:read, each has trace_session_id and trace_span_id, or
+  // trace_missing_reason.
   calls: (id, params) => page(`/analytics/coding-sessions/${encodeURIComponent(id)}/calls`, params),
+
+  // The agent traces with calls of the session, or of those it started, latest
+  // first (Enterprise, needs traces:read): { data, total_count, missing_reason }.
+  traces: async (id) => {
+    const response = await apiClient.get(`/analytics/coding-sessions/${encodeURIComponent(id)}/traces`);
+    return response.data;
+  },
 
   // From the context ledger (TAS-105, Enterprise): what the context of the
   // session's own calls was made of, without those of the sessions it started.

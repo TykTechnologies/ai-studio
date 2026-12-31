@@ -8,6 +8,7 @@ import SessionBreakdown from "../components/coding-agents/SessionBreakdown";
 import SessionInsights from "../components/coding-agents/SessionInsights";
 import SessionScreeningHits from "../components/coding-agents/SessionScreeningHits";
 import SessionToolCalls from "../components/coding-agents/SessionToolCalls";
+import SessionTraces from "../components/coding-agents/SessionTraces";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import {
@@ -21,6 +22,7 @@ import {
   usageCost,
   usageSum,
 } from "../components/coding-agents/format";
+import { callReason, tracePath } from "../components/coding-agents/traceLinks";
 import { formatDuration, formatTokens } from "../components/agent-tracing/sessionFilters";
 import { codingSessionService } from "../services/codingSessionService";
 import { ContentBox, TitleBox } from "../styles/sharedStyles";
@@ -56,6 +58,7 @@ const CodingSessionDetail = () => {
   // The log is a dialog on the App's page, which a role in a Workspace opens too.
   const canOpenLogs = can(P.PROXY_LOGS_READ) && canAnywhere(P.APPS_READ);
   const isEnterprise = useIsEnterprise();
+  const canOpenTraces = isEnterprise && can(P.TRACES_READ);
   const [chosenTab, setTab] = useState("calls");
   const tab = isEnterprise ? chosenTab : "calls";
   const tabs = Object.entries(TABS).filter(([value]) => value !== "hits" || can(P.COMPLIANCE_READ));
@@ -219,6 +222,25 @@ const CodingSessionDetail = () => {
     });
   }
 
+  // The calls say nothing about traces while tracing is off.
+  if (canOpenTraces && calls.data.some((c) => c.trace_span_id || c.trace_missing_reason)) {
+    columns.push({
+      field: "trace",
+      headerName: "Trace",
+      renderCell: (c) =>
+        c.trace_span_id ? (
+          <Link component={RouterLink} to={tracePath(c.trace_session_id, c.trace_span_id)}>
+            Open trace
+          </Link>
+        ) : (
+          callReason(c.trace_missing_reason).label
+        ),
+    });
+  }
+  const traceNotes = canOpenTraces
+    ? [...new Set(calls.data.filter((c) => c.trace_missing_reason).map((c) => callReason(c.trace_missing_reason).text))]
+    : [];
+
   return (
     <>
       <TitleBox top="64px">
@@ -260,6 +282,11 @@ const CodingSessionDetail = () => {
                 </Link>
               </Fact>
             )}
+            {canOpenTraces && (
+              <Fact label="Agent trace">
+                <SessionTraces key={id} id={id} />
+              </Fact>
+            )}
           </Grid>
         </Section>
         <Section title="Totals">
@@ -297,6 +324,11 @@ const CodingSessionDetail = () => {
                     {callsError}
                   </Alert>
                 )}
+                {traceNotes.map((text) => (
+                  <Typography key={text} variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    {text}
+                  </Typography>
+                ))}
                 <DataTable
                   ariaLabel="Calls"
                   columns={columns}
