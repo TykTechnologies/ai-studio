@@ -519,3 +519,15 @@ func TestDelete_PositionDateStyle_Postgres(t *testing.T) {
 	assert.EqualValues(t, 2, n)
 	assert.Equal(t, position{at: "2025-02-01 12:00:00.123456", id: 1}, p)
 }
+
+// Postgres writes no text for a time of -infinity, which only an import can store.
+func TestPurge_PositionWithoutTime_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	s, _ := purger(t, db, nil)
+	keep(db, chats, nil)
+	keep(db, logs, ptr(40))
+	proxyLogs(t, db, 2*deleteBatch+5, ago(50), ago(50))
+	require.NoError(t, db.Exec("UPDATE proxy_logs SET time_stamp = '-infinity' WHERE id > ?", deleteBatch).Error)
+	assert.Equal(t, []result{{logs, models.RetentionBatch, 2*deleteBatch + 5, models.RetentionDone}}, results(purge(t, s)))
+	assert.Zero(t, count(t, db, &models.ProxyLog{}))
+}

@@ -94,9 +94,13 @@ func (p position) after(db *gorm.DB, table string) clause.Expr {
 	return clause.Expr{SQL: column + " >= " + at + " AND (" + column + " > " + at + " OR " + table + ".id > ?)", Vars: []any{p.at, p.at, p.id}}
 }
 
-// last returns the position after a batch.
+// last returns the position after a batch. A row without At, whose time is
+// -infinity on Postgres, comes before all others and doesn't move it.
 func (p position) last(deleted []deletedRow) position {
 	for _, d := range deleted {
+		if d.At == "" {
+			continue
+		}
 		if d.At > p.at || d.At == p.at && d.ID > p.id {
 			p = position{at: d.At, id: d.ID}
 		}
