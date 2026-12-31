@@ -157,28 +157,49 @@ func TestPendingChanges_OwnWorkspaceAndOAuthOnlyIsNotStained(t *testing.T) {
 	assert.Equal(t, 1, *pc.OutsideTotal)
 }
 
-// An App's guardrail capability travels with a push, unlike the App.
+// An App's guardrail capability travels with a push, unlike the App: only its
+// own changes are listed, whichever way the App itself changed.
 func TestPendingChanges_GuardrailCapability(t *testing.T) {
 	f := newWSFixture(t)
-	f.changed(t, &models.App{Name: "Plain", Namespace: "edge-1"}, f.w2)
-	attested := &models.App{Name: "Attested", Namespace: "edge-1"}
-	f.changed(t, attested, f.w2)
-	require.NoError(t, f.db.Model(attested).UpdateColumn("guardrail_capability", "read_only").Error)
-
-	listed := func() {
+	capability := func(name string, at time.Time) *models.App {
 		t.Helper()
-		pc, err := f.svc.GetPendingChangesFor("edge-1", &f.w1)
-		require.NoError(t, err)
-		require.Len(t, pc.Changes, 1)
-		assert.Equal(t, "guardrail_capability", pc.Changes[0].Type)
-		assert.Equal(t, "Attested", pc.Changes[0].Name)
-		assert.True(t, *pc.Stained, "a push limited to W1 would carry it")
+		app := &models.App{Name: name, Namespace: "edge-1", GuardrailCapability: "read_only"}
+		f.changed(t, app, f.w2)
+		require.NoError(t, f.db.Model(app).UpdateColumn("guardrail_capability_changed_at", at).Error)
+		return app
 	}
-	listed()
-	// Reset, as a change to the App's resources does.
-	require.NoError(t, f.db.Model(attested).UpdateColumns(map[string]interface{}{
-		"guardrail_capability": "", "guardrail_capability_reset_at": time.Now()}).Error)
-	listed()
+	f.changed(t, &models.App{Name: "Never attested", Namespace: "edge-1"}, f.w2)
+	capability("Attested before the push, edited after it", f.push.Add(-time.Minute))
+	require.NoError(t, f.db.Delete(capability("Deleted", f.push.Add(time.Minute))).Error)
+	at := f.push.Add(2 * time.Minute)
+	attested := capability("Attested", at)
+
+	pc, err := f.svc.GetPendingChangesFor("edge-1", &f.w1)
+	require.NoError(t, err)
+	require.Len(t, pc.Changes, 1, "%v", pc.Changes)
+	assert.Equal(t, "guardrail_capability", pc.Changes[0].Type)
+	assert.Equal(t, attested.ID, pc.Changes[0].ID)
+	assert.Equal(t, services.PendingChangeUpdated, pc.Changes[0].Change, "though the App is newer than the push")
+	assert.WithinDuration(t, at, pc.Changes[0].At, time.Millisecond)
+	assert.Equal(t, 1, pc.Total)
+	assert.Equal(t, []services.PendingWorkspaceTotal{{WorkspaceID: f.w2, Name: "W2", Total: 1}}, pc.ByWorkspace)
+	assert.Equal(t, 1, *pc.OutsideTotal)
+	assert.True(t, *pc.Stained, "a push limited to W1 would carry it")
+	own, err := f.svc.GetPendingChangesFor("edge-1", &f.w2)
+	require.NoError(t, err)
+	assert.False(t, *own.Stained)
+
+	// Before any push every capability that was ever set is listed.
+	require.NoError(t, f.db.Where("1 = 1").Delete(&models.NamespaceSyncStatus{}).Error)
+	pc, err = f.svc.GetPendingChanges("edge-1")
+	require.NoError(t, err)
+	require.Equal(t, services.PendingBaselineNone, pc.Baseline)
+	assert.Equal(t, 2, pc.Total)
+	require.Len(t, pc.Changes, 2)
+	for _, c := range pc.Changes {
+		assert.Equal(t, "guardrail_capability", c.Type)
+		assert.False(t, c.At.IsZero())
+	}
 }
 
 // Totals and the stain summary cover every change, not only the 200 listed.

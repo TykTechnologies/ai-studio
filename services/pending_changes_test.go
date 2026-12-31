@@ -268,6 +268,7 @@ func TestEnsurePendingChangeIndexes_IsIdempotent(t *testing.T) {
 	require.NoError(t, services.EnsurePendingChangeIndexes(db), "second run is a no-op")
 	assert.True(t, db.Migrator().HasIndex(&models.LLM{}, "idx_llms_ns_updated_at"), "namespaced tables index (namespace, updated_at)")
 	assert.True(t, db.Migrator().HasIndex(&models.ModelPrice{}, "idx_model_prices_updated_at"), "global tables index updated_at alone")
+	assert.True(t, db.Migrator().HasIndex(&models.App{}, "idx_apps_ns_guardrail_capability_changed_at"), "a property's changes are listed by their own time")
 }
 
 // A table with more changes than the cap returns the newest ones and still

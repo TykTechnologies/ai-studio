@@ -98,6 +98,10 @@ type App struct {
 	// Cleared when the capability is attested again.
 	GuardrailCapabilityResetBy *uint      `json:"guardrail_capability_reset_by"`
 	GuardrailCapabilityResetAt *time.Time `json:"guardrail_capability_reset_at"`
+	// GuardrailCapabilityChangedAt is when GuardrailCapability last got another
+	// value, however that came about; nil for never. Each statement that writes
+	// the capability writes it too. The pending changes list goes by it.
+	GuardrailCapabilityChangedAt *time.Time `json:"-"`
 	// PluginResources are the App's plugin resource grants, once
 	// LoadAppPluginResources has read them for an App that is sent to an edge
 	// (PluginResourcesLoaded). No gorm association: AppPluginResource.App would
@@ -121,6 +125,7 @@ type App struct {
 // Only the guardrail capability service (Service.SetAppGuardrailCapability
 // and the reset on a resource change) and SetAppSubjectAssertion write them.
 var AppGuardedColumns = []string{"guardrail_capability", "guardrail_capability_reset_by", "guardrail_capability_reset_at",
+	"guardrail_capability_changed_at",
 	"may_assert_subject", "assert_subject_pattern"}
 
 type Apps []App

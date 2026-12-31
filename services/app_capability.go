@@ -186,6 +186,9 @@ func (s *Service) SetAppGuardrailCapability(appID uint, value string, userID uin
 		"guardrail_capability":          string(c),
 		"guardrail_capability_reset_by": nil,
 		"guardrail_capability_reset_at": nil,
+		// Only for another value than the one stored now.
+		"guardrail_capability_changed_at": gorm.Expr(
+			"CASE WHEN COALESCE(guardrail_capability, '') <> ? THEN ? ELSE guardrail_capability_changed_at END", string(c), time.Now()),
 	}).Error; err != nil {
 		return nil, err
 	}
@@ -336,14 +339,16 @@ func clearGuardrailCapability(tx *gorm.DB, appID uint, by *uint) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	now := time.Now()
 	updates := map[string]any{
-		"guardrail_capability":          "",
-		"guardrail_capability_reset_by": nil,
-		"guardrail_capability_reset_at": nil,
+		"guardrail_capability":            "",
+		"guardrail_capability_reset_by":   nil,
+		"guardrail_capability_reset_at":   nil,
+		"guardrail_capability_changed_at": now, // it had a value: only an attested App gets here
 	}
 	if visible {
 		updates["guardrail_capability_reset_by"] = by
-		updates["guardrail_capability_reset_at"] = time.Now()
+		updates["guardrail_capability_reset_at"] = now
 	}
 	return visible, tx.Model(&models.App{}).Where("id = ?", appID).Updates(updates).Error
 }

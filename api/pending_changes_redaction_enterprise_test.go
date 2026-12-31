@@ -53,6 +53,10 @@ func TestPendingChanges_RedactedForAWorkspaceScopedCaller(t *testing.T) {
 	stamp(&models.ModelRouter{Name: "Hidden W2 router", Slug: "hidden-w2", Namespace: "default"}, w2.ID)
 	stamp(&models.ModelRouter{Name: "Own W1 router", Slug: "own-w1", Namespace: "default"}, w1.ID)
 	stamp(&models.LLM{Name: "W2 LLM", Namespace: "default"}, w2.ID)
+	attested := &models.App{Name: "Hidden W2 App", Namespace: "default"}
+	stamp(attested, w2.ID)
+	_, err = f.api.service.SetAppGuardrailCapability(attested.ID, "read_only", f.owner.ID)
+	require.NoError(t, err)
 
 	get := func(as *models.User, query string) services.PendingChanges {
 		w := f.do("GET", "/api/v1/sync/pending-changes?namespace=default"+query, nil, as)
@@ -79,6 +83,11 @@ func TestPendingChanges_RedactedForAWorkspaceScopedCaller(t *testing.T) {
 	assert.Zero(t, hidden.ID)
 	assert.Empty(t, hidden.Name)
 	assert.Empty(t, hidden.WorkspaceName, "no binding in W2: no name")
+	capability := find(scoped, "guardrail_capability", w2.ID, true)
+	require.NotNil(t, capability, "so is the capability of a W2 App")
+	assert.Zero(t, capability.ID)
+	assert.Empty(t, capability.Name)
+	assert.Empty(t, capability.WorkspaceName)
 	own := find(scoped, "model_router", w1.ID, false)
 	require.NotNil(t, own)
 	assert.Equal(t, "Own W1 router", own.Name)
@@ -111,4 +120,8 @@ func TestPendingChanges_RedactedForAWorkspaceScopedCaller(t *testing.T) {
 	require.NotNil(t, all)
 	assert.Equal(t, "Hidden W2 router", all.Name)
 	assert.Equal(t, "W2", all.WorkspaceName)
+	all = find(full, "guardrail_capability", w2.ID, false)
+	require.NotNil(t, all)
+	assert.Equal(t, attested.ID, all.ID)
+	assert.Equal(t, "Hidden W2 App", all.Name)
 }

@@ -100,6 +100,28 @@ func TestPushPrecondition_StainedPushIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, f.post(t, "/api/v1/namespaces/ns1/reload", nil).Code)
 }
 
+// The guardrail capability of another Workspace's App stops the push; an edit
+// of that App, which waits for no push, does not.
+func TestPushPrecondition_GuardrailCapability(t *testing.T) {
+	f := setupPushPrecondition(t)
+	db := f.api.service.DB
+	app := &models.App{Name: "Theirs", Namespace: "ns1"}
+	require.NoError(t, db.Create(app).Error)
+	require.NoError(t, db.Model(app).UpdateColumn("workspace_id", f.w2).Error)
+	only := map[string]any{"only_workspace_id": f.w1}
+	assert.Equal(t, http.StatusAccepted, f.post(t, "/api/v1/namespaces/ns1/reload", only).Code)
+
+	time.Sleep(5 * time.Millisecond)
+	_, err := f.api.service.SetAppGuardrailCapability(app.ID, "read_only", 0)
+	require.NoError(t, err)
+	w := f.post(t, "/api/v1/namespaces/ns1/reload", only)
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	var body PushStainedBody
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Changes, 1)
+	assert.Equal(t, "guardrail_capability", body.Changes[0].Type)
+}
+
 func TestPushPrecondition_OwnChangesPush(t *testing.T) {
 	f := setupPushPrecondition(t)
 	f.llm(t, "Mine", "ns2", f.w1)

@@ -2,9 +2,11 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -215,6 +217,74 @@ func TestAppUpdate_DoesNotWriteBackStaleCapability(t *testing.T) {
 	_, err = f.svc.PatchAppMetadata(f.app.ID, "k", `"v"`, false)
 	require.NoError(t, err)
 	assert.Equal(t, "acting", f.stored(t).GuardrailCapability)
+}
+
+// Every change of the capability is a pending change, whatever made it, and
+// nothing else done to the App is.
+func TestGuardrailCapability_PendingChanges(t *testing.T) {
+	for _, guarded := range []bool{true, false} { // a visible reset, and a quiet one
+		t.Run(fmt.Sprintf("guarded=%v", guarded), func(t *testing.T) {
+			f := newDriftFixture(t, guarded)
+			listed := func(want bool, msg string, change func() error) {
+				t.Helper()
+				require.NoError(t, models.MarkNamespacePushed(f.db, "default", time.Now()))
+				time.Sleep(5 * time.Millisecond)
+				require.NoError(t, change(), msg)
+				pending, err := NewSyncStatusService(f.db).GetPendingChanges("default")
+				require.NoError(t, err)
+				var ids []uint
+				for _, c := range pending.Changes {
+					if c.Type == "guardrail_capability" {
+						ids = append(ids, c.ID)
+					}
+				}
+				if want {
+					assert.Equal(t, []uint{f.app.ID}, ids, msg)
+				} else {
+					assert.Empty(t, ids, msg)
+				}
+			}
+			attest := func(value string) func() error {
+				return func() error {
+					_, err := f.svc.SetAppGuardrailCapability(f.app.ID, value, f.admin.ID)
+					return err
+				}
+			}
+			byWriter, byAdmin := WithCapabilityActor(f.writer.ID, false), WithCapabilityActor(f.admin.ID, true)
+
+			listed(false, "an edit that keeps the attestation", func() error {
+				_, err := f.svc.UpdateApp(f.app.ID, "Visor 2", "new", f.writer.ID, nil, []uint{f.llm.ID}, []uint{f.tool.ID}, nil, nil, nil, byWriter)
+				return err
+			})
+			listed(false, "a full administrator's grant", func() error {
+				_, err := f.svc.AddToolToApp(f.app.ID, f.tool2.ID, byAdmin)
+				return err
+			})
+			listed(false, "the same value", attest("read_only"))
+			listed(true, "another value", attest("read_tools"))
+			listed(true, "cleared by hand", attest(""))
+			listed(true, "attested", attest("read_only"))
+			listed(true, "a reset", func() error { return f.svc.RemoveToolFromApp(f.app.ID, f.tool2.ID, byWriter) })
+			require.Empty(t, f.stored(t).GuardrailCapability)
+			listed(false, "a grant with nothing to reset", func() error {
+				_, err := f.svc.AddToolToApp(f.app.ID, f.tool2.ID, byWriter)
+				return err
+			})
+			// It also dismisses the record of a visible reset, which edges do
+			// not get.
+			listed(false, "cleared again", attest(""))
+			assert.Nil(t, f.stored(t).GuardrailCapabilityResetAt)
+
+			// A save of the whole App does not write the time back.
+			stale := f.stored(t)
+			listed(true, "attested under a stale save", func() error {
+				if err := attest("acting")(); err != nil {
+					return err
+				}
+				return stale.Update(f.db)
+			})
+		})
+	}
 }
 
 // .44: plugin resources are something Studio cannot classify.
