@@ -2,7 +2,7 @@ import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import testTheme from "../utils/testTheme";
 import AgentSessionDetail from "./AgentSessionDetail";
 import agentTracingService from "../services/agentTracingService";
@@ -23,10 +23,17 @@ jest.mock("../services/agentTracingService", () => ({
 jest.mock("../context/EditionContext");
 jest.mock("../../components/common/Icon", () => () => null);
 
-const renderPage = () =>
+const Where = () => {
+  const { search } = useLocation();
+  return <span data-testid="where">{`${useNavigationType()} ${search}`}</span>;
+};
+const where = () => screen.getByTestId("where").textContent;
+
+const renderPage = (search = "") =>
   render(
     <ThemeProvider theme={testTheme}>
-      <MemoryRouter initialEntries={[`/admin/agent-sessions/${SESSION_ID}`]}>
+      <MemoryRouter initialEntries={[`/admin/agent-sessions/${SESSION_ID}${search}`]}>
+        <Where />
         <Routes>
           <Route path="/admin/agent-sessions/:sessionId" element={<AgentSessionDetail />} />
         </Routes>
@@ -49,7 +56,7 @@ beforeEach(() => {
         : { data: spans.slice(0, 3), next_cursor: "p2", resources: [{ type: "llm", id: "5", name: "GPT Production" }] },
     ),
   );
-  agentTracingService.getSpan.mockImplementation((id) => Promise.resolve({ span: spanById(id), events: [], resources: [] }));
+  agentTracingService.getSpan.mockImplementation((id) => Promise.resolve({ span: spanById(id), events: [], resources: [], session_id: SESSION_ID }));
   agentTracingService.getPayload.mockResolvedValue({
     part: "request",
     content_state: "full",
@@ -392,5 +399,90 @@ describe("AgentSessionDetail", () => {
     expect(row(ids.client)).toHaveAttribute("aria-pressed", "true");
     expect(agentTracingService.listSpans).toHaveBeenLastCalledWith(SESSION_ID, { limit: 1000, include: "previews", from: at(3), to: new Date(T0 + 6001).toISOString() });
     expect(agentTracingService.getSpan).not.toHaveBeenCalledWith(ids.client, expect.anything());
+  });
+
+  describe("opened at a step with ?span=", () => {
+    const dialogFor = (name) => screen.findByRole("dialog", { name });
+    const at = (sec) => new Date(T0 + sec * 1000).toISOString();
+    const NOT_FOUND = "The linked step is not in this session, or it has expired.";
+
+    it("opens the step's drawer and selects it in both views", async () => {
+      renderPage(`?span=${ids.tool1}`);
+      await dialogFor("tools/call web_search");
+      expect(agentTracingService.getSpan).toHaveBeenCalledWith(ids.tool1, 7);
+      await screen.findByTestId("transcript");
+      fireEvent.keyDown(document.body, { key: "2" });
+      await waitFor(() => expect(row(ids.tool1)).toHaveAttribute("aria-pressed", "true"));
+      expect(where()).toBe(`POP ?span=${ids.tool1}`);
+    });
+
+    it("follows the open step in the URL, replacing the history entry, and clears it on close", async () => {
+      renderPage("?x=1");
+      await loaded();
+      fireEvent.click(row(ids.tool1));
+      const drawer = await dialogFor("tools/call web_search");
+      expect(where()).toBe(`REPLACE ?x=1&span=${ids.tool1}`);
+      fireEvent.keyDown(drawer, { key: "j" });
+      await waitFor(() => expect(where()).toBe(`REPLACE ?x=1&span=${ids.llm2}`));
+      fireEvent.click(screen.getByRole("button", { name: "Close span details" }));
+      await waitFor(() => expect(where()).toBe("REPLACE ?x=1"));
+    });
+
+    it("loads the part of a large session that holds the step", async () => {
+      const big = detail();
+      big.session = { ...big.session, totals: { ...big.session.totals, span_count: 60000 } };
+      big.traces = [
+        { trace_id: "t0", turn_index: 0, started_at: at(0), ended_at: at(2), status: "error", totals: { span_count: 3000, error_count: 1 } },
+        { trace_id: "t1", turn_index: 1, started_at: at(3), ended_at: at(6), status: "ok", totals: { span_count: 3000 } },
+      ];
+      agentTracingService.getSession.mockResolvedValue(big);
+      agentTracingService.listSpans.mockImplementation((_id, params) => {
+        const from = Date.parse(params.from);
+        const to = Date.parse(params.to);
+        return Promise.resolve({ data: spans.filter((sp) => Date.parse(sp.start_time) >= from && Date.parse(sp.start_time) < to), next_cursor: null });
+      });
+      renderPage(`?span=${ids.client}`);
+      await dialogFor("read_file");
+      await waitFor(() => expect(agentTracingService.listSpans).toHaveBeenCalled());
+      // Straight to the second turn, not first to the one with the error.
+      expect(agentTracingService.listSpans.mock.calls.map((c) => c[1])).toEqual([
+        { limit: 1000, include: "previews", from: at(3), to: new Date(T0 + 6001).toISOString() },
+      ]);
+      fireEvent.keyDown(document.body, { key: "2" });
+      await waitFor(() => expect(row(ids.client)).toHaveAttribute("aria-pressed", "true"));
+    });
+
+    it("opens a large session as usual when the step's start time cannot be read", async () => {
+      const big = detail();
+      big.session = { ...big.session, totals: { ...big.session.totals, span_count: 60000 } };
+      big.traces = [{ trace_id: "t0", turn_index: 0, started_at: at(0), ended_at: at(6), status: "ok", totals: { span_count: 3000 } }];
+      agentTracingService.getSession.mockResolvedValue(big);
+      agentTracingService.getSpan.mockResolvedValue({ span: { ...spanById(ids.tool1), start_time: "not a time" }, session_id: SESSION_ID });
+      renderPage(`?span=${ids.tool1}`);
+      expect(await screen.findByText("Could not look up the linked step. Reload the page to try again.")).toBeInTheDocument();
+      await loaded();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    const notFound = () => Promise.reject(Object.assign(new Error("404"), { response: { status: 404 } }));
+    it.each([
+      ["an unknown or expired step", "00000000000000ff", notFound, NOT_FOUND],
+      ["a step of another session", ids.tool1, () => Promise.resolve({ span: spanById(ids.tool1), session_id: "0192a4c8-7f00-7000-8000-0000000000bb" }), NOT_FOUND],
+      ["a failed lookup", ids.tool1, () => Promise.reject(new Error("network")), "Could not look up the linked step. Reload the page to try again."],
+    ])("shows a message and the session as usual for %s", async (_, id, getSpan, message) => {
+      agentTracingService.getSpan.mockImplementation(getSpan);
+      renderPage(`?span=${id}`);
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      await loaded();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it.each(["xyz", "0000000000000001/../..", "000000000000000G"])("shows a message without a request for the malformed value %s", async (value) => {
+      renderPage(`?span=${encodeURIComponent(value)}`);
+      await loaded();
+      expect(screen.getByText("The link to a step in this session is not valid.")).toBeInTheDocument();
+      expect(agentTracingService.getSpan).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
   });
 });

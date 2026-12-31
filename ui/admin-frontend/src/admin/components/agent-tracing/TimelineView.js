@@ -5,7 +5,7 @@ import { useTheme } from "@mui/material/styles";
 import Unverified from "../common/Unverified";
 import { useSessionDetail } from "./SessionDetailContext";
 import { KIND_LABELS, durationMs, isProblem, sessionBounds, spanTimes } from "./spanModel";
-import { ZOOM_OPEN_TURNS, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, turnRules, turnWindows, viewForSpan, viewForTurn, visibleTimelineRows, zoomView } from "./timelineModel";
+import { ZOOM_OPEN_TURNS, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, timelineRowOf, turnRules, turnWindows, viewForSpan, viewForTurn, viewShowing, visibleTimelineRows, zoomView } from "./timelineModel";
 import { formatDuration, formatTokens } from "./sessionFilters";
 import useWindowDrag from "./useWindowDrag";
 
@@ -86,7 +86,28 @@ const TimelineView = ({ height = 520 }) => {
   // the turns and Fit shows all of it.
   const windows = useMemo(() => turnWindows(spans), [spans]);
   const opening = useMemo(() => openingView(spans, bounds, windows), [spans, bounds, windows]);
-  useEffect(() => setView(opening), [opening]);
+  // Once a step was brought into view, spans that load later leave the view
+  // where it is; a new time range opens as usual.
+  const placed = useRef(null);
+  useEffect(() => {
+    if (placed.current && placed.current.range === range) return;
+    placed.current = null;
+    setView(opening);
+  }, [opening, range]);
+  // A step selected here or in another view is brought into view once: when
+  // it is selected, or when its span loads.
+  const [follow, setFollow] = useState(null);
+  const followed = useRef(null);
+  const scrolled = useRef(null);
+  useEffect(() => {
+    if (followed.current === selectedId) return;
+    const selected = selectedId && index.byId.get(selectedId)?.span;
+    if (!selected) return;
+    followed.current = selectedId;
+    placed.current = { range };
+    setView((v) => viewShowing(v, selected, windows, bounds));
+    setFollow(selectedId);
+  }, [selectedId, index, windows, bounds, range]);
   // Share the visible window so the strip can show where the view is.
   useEffect(() => {
     dispatch({ type: "viewport", viewport: { from: view.from, to: view.to } });
@@ -108,6 +129,12 @@ const TimelineView = ({ height = 520 }) => {
   useEffect(() => {
     list.current?.resetAfterIndex(0);
   }, [shown]);
+  useEffect(() => {
+    if (!follow || scrolled.current === follow) return;
+    scrolled.current = follow;
+    const i = timelineRowOf(shown, follow);
+    if (i >= 0) list.current?.scrollToItem(i, "smart");
+  }, [follow, shown]);
 
   const span = view.to - view.from || 1;
   const total = bounds.to - bounds.from || 1;
