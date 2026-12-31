@@ -213,7 +213,7 @@ func (s *DatabaseBudgetService) CheckSessionCap(ctx context.Context, of budget.S
 	if len(caps) == 0 {
 		return nil
 	}
-	if _, ok := caps.lowest(of); of.ID == "" || of.UserID == 0 {
+	if _, ok := caps.Lowest(of); of.ID == "" || of.UserID == 0 {
 		switch {
 		case !ok:
 		case of.ID == "":

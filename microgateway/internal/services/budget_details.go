@@ -24,9 +24,10 @@ type budgetDetails struct {
 	Members map[uint32]uint                  `json:"members,omitempty"`
 	Budgets []budget.EdgeBudgetSettings      `json:"budgets,omitempty"`
 
-	SessionCaps []budget.SessionCapData `json:"session_caps,omitempty"`
+	SessionCaps      []budget.SessionCapData `json:"session_caps,omitempty"`
+	SessionClassCaps []budget.SessionCapData `json:"session_class_caps,omitempty"`
 
-	sessionCaps sessionCaps                               // SessionCaps
+	sessionCaps budget.SessionCaps                        // SessionCaps and SessionClassCaps
 	settings    map[budgetOwner]budget.EdgeBudgetSettings // Budgets
 }
 
@@ -55,7 +56,7 @@ func (b *BudgetDetails) store(d budgetDetails) {
 	for _, s := range d.Budgets {
 		d.settings[budgetOwner{s.Scope, s.ScopeID}] = s
 	}
-	d.sessionCaps = newSessionCaps(d.SessionCaps)
+	d.sessionCaps = budget.NewSessionCaps(d.SessionCaps, d.SessionClassCaps)
 	b.p.Store(&d)
 }
 
@@ -161,7 +162,7 @@ func (h *BudgetSyncHandler) syncBudgetDetails(p *BudgetSyncPayload) {
 		d.Members, d.Budgets, h.detailsSync.settings = p.Settings.Members, p.Settings.Budgets, true
 	}
 	if p.SessionCapsIncluded {
-		d.SessionCaps, h.detailsSync.sessionCaps = p.SessionCaps, true
+		d.SessionCaps, d.SessionClassCaps, h.detailsSync.sessionCaps = p.SessionCaps, p.SessionClassCaps, true
 	}
 	h.budgetDetails().store(d)
 	h.storeBudgetDetails(d)
@@ -212,7 +213,7 @@ func (h *BudgetSyncHandler) loadBudgetDetails(db *gorm.DB) error {
 		d.Members, d.Budgets = stored.Members, stored.Budgets
 	}
 	if !h.detailsSync.sessionCaps {
-		d.SessionCaps = stored.SessionCaps
+		d.SessionCaps, d.SessionClassCaps = stored.SessionCaps, stored.SessionClassCaps
 	}
 	h.budgetDetails().store(d)
 	h.detailsSync.read, h.detailsSync.stored = true, row.Data

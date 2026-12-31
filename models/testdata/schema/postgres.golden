@@ -3016,6 +3016,17 @@ TABLE retention_settings
   column confirmed_at timestamp with time zone(timestamptz) nullable=YES
   column updated_by bigint(int8) nullable=YES precision=64 scale=0
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE retention_status
+  constraint retention_status_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX retention_status_pkey ON retention_status USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column node character varying(varchar) nullable=NO len=128
+  column state character varying(varchar) nullable=NO len=16
+  column step character varying(varchar) nullable=NO len=16 default=''::character varying
+  column dataset character varying(varchar) nullable=NO len=32 default=''::character varying
+  column reason text(text) nullable=NO default=''::text
+  column waiting_until timestamp with time zone(timestamptz) nullable=YES
+  column checked_at timestamp with time zone(timestamptz) nullable=NO
 TABLE role_bindings
   constraint fk_role_bindings_role FOREIGN KEY (role_id) REFERENCES roles(id)
   constraint role_bindings_pkey PRIMARY KEY (id)

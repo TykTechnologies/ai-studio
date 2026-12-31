@@ -41,6 +41,13 @@ func (s *EdgeService) EdgesWithoutSessionCaps(ctx context.Context) ([]OlderProje
 	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilitySessionCaps)
 }
 
+// EdgesWithoutSessionClassCaps lists the edges, as EdgesWithoutSessionCaps does,
+// that did not report models.EdgeCapabilitySessionClassCaps: they do not enforce
+// caps for autonomous sessions.
+func (s *EdgeService) EdgesWithoutSessionClassCaps(ctx context.Context) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilitySessionClassCaps)
+}
+
 // EdgesWithoutLogOnlyFilters lists the edges, as
 // EdgesWithoutIdentityRequirements does, that did not report
 // models.EdgeCapabilityLogOnlyFilters: while one of them is there, no edge of

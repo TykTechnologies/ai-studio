@@ -45,14 +45,24 @@ type Run struct {
 // after it had removed something. The error is for the pass as a whole.
 // It is ErrClock, which is already logged, when the clock can't be trusted:
 // nothing is sealed or deleted then, but late records are still added. With
-// ErrOlderReplica, nothing is sealed, moved or deleted.
-func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
+// ErrOlderReplica, nothing is sealed, moved or deleted. What came of the pass is
+// also in retention_status.
+func (s *Service) Purge(ctx context.Context, leads func() bool) (runs []Run, err error) {
 	u := s.unheld()
 	unread := u.lookAtStart(ctx) // also when nothing can be deleted yet
 	if !leads() {
+		u.watch.mu.Lock()
+		clear(u.watch.stopped)
+		u.watch.mu.Unlock()
 		return nil, unread
 	}
-	runs, err := u.interrupted(ctx)
+	off, holdsLease := false, leads
+	defer func() {
+		if !off {
+			u.reportEnd(ctx, holdsLease, err)
+		}
+	}()
+	runs, err = u.interrupted(ctx)
 	if err != nil {
 		return runs, err
 	}
@@ -65,8 +75,10 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		return runs, err
 	}
 	if sealedBefore.IsZero() && !slices.ContainsFunc(settings, func(r models.RetentionSetting) bool { return r.RetentionDays != nil }) {
+		off = true
 		return runs, unread // everything is kept
 	}
+	u.reportRunning(ctx, holdsLease, "", "")
 	if err := u.olderReplicas(ctx); err != nil {
 		return runs, err
 	}
@@ -76,6 +88,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		if run, ok := s.do(ctx, leads, dataset, method, task); ok {
 			runs = append(runs, run)
 		}
+		u.reportRunning(ctx, holdsLease, "", "") // a pass can take long
 	}
 	p, clock := u.pass(ctx)
 	if clock != nil && !errors.Is(clock, ErrClock) {
@@ -239,14 +252,14 @@ func (s *Service) cutoff(ctx context.Context, dataset models.RetentionDataset) (
 	}
 	i := slices.IndexFunc(settings, func(r models.RetentionSetting) bool { return r.Dataset == dataset })
 	setting := settings[i]
-	if setting.RetentionDays == nil || *setting.RetentionDays <= 0 || dataset == models.RetentionComplianceEvents && setting.ConfirmedAt == nil {
+	if _, ok := daysInEffect(setting, 0); !ok {
 		return time.Time{}, false, nil
 	}
 	limits, err := s.Limits(ctx, dataset)
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	days := max(*setting.RetentionDays, limits.Minimum)
+	days, _ := daysInEffect(setting, limits.Minimum)
 	s.watch.mu.Lock()
 	raised := 0
 	if days > *setting.RetentionDays {
@@ -258,42 +271,119 @@ func (s *Service) cutoff(ctx context.Context, dataset models.RetentionDataset) (
 	s.watch.raised[dataset] = raised
 	s.watch.mu.Unlock()
 
+	cutoff, err = s.daysAgo(ctx, days)
+	return cutoff, err == nil, err
+}
+
+// daysAgo is the UTC midnight that many days ago, by the earlier of Studio's clock
+// and the database's.
+func (s *Service) daysAgo(ctx context.Context, days int) (time.Time, error) {
 	now := s.now()
 	if isPostgres(s.db) {
 		var database time.Time
 		if err := s.db.WithContext(ctx).Raw("SELECT now()").Scan(&database).Error; err != nil {
-			return time.Time{}, false, err
+			return time.Time{}, err
 		}
 		if database.Before(now) {
 			now = database
 		}
 	}
-	return models.UTCDay(now).AddDate(0, 0, -days), true, nil
+	return models.UTCDay(now).AddDate(0, 0, -days), nil
 }
 
-// purgeEvents deletes the expired proxy logs or compliance events.
+// purgeEvents deletes the expired proxy logs or compliance events. When none are
+// left, it doesn't search again until the cutoff changes, so until the next day:
+// while something still reads, Postgres would read again all that was deleted.
+// Expired rows that come back from a backup wait until then, or for a restart.
 func (s *Service) purgeEvents(ctx context.Context, w *work, dataset models.RetentionDataset) error {
 	cutoff, ok, err := s.cutoff(ctx, dataset)
 	if err != nil || !ok {
 		return err
 	}
+	if s.finished(dataset, cutoff) {
+		return nil
+	}
 	w.run.Cutoff = cutoff
-	for {
-		if err := w.next(); err != nil {
-			return err
-		}
+	s.reportRunning(ctx, w.leads, dataset, models.RetentionDeleting)
+	err = s.deleteAll(ctx, w, cutoff, func(p *position) (int64, error) {
 		// The setting is in the statement: when it was changed, nothing more goes.
-		n, err := s.deleteEventsBatch(ctx, dataset, cutoff, &w.run)
-		if err != nil {
+		return s.deleteEventsBatch(ctx, dataset, cutoff, p, &w.run)
+	})
+	if err != nil {
+		return err
+	}
+	// Not finished when the setting has let nothing go meanwhile. One that was also
+	// changed back, or on SQLite a clock that was set back over midnight, isn't
+	// noticed: what is left then waits for the next day.
+	now, ok, err := s.cutoff(ctx, dataset)
+	if err != nil || !ok || !now.Equal(cutoff) {
+		return err
+	}
+	if err := s.countKept(ctx, dataset, cutoff); err != nil {
+		return err
+	}
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	s.watch.finished[dataset] = cutoff
+	return nil
+}
+
+// deleteAll deletes batch by batch until nothing is left. before is the cutoff, or
+// the day of chat records. The last search is always from the oldest row: rows can
+// have been stored behind the position, which can be of an earlier pass, and
+// another replica, whose lease has just ended, can have deleted the rows that a
+// batch picked.
+func (s *Service) deleteAll(ctx context.Context, w *work, before time.Time, batch func(p *position) (int64, error)) error {
+	p := s.goOn(w, before)
+	empty := false
+	for {
+		// The search after an empty one may take longer than a pass works, or a slow
+		// one would never finish.
+		if err := w.next(); err != nil && (!empty || !w.leads()) {
+			s.stopAt(w, before, p)
 			return err
 		}
-		if n == 0 {
-			return s.countKept(ctx, dataset, cutoff)
+		n, err := batch(&p)
+		if err != nil || n == 0 && empty {
+			return err
+		}
+		if empty = n == 0; empty {
+			p = position{}
+			continue
 		}
 		if err := w.betweenBatches(ctx); err != nil {
 			return err
 		}
 	}
+}
+
+// stopped is where a run was stopped by its time.
+type stopped struct {
+	cutoff, before time.Time // as for deleteAll
+	position       position
+}
+
+// goOn returns the position at which the pass before was stopped in the same rows,
+// or else none. It is used once, so a run that fails leaves none.
+func (s *Service) goOn(w *work, before time.Time) position {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	last := s.watch.stopped[w.run.Dataset]
+	if !last.cutoff.Equal(w.run.Cutoff) || !last.before.Equal(before) {
+		return position{}
+	}
+	delete(s.watch.stopped, w.run.Dataset)
+	return last.position
+}
+
+// stopAt keeps the position for the next pass, unless the lease has ended.
+func (s *Service) stopAt(w *work, before time.Time, p position) {
+	if p.id == 0 || !w.leads() {
+		return
+	}
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	s.watch.stopped[w.run.Dataset] = stopped{cutoff: w.run.Cutoff, before: before, position: p}
 }
 
 // purgeChatRecords seals the days that have expired and deletes their records. A
@@ -317,6 +407,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 		}
 		// While a transaction that writes chat records stays open, nothing is
 		// sealed or deleted.
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionSummarising)
 		before := s.clock().uptime
 		if settled, err = s.Settle(ctx); err != nil {
 			return err
@@ -327,6 +418,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 	// First what an earlier pass has left.
 	stop := s.purgeDays(ctx, w, cutoff, &failed)
 	for unsealed && stop == nil {
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionSummarising)
 		var sealed int
 		sealed, unsealed, err = s.sealDays(ctx, w, cutoff, settled)
 		if errors.Is(err, errStopped) || ctx.Err() != nil {
@@ -402,6 +494,9 @@ func (s *Service) purgeDays(ctx context.Context, w *work, cutoff time.Time, fail
 	if err != nil {
 		return err
 	}
+	if len(days) > 0 {
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionDeleting)
+	}
 	for _, day := range days {
 		err := s.purgeDay(ctx, w, day)
 		if mismatch := (*CountError)(nil); errors.As(err, &mismatch) {
@@ -425,24 +520,12 @@ func (s *Service) purgeDay(ctx context.Context, w *work, day time.Time) error {
 	if err != nil {
 		return err
 	}
-	for left > 0 {
-		if err := w.next(); err != nil {
-			return err
-		}
-		n, err := s.deleteSealedBatch(ctx, day, &w.run)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			// Records that stay (countKept), the setting was changed, or another
-			// replica has just deleted them.
-			return nil
-		}
-		if err := w.betweenBatches(ctx); err != nil {
-			return err
-		}
+	if left == 0 {
+		return nil
 	}
-	return nil
+	// It ends too when only records are left that stay (countKept), or when the
+	// setting was changed.
+	return s.deleteAll(ctx, w, day, func(p *position) (int64, error) { return s.deleteSealedBatch(ctx, day, p, &w.run) })
 }
 
 // sealedDays returns the sealed days before cutoff that have records.
@@ -491,10 +574,25 @@ func (s *Service) purgeLate(ctx context.Context, w *work) error {
 	return err
 }
 
+// finished says whether a run up to cutoff got to its end, with nothing left to
+// delete. Only this process knows, so a restart searches again.
+func (s *Service) finished(dataset models.RetentionDataset, cutoff time.Time) bool {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	return s.watch.finished[dataset].Equal(cutoff)
+}
+
 // countKept counts the records that are never deleted, because they have no time,
 // or, before cutoff, no usable time at which they were stored. It logs the number
-// when it changes.
+// when it changes. It counts once for each cutoff, so once a day: that reads all
+// that is kept, and with old statistics Postgres can read the whole table.
 func (s *Service) countKept(ctx context.Context, dataset models.RetentionDataset, cutoff time.Time) error {
+	s.watch.mu.Lock()
+	counted := s.watch.keptAt[dataset].Equal(cutoff)
+	s.watch.mu.Unlock()
+	if counted {
+		return nil
+	}
 	db := s.db.WithContext(ctx)
 	noTime := db.Table(string(dataset)).Where("time_stamp IS NULL")
 	if !isPostgres(db) {
@@ -527,6 +625,7 @@ func (s *Service) countKept(ctx context.Context, dataset models.RetentionDataset
 	}
 	s.watch.mu.Lock()
 	defer s.watch.mu.Unlock()
+	s.watch.keptAt[dataset] = cutoff
 	if s.watch.kept[dataset] != kept {
 		s.watch.kept[dataset] = kept
 		logger.Warnf("Retention: %d rows of %s are never deleted, as they have no usable time_stamp or created_at", kept, dataset)

@@ -72,7 +72,7 @@ const Repositories = ({ governance: g }) => (
 );
 
 const CAP_HINT =
-  "The cap that is set now, and what the session spent. Microgateways enforce the cap by their own count, which can be lower. Studio's own gateway does not enforce it.";
+  "The cap that is set now, and what the session spent. Microgateways enforce the cap by their own count, which can be lower. They also refuse a session once the session that started it has reached its cap. Studio's own gateway does not enforce it.";
 
 const Cap = ({ session, cap }) => (
   <>
@@ -82,6 +82,7 @@ const Cap = ({ session, cap }) => (
         {formatMoney(cap.amount)}
       </span>
     </Tooltip>
+    {cap.autonomy_class === "autonomous" && <Line>For autonomous sessions</Line>}
     {session.incomplete && <Line>Used: no longer known, because old calls are deleted</Line>}
   </>
 );

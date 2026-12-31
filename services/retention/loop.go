@@ -151,17 +151,10 @@ func auditRun(ctx context.Context, trail func() audit.Service, run Run) {
 // noticed at all. When the way sealed days are read changes, this has to
 // change too.
 func (s *Service) olderReplicas(ctx context.Context) error {
-	nodes, err := cluster.LiveNodes(s.db.WithContext(ctx))
+	names, err := s.olderNames(ctx)
 	if err != nil {
-		return fmt.Errorf("looking for older replicas: %w", err)
+		return err
 	}
-	var older []string
-	for _, n := range nodes {
-		if n.PolicyFormat == nil {
-			older = append(older, fmt.Sprintf("%s (version %q)", n.NodeID, n.Version))
-		}
-	}
-	names := strings.Join(older, ", ")
 	s.watch.mu.Lock()
 	defer s.watch.mu.Unlock()
 	changed := s.watch.older != names
@@ -169,11 +162,30 @@ func (s *Service) olderReplicas(ctx context.Context) error {
 	if names == "" {
 		return nil
 	}
-	err = fmt.Errorf("%w. Upgrade or stop them: %s", ErrOlderReplica, names)
+	err = olderError(names)
 	if changed {
 		logger.Warnf("Retention: %v", err)
 	}
 	return err
+}
+
+func olderError(names string) error {
+	return fmt.Errorf("%w. Upgrade or stop them: %s", ErrOlderReplica, names)
+}
+
+// olderNames lists the live replicas that olderReplicas looks for; "" for none.
+func (s *Service) olderNames(ctx context.Context) (string, error) {
+	nodes, err := cluster.LiveNodes(s.db.WithContext(ctx))
+	if err != nil {
+		return "", fmt.Errorf("looking for older replicas: %w", err)
+	}
+	var older []string
+	for _, n := range nodes {
+		if n.PolicyFormat == nil {
+			older = append(older, fmt.Sprintf("%s (version %q)", n.NodeID, n.Version))
+		}
+	}
+	return strings.Join(older, ", "), nil
 }
 
 // whileNoneIsOlder is leads, and false from when an older replica is found, or

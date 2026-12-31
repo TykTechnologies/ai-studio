@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -140,9 +141,10 @@ type SessionCap struct {
 	ID      uint   `json:"id" gorm:"primaryKey"`
 	Scope   string `json:"scope" gorm:"size:16;not null;uniqueIndex:idx_session_caps_scope,priority:1"`
 	ScopeID string `json:"scope_id" gorm:"size:64;not null;uniqueIndex:idx_session_caps_scope,priority:2"`
-	// AutonomyClass is "", the cap for every session. A cap for one class of
-	// sessions may only be stricter, because the client names the class; there
-	// are none yet.
+	// AutonomyClass is "", the cap for every session, or AutonomyAutonomous, one
+	// that counts for those sessions beside it. The client names the class, so the
+	// lower one applies: naming another never gives more than the cap for every
+	// session.
 	AutonomyClass Autonomy `json:"autonomy_class" gorm:"size:16;not null;default:'';uniqueIndex:idx_session_caps_scope,priority:3"`
 	Amount        float64  `json:"amount" gorm:"not null"`
 	BudgetExhaustion
@@ -163,8 +165,8 @@ func (c *SessionCap) Validate() error {
 		return fmt.Errorf("%w: it needs a project or an agent type", ErrSessionCap)
 	case !(c.Amount > 0) || math.IsInf(c.Amount, 0):
 		return fmt.Errorf("%w: the amount must be a number above 0; remove the cap to have none", ErrSessionCap)
-	case c.AutonomyClass != "":
-		return fmt.Errorf("%w: a cap is for every session", ErrSessionCap)
+	case c.AutonomyClass != "" && c.AutonomyClass != AutonomyAutonomous:
+		return fmt.Errorf("%w: a cap is for every session, or for the %s ones", ErrSessionCap, AutonomyAutonomous)
 	}
 	return nil
 }
@@ -173,7 +175,8 @@ func (c *SessionCap) Validate() error {
 func (c *SessionCap) BeforeSave(*gorm.DB) error { return c.Validate() }
 
 // SessionCapSet is the caps of one project or agent type in an audit record:
-// "any" is the amount for every session. It has no table.
+// "any" is the amount for every session, "autonomous" that for those. It has no
+// table.
 type SessionCapSet struct {
 	SessionCaps JSONMap `gorm:"type:text"`
 }
@@ -182,7 +185,7 @@ type SessionCapSet struct {
 func NewSessionCapSet(caps []SessionCap) *SessionCapSet {
 	set := &SessionCapSet{SessionCaps: JSONMap{}}
 	for _, c := range caps {
-		set.SessionCaps["any"] = c.Amount
+		set.SessionCaps[cmp.Or(string(c.AutonomyClass), "any")] = c.Amount
 	}
 	return set
 }

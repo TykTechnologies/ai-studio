@@ -51,6 +51,10 @@ describe("governanceFacts", () => {
     expect(texts({ session_cap: undefined, session_cap_needs: needs })["Session cap"]).toBe(want);
   });
 
+  it("says when the cap is the one for autonomous sessions", () => {
+    expect(texts({ session_cap: { amount: 2, autonomy_class: "autonomous" } })["Session cap"]).toBe("$1.50 of $2.00For autonomous sessions");
+  });
+
   it("gives no amount used once calls of the session are deleted", () => {
     for (const usage of [[], [{ currency: "USD", cost: 1 }]]) {
       expect(texts({}, { usage, incomplete: true })["Session cap"]).toBe("$5.00Used: no longer known, because old calls are deleted");

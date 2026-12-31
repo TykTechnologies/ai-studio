@@ -1274,6 +1274,12 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.setVendorIdentity)
 	v1.DELETE("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.deleteVendorIdentity)
 
+	// Retention (TAS-108). The runs' error texts hold SQL for a repair.
+	v1.GET("/retention-settings", authz.FullAdmin, a.getRetentionSettings)
+	v1.GET("/retention-settings/preview", authz.FullAdmin, a.previewRetention)
+	v1.GET("/retention-runs", authz.FullAdmin, a.listRetentionRuns)
+	v1.GET("/retention-removed", authz.AnyAdmin, a.getRetentionRemoved)
+
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)

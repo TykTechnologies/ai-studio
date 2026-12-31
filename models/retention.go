@@ -74,6 +74,40 @@ const (
 // TableName pins the table name.
 func (RetentionRun) TableName() string { return "retention_runs" }
 
+// RetentionStatus is what the last pass of the purge found, in one row: only the
+// leader knows, and any replica may be asked. It is written while a data set has a
+// period, or a day is sealed.
+type RetentionStatus struct {
+	ID    uint   `gorm:"primaryKey;autoIncrement:false"` // 1
+	Node  string `gorm:"type:varchar(128);not null"`     // ClusterNode.NodeID
+	State string `gorm:"type:varchar(16);not null"`      // RetentionRunning, RetentionIdle, RetentionWaiting or RetentionFailed
+	// Step is what a running pass does with Dataset: RetentionSummarising or
+	// RetentionDeleting. Both are empty between two data sets.
+	Step    string           `gorm:"type:varchar(16);not null;default:''"`
+	Dataset RetentionDataset `gorm:"type:varchar(32);not null;default:''"`
+	// Reason is why it waits or failed.
+	Reason string `gorm:"type:text;not null;default:''"`
+	// WaitingUntil is when a wait ends by itself; NULL when something has to be
+	// done first.
+	WaitingUntil *time.Time
+	CheckedAt    time.Time `gorm:"not null"` // by the database's clock
+}
+
+const (
+	// RetentionIdle: the pass is over. What it did is in retention_runs.
+	RetentionIdle = "idle"
+	// RetentionWaiting: nothing is deleted until the reason is gone.
+	RetentionWaiting = "waiting"
+
+	// RetentionSummarising: the days of the chat records that expire are added up
+	// (UsageDaily), before any of them is deleted.
+	RetentionSummarising = "summarising"
+	RetentionDeleting    = "deleting"
+)
+
+// TableName pins the table name.
+func (RetentionStatus) TableName() string { return "retention_status" }
+
 // UsageDaily sums the chat records of one UTC day that have the same
 // dimensions. Its columns have the names they have in llm_chat_records, so a
 // query can read either.
