@@ -316,6 +316,29 @@ func TestPurge_RemovesMeanwhile_Postgres(t *testing.T) {
 	})
 }
 
+// When that can't be read, the run stays open, and the next pass returns it.
+func TestPurge_ClosedOnlyWhenRead_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		require.NoError(t, db.Create(&models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, RowsRemoved: 5, Outcome: models.RetentionRunning}).Error)
+		broken := errors.New("no answer")
+		failed := false
+		require.NoError(t, db.Callback().Query().Before("*").Register("test:unread", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*models.RetentionRun); ok && !failed {
+				failed = true
+				_ = tx.AddError(broken)
+			}
+		}))
+		runs, err := s.Purge(context.Background(), always)
+		require.ErrorIs(t, err, broken)
+		assert.Empty(t, runs)
+		assert.Equal(t, []result{{logs, models.RetentionBatch, 5, models.RetentionRunning}}, storedRuns(t, db))
+		want := []result{{logs, models.RetentionBatch, 5, models.RetentionInterrupted}}
+		assert.Equal(t, want, results(purge(t, s)))
+		assert.Equal(t, want, storedRuns(t, db))
+	})
+}
+
 // The run of a crash is closed by then, so it is returned also when nothing may be
 // deleted: it would never get its audit record.
 func TestPurge_InterruptedThenHeld(t *testing.T) {
@@ -474,7 +497,7 @@ func TestPurge_Metrics(t *testing.T) {
 	}
 	const (
 		removed  = `aistudio_retention_rows_removed_total\{dataset="proxy_logs".*\}`
-		took     = `aistudio_retention_run_seconds_count\{dataset="proxy_logs",method="batch".*outcome="done"\}`
+		took     = `aistudio_retention_run_seconds_count\{dataset="proxy_logs",method="batch".*outcome="%s"\}`
 		failures = `aistudio_retention_failures_total\{dataset="%s".*\}`
 	)
 	keep(db, logs, ptr(40))
@@ -485,9 +508,10 @@ func TestPurge_Metrics(t *testing.T) {
 	require.NoError(t, db.Create(&models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, RowsRemoved: 100, Outcome: models.RetentionRunning}).Error)
 	pass()
 	assert.Equal(t, "103", metric(removed))
-	assert.Equal(t, "1", metric(took))
+	assert.Equal(t, "1", metric(fmt.Sprintf(took, "done")))
+	assert.Empty(t, metric(fmt.Sprintf(took, models.RetentionInterrupted)), "it isn't known how long the crashed one took")
 	pass()
-	assert.Equal(t, "1", metric(took), "nothing was due")
+	assert.Equal(t, "1", metric(fmt.Sprintf(took, "done")), "nothing was due")
 	assert.Empty(t, metric(fmt.Sprintf(failures, ".*")))
 
 	old(t, db, ago(50), 9)

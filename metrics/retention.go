@@ -17,7 +17,7 @@ var (
 
 func initRetention(meter failSoftMeter) {
 	retentionRowsRemoved, _ = meter.Int64Counter("aistudio_retention_rows_removed_total",
-		otelmetric.WithDescription("Rows removed because they were past their retention, by dataset and method (batch; late: chat records that came after their day was summed up, and were added to it)"),
+		otelmetric.WithDescription("Rows removed because they were past their retention, by dataset and method (batch; late: chat records that came after their day was summed up, and were added to it). Rows can count twice when the database fails or the leader changes at the end of a run"),
 	)
 	retentionRunSeconds, _ = meter.Float64Histogram("aistudio_retention_run_seconds",
 		otelmetric.WithDescription("Duration of a retention run that had something to do, by dataset, method and outcome (done, stopped, failed)"),

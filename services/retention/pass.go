@@ -105,17 +105,23 @@ func (s *Service) interrupted(ctx context.Context) ([]Run, error) {
 	var runs []Run
 	for _, r := range open {
 		r.Outcome = models.RetentionInterrupted
-		// Not if a leader that has just lost the lease stored how it ended meanwhile.
-		closed := db.Model(&r).Where("outcome = ?", models.RetentionRunning).Select("outcome").Updates(&r)
-		if closed.Error != nil {
-			return runs, closed.Error
-		}
-		if closed.RowsAffected == 0 {
-			continue
-		}
-		// Again, as that leader can have removed more since the first look.
-		if err := db.First(&r, r.ID).Error; err != nil {
+		// In one transaction: once a run is closed, no later pass finds it.
+		var closed int64
+		err := db.Transaction(func(tx *gorm.DB) error {
+			// Not if a leader that has just lost the lease stored how it ended meanwhile.
+			res := tx.Model(&r).Where("outcome = ?", models.RetentionRunning).Select("outcome").Updates(&r)
+			closed = res.RowsAffected
+			if res.Error != nil || closed == 0 {
+				return res.Error
+			}
+			// Again, as that leader can have removed more since the first look.
+			return tx.First(&r, r.ID).Error
+		})
+		if err != nil {
 			return runs, err
+		}
+		if closed == 0 {
+			continue
 		}
 		if r.RowsRemoved > 0 {
 			runs = append(runs, Run{RetentionRun: r})
