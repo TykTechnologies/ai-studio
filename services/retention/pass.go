@@ -32,7 +32,7 @@ var errStopped = errors.New("stopped")
 type Run struct {
 	models.RetentionRun
 	// Repeated is set for a failure that removed nothing and has the same cause
-	// and days as the last one stored. It isn't stored again.
+	// and days as the last one stored, which is updated.
 	Repeated bool
 }
 
@@ -41,32 +41,36 @@ type Run struct {
 // and is asked before every batch.
 //
 // A run is returned, and stored in retention_runs, for each data set where
-// something was due, was removed or failed. The error is for the pass as a whole.
+// something was due, was removed or failed; also one that a crash interrupted
+// after it had removed something. The error is for the pass as a whole.
 // It is ErrClock, which is already logged, when the clock can't be trusted:
-// nothing is sealed or deleted then, but late records are still added.
+// nothing is sealed or deleted then, but late records are still added. With
+// ErrOlderReplica, nothing is done at all.
 func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 	if !leads() {
 		return nil, nil
 	}
 	u := s.unheld()
-	// Only the leader has runs, so these are of one that stopped.
-	if err := u.db.WithContext(ctx).Model(&models.RetentionRun{}).Where("outcome = ?", models.RetentionRunning).
-		Update("outcome", models.RetentionInterrupted).Error; err != nil {
-		return nil, err
+	runs, err := u.interrupted(ctx)
+	if err != nil {
+		return runs, err
 	}
 	settings, err := u.Settings(ctx)
 	if err != nil {
-		return nil, err
+		return runs, err
 	}
 	sealedBefore, err := models.SealedBefore(u.db.WithContext(ctx))
 	if err != nil {
-		return nil, err
+		return runs, err
 	}
 	if sealedBefore.IsZero() && !slices.ContainsFunc(settings, func(r models.RetentionSetting) bool { return r.RetentionDays != nil }) {
-		return nil, nil // everything is kept
+		return runs, nil // everything is kept
 	}
+	if err := u.olderReplicas(ctx); err != nil {
+		return runs, err
+	}
+	leads = u.whileNoneIsOlder(ctx, leads)
 
-	var runs []Run
 	do := func(s *Service, dataset models.RetentionDataset, method string, task func(ctx context.Context, w *work) error) {
 		if run, ok := s.do(ctx, leads, dataset, method, task); ok {
 			runs = append(runs, run)
@@ -74,7 +78,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 	}
 	p, clock := u.pass(ctx)
 	if clock != nil && !errors.Is(clock, ErrClock) {
-		return nil, clock
+		return runs, clock
 	}
 	if clock == nil {
 		for _, dataset := range []models.RetentionDataset{models.RetentionProxyLogs, models.RetentionComplianceEvents} {
@@ -88,6 +92,27 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 	}
 	do(late, models.RetentionChatRecords, models.RetentionLate, late.purgeLate)
 	return runs, clock
+}
+
+// interrupted closes the runs that are still open. Only the leader has any, so they
+// are of one that stopped. It returns those that have removed something.
+func (s *Service) interrupted(ctx context.Context) ([]Run, error) {
+	db := s.db.WithContext(ctx)
+	var open []models.RetentionRun
+	if err := db.Where("outcome = ?", models.RetentionRunning).Order("id").Find(&open).Error; err != nil {
+		return nil, err
+	}
+	var runs []Run
+	for _, r := range open {
+		r.Outcome = models.RetentionInterrupted
+		if err := db.Model(&r).Select("outcome").Updates(&r).Error; err != nil {
+			return runs, err
+		}
+		if r.RowsRemoved > 0 {
+			runs = append(runs, Run{RetentionRun: r})
+		}
+	}
+	return runs, nil
 }
 
 // work is a task of a pass: deleting from one data set, or adding late records.
@@ -141,7 +166,12 @@ func (s *Service) store(ctx context.Context, run *Run) error {
 		}
 		if len(last) > 0 && problem(last[0].Error) == problem(run.Error) {
 			run.Repeated = true
-			return nil
+			// The latest numbers and time, so that the table doesn't grow. The row
+			// of a run that removed something stays as it is.
+			if last[0].RowsRemoved == 0 {
+				run.ID = last[0].ID
+				return db.Model(&run.RetentionRun).Select("cutoff", "started_at", "duration_ms", "error").Updates(&run.RetentionRun).Error
+			}
 		}
 	}
 	return db.Create(&run.RetentionRun).Error

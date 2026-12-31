@@ -56,7 +56,7 @@ func TestPass_ClockJumps(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	ctx := context.Background()
 	s, c := startStudio(t, db, 0)
-	require.NoError(t, s.Start(ctx))
+	require.NoError(t, s.lookForNewest(ctx))
 	pass := func() error { _, err := s.pass(ctx); return err }
 	require.NoError(t, pass())
 	c.run(10 * time.Minute)
@@ -88,7 +88,7 @@ func TestPass_WrongClockAtStart_Postgres(t *testing.T) {
 		pass := func(s *Service) error { _, err := s.pass(ctx); return err }
 		start := func() *Service {
 			s, _ := startStudio(t, db, 0)
-			require.NoError(t, s.Start(ctx))
+			require.NoError(t, s.lookForNewest(ctx))
 			return s
 		}
 		require.NoError(t, pass(start()), "a new installation")
@@ -122,7 +122,7 @@ func TestPass_WrongClockAtStart_Postgres(t *testing.T) {
 		s, _ = startStudio(t, db, 0)
 		time.Sleep(5 * time.Millisecond)
 		store(t, db, record(time.Now()))
-		require.ErrorIs(t, pass(s), ErrClock, "without Start, and this process has stored one")
+		require.ErrorIs(t, pass(s), ErrClock, "this process has stored one")
 
 		// Any data set shows that the clock was right.
 		for _, table := range tables {

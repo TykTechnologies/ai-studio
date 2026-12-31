@@ -1,0 +1,47 @@
+package metrics
+
+import (
+	"context"
+
+	"go.opentelemetry.io/otel/attribute"
+	otelmetric "go.opentelemetry.io/otel/metric"
+)
+
+// Retention of chat records, proxy logs and compliance events
+// (services/retention). The dataset attribute is the table.
+var (
+	retentionRowsRemoved otelmetric.Int64Counter
+	retentionRunSeconds  otelmetric.Float64Histogram
+	retentionFailures    otelmetric.Int64Counter
+)
+
+func initRetention(meter failSoftMeter) {
+	retentionRowsRemoved, _ = meter.Int64Counter("aistudio_retention_rows_removed_total",
+		otelmetric.WithDescription("Rows removed because they were past their retention, by dataset and method (batch; late: chat records that came after their day was summed up, and were added to it)"),
+	)
+	retentionRunSeconds, _ = meter.Float64Histogram("aistudio_retention_run_seconds",
+		otelmetric.WithDescription("Duration of a retention run that had something to do, by dataset, method and outcome (done, stopped, failed)"),
+		otelmetric.WithUnit("s"),
+	)
+	retentionFailures, _ = meter.Int64Counter("aistudio_retention_failures_total",
+		otelmetric.WithDescription("Failed retention runs, by dataset (all: nothing was removed from any); each is tried again within ten minutes"),
+	)
+}
+
+// RecordRetentionRun records a run on dataset, whatever its outcome.
+func RecordRetentionRun(ctx context.Context, dataset, method, outcome string, rows int64, seconds float64) {
+	if !initialized.Load() {
+		return
+	}
+	of := []attribute.KeyValue{attribute.String("dataset", dataset), attribute.String("method", method)}
+	retentionRowsRemoved.Add(ctx, rows, otelmetric.WithAttributes(of...))
+	retentionRunSeconds.Record(ctx, seconds, otelmetric.WithAttributes(append(of, attribute.String("outcome", outcome))...))
+}
+
+// RecordRetentionFailure counts a failed run on dataset.
+func RecordRetentionFailure(ctx context.Context, dataset string) {
+	if !initialized.Load() {
+		return
+	}
+	retentionFailures.Add(ctx, 1, otelmetric.WithAttributes(attribute.String("dataset", dataset)))
+}
