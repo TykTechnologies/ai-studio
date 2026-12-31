@@ -208,7 +208,7 @@ All variables are read at start-up. An invalid value keeps the default and logs 
 | `AGENT_TRACING_MIN_LINK_CONFIDENCE` | `weak` | Weakest confidence used as a parent edge |
 | `AGENT_TRACING_TOOL_MATCH_WINDOW` | `300s` | How long after a model asks for a tool its execution can match |
 | `AGENT_TRACING_CLOCK_SKEW_TOLERANCE` | `2s` | Allowed clock difference between gateways |
-| `AGENT_TRACING_TURN_IDLE_TIMEOUT` | `5m` | A turn closes after this long without activity. It also decides [when turns are exported](#when-a-turn-is-exported) |
+| `AGENT_TRACING_TURN_IDLE_TIMEOUT` | `5m` | How long a turn may go without a call before it is closed, and how long an ended turn waits before it is [exported](#when-a-turn-is-exported) |
 | `AGENT_TRACING_SESSION_IDLE_TIMEOUT` | `30m` | A session closes after this long without activity (per-App override) |
 | `AGENT_TRACING_SESSION_MAX_DURATION` | `4h` | An inferred session this old continues in a new session at its next turn |
 | `AGENT_TRACING_SESSION_MAX_SPANS` | `5000` | An inferred session with this many spans continues in a new session at its next turn |
@@ -571,31 +571,38 @@ A bad exporters file turns export off, not tracing.
 #### How export runs
 
 - One replica exports, the holder of the `agent_trace_export` lease.
-- A turn is exported once, [after it has ended](#when-a-turn-is-exported). Calls that join it later are stored, but not exported.
+- A turn is exported once, [after it has ended and been quiet for a while](#when-a-turn-is-exported). Calls that join it later are stored, but not exported.
 - The exported LLM span carries the gateway span id the provider already saw as its parent.
 - While export runs, Studio and edge gateways leave out their own live proxy span for captured calls, so each call appears once.
 - An edge that sends its own OTel spans to a **different collector** than Studio's export (a regional backend, say) would then get nothing for captured calls. Set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on that edge: it keeps its live span, under its own span id and with a link to the gateway span id the assembled span is exported under, carrying metadata only. The kept span has no failover or fallback attributes; the assembled span carries those. Do not set it when the edge and Studio export to the same collector, or each call appears twice.
 
 #### When a turn is exported
 
-A turn has ended when one of these happens:
+A turn is exported once, as a whole, when it has ended **and** has had no new call for `AGENT_TRACING_TURN_IDLE_TIMEOUT` (5 minutes by default). A turn ends when:
 
 - the model answers without asking for tools;
 - the session's next turn starts;
-- nothing happens in it for `AGENT_TRACING_TURN_IDLE_TIMEOUT` (5 minutes by default). It is then exported up to about half a minute later.
+- it has had no call for that same time.
+
+So expect a turn in your tracing backend a little over 5 minutes after its last call. In AI Studio you see its calls sooner. The wait is there because a turn can go on after the main answer: a Claude Code sub-agent in the background keeps making calls in the turn that started it.
 
 ::: warning The export is not a complete audit record
 Calls that join a turn after it was exported are stored in AI Studio but not exported. The traces in AI Studio have these calls, but they aren't a complete audit record either: sampling, a full capture queue, retention and purges leave calls out.
 :::
 
-This happens when:
+A call can join a turn that was already exported when it comes after a longer silence than the timeout, and the client names its turns (Claude Code's prompt ID, Codex's turn ID or a client trace). Examples are:
 
-- **a turn pauses for longer than the timeout**, for example during a long tool run or while the agent waits for a permission, and the client names its turns (Claude Code's prompt ID, Codex's turn ID or a client trace). The later calls join the turn that was already exported. With other clients they start a new turn, which is exported;
-- **a Claude Code sub-agent works on in the background** after the main agent has answered. The answer ends the turn, so the turn is exported, and the sub-agent's later calls join it. This happens with default settings;
-- **a call comes after the final answer**, such as Claude Code's `/compact`;
-- **a client uses a turn ID again.**
+- a long tool run, or an agent that waits for a permission;
+- a background sub-agent that was silent for that long;
+- Claude Code's `/compact`, long after the answer;
+- a client that uses a turn ID again.
 
-A longer timeout loses fewer calls, but turns that nothing else ends are exported later.
+With other clients, such a call starts a new turn, which is exported.
+
+**Changing the timeout.** A shorter one exports turns sooner, but more late calls are missing from the export. A longer one catches later calls, but every turn arrives later.
+
+- The setting also decides when AI Studio closes a turn that is still waiting, for example for a tool result. So it changes how such turns appear in AI Studio too.
+- Calls are assembled about 30 seconds after they arrive, and that comes out of the wait. With 5 minutes, a silence of up to about 4.5 minutes is covered. A value near 30 seconds covers almost nothing.
 
 Two more limits:
 
