@@ -166,6 +166,8 @@ func up(word string, backslash bool) (mark string, at int) {
 		switch {
 		case !dots:
 			leading = false
+		case !leading && strings.Contains(word, " "):
+			return "\x01\x03", at
 		case !leading:
 			return "\x01", at
 		default:
@@ -212,9 +214,35 @@ func markPattern(pattern string, backslash bool) glob {
 		word := strings.NewReplacer(`"`, "", "'", "").Replace(text)
 		// Two dots and a wildcard are also only the dots.
 		mark, at := up(strings.Replace(word, "..*", "..", 1), backslash)
-		if mark == "\x01" && strings.Contains(word, "*") {
+		if strings.HasPrefix(mark, "\x01") && strings.Contains(word, "*") {
 			return text
 		}
 		return marked(text, word, mark, at)
 	}))
+}
+
+var (
+	innerText = regexp.MustCompile(`\*[^*]*(?:[^*=]|[^*A-Za-z0-9_.-][^*]*=)\*`) // not an option's name with its =
+	innerDots = regexp.MustCompile(`\*[./\\]+\*`)
+	innerAny  = regexp.MustCompile(`\*[^*]*[^*= "'][^*]*\*`)
+)
+
+// inner returns which commands with marks an allow rule doesn't match since it has text
+// between two wildcards, the first of which would match a mark too. In a word, that is
+// for each path that leads up after its start, or twice if the text is only dots. Over
+// several words, it is only for one with a blank in it.
+func inner(pattern string) (marks []string) {
+	if innerAny.MatchString(pattern) {
+		marks = append(marks, "\x01\x03")
+	}
+	for _, w := range ruleWord.FindAllString(pattern, -1) {
+		w = strings.NewReplacer(`"`, "", "'", "").Replace(w)
+		if innerText.MatchString(w) {
+			marks = append(marks, "\x01")
+		}
+		if innerDots.MatchString(w) {
+			marks = append(marks, "\x02\x02")
+		}
+	}
+	return marks
 }

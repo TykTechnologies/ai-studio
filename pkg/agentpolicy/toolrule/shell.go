@@ -469,6 +469,9 @@ func (l *line) allowed(part int, r *rule) (match bool, why gap) {
 	if c.writes || c.assigns {
 		return false, 0
 	}
+	if slices.ContainsFunc(r.inner, func(mark string) bool { return strings.Contains(c.marked, mark) }) {
+		return false, 0
+	}
 	match, _ = l.left.match(r.text, c.raw)
 	if match && c.marked != "" {
 		match, _ = l.left.match(r.marked[c.backslash], c.marked)

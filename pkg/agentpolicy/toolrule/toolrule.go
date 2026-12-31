@@ -160,6 +160,8 @@ type rule struct {
 	pathed bool
 	// marked is text with marks, for commands where a backslash separates names or not. See up.
 	marked map[bool]glob
+	// inner are the marks of commands that it doesn't match. See inner.
+	inner []string
 
 	server string
 	tool   glob
@@ -182,6 +184,7 @@ func NewSet(rules []Rule) (*Set, error) {
 		case permission.Shell:
 			out.text = newGlob(p.Pattern)
 			out.marked = map[bool]glob{false: markPattern(p.Pattern, false), true: markPattern(p.Pattern, true)}
+			out.inner = inner(p.Pattern)
 			out.texts, out.named = []glob{out.text}, nil
 			var unclear bool
 			if out.named, out.short, unclear = anyCase(p.Pattern); unclear {

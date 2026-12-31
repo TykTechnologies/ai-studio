@@ -725,6 +725,29 @@ func TestEvaluate_UNC(t *testing.T) {
 	assert.Equal(t, gap, rules(t, "deny read:src/**").Evaluate(c))
 }
 
+// A path is compared as what it leads to.
+func TestEvaluate_PathLeadsUp(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, path, os string
+		want              Outcome
+	}{
+		{"**/scripts/**", "scripts/a", "linux", Allow},
+		{"**/scripts/**", "scripts/a/../b", "linux", Allow},
+		{"**/scripts/**", "a/../scripts/b", "linux", Allow},
+		{"**/scripts/**", "scripts/../x", "linux", ""},
+		{"*/scripts/*", "a/scripts/../x", "linux", ""},
+		{"**/scripts/**", `scripts\a`, "windows", Allow},
+		{"**/scripts/**", `scripts\..\x`, "windows", ""},
+		{"**/scripts/**", `scripts/..\x`, "windows", ""},
+		{"**/scripts/**", `scripts\.. \x`, "windows", ""},
+	} {
+		for _, kind := range []permission.Kind{permission.Read, permission.Write} {
+			got := rules(t, fmt.Sprintf("allow %s:%s", kind, tc.pattern)).Evaluate(Call{Kind: kind, Path: tc.path, Cwd: map[string]string{"linux": "/w", "windows": `C:\w`}[tc.os], OS: tc.os})
+			assert.Equal(t, tc.want, got.Outcome, "%s %s on %s: %+v", kind, tc.pattern, tc.path, got)
+		}
+	}
+}
+
 // Replay has no working directory, home or link target.
 func TestEvaluate_NotEvaluable(t *testing.T) {
 	for _, tc := range []struct {
