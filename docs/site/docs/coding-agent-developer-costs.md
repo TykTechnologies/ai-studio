@@ -38,7 +38,7 @@ A vendor's user belongs to the AI Studio user with the same email address. The t
 
 | Row | Meaning |
 |---|---|
-| An address, user name or key, with the vendor | The vendor reports it, and no AI Studio user has it. GitHub Copilot reports user names: say who they are on the page **Vendor usage** |
+| An address, user name or key, with the vendor | The vendor reports it, and no AI Studio user has it. GitHub Copilot reports user names: [say who they are](./coding-agent-vendor-usage.md#say-who-the-users-of-github-copilot-are) on the page **Vendor usage** |
 | Seats without a known user | See [How a seat's cost is shared out](#how-a-seat-s-cost-is-shared-out) |
 | Not assigned to a user by the vendor | The vendor names nobody |
 | Calls through a gateway without a user | For example, an App without an owner |

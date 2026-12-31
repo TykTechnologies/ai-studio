@@ -6,10 +6,10 @@ Connectors import what the vendors of coding agents report about use and cost, f
 
 | Part | Where |
 |---|---|
-| Vendors and their APIs | `services/vendorusage`: `vendor.go` (the list and what each vendor defines), `anthropic.go`, `openai.go` (two connectors) |
+| Vendors and their APIs | `services/vendorusage`: `vendor.go` (the list and what each vendor defines), `anthropic.go`, `openai.go` (two connectors), `copilot.go`, `copilot_costs.go`, `grok.go` |
 | Requests | `client.go`: rate, retries, no redirects, the [outbound policy](../docs/site/docs/proxy.md#outbound-network-policy), errors without URL or key |
 | Import | `import.go`: started by `pkg/studio` on every replica, runs on the leader only |
-| Matching to Studio users | `match.go`: by email address, in memory; imported rows hold no user ID |
+| Matching to Studio users | `match.go`: by email address, in memory; imported rows hold no user ID. `identities.go`: for a vendor without addresses (`Vendor.NoEmail`, GitHub Copilot), an administrator maps the vendor's ID of the account (`vendor_identities`) |
 | API and UI | `api/vendor_connector_handlers.go`, `ui/admin-frontend/src/admin/pages/VendorUsage.js` |
 | Tables | `vendor_connectors`, `vendor_usage_days` (`models/vendor_usage.go`); `vendor_seat_prices`; `agent_spend_days` and `agent_spend_state` (`models/agent_spend.go`) |
 | Developer costs | `services/developercosts`: `roller.go` counts the gateways' costs, `report.go` makes the report; `api/developer_cost_handlers.go`, `pages/DeveloperCosts.js`, `components/vendorusage/SeatPrices.js` |
