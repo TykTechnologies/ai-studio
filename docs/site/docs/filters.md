@@ -159,6 +159,7 @@ input := {
         {role: "system", content: "You are helpful"},
         {role: "user", content: "Hello"}
     ],
+    messages_complete: true, // Whether messages leave out no prompt text (see below)
     vendor_name: "openai", // LLM vendor (openai, anthropic, google_ai, etc.)
     model_name: "gpt-4",   // Model being called
     is_chat: false,        // Context: chat session (true) or proxy (false)
@@ -202,11 +203,24 @@ An empty `messages` list means no change. It does not remove messages. To stop t
 - files and documents sent as base64, images, audio and video;
 - Google and Vertex bodies that aren't plain JSON, and decision requests with a field of an unexpected type.
 
-Except where noted, a request with such content is not refused, and an empty list does not mean there is nothing to check. `input.messages` can also leave out text when a request has an unusual shape. On such requests, text from separate fields such as `prompt` or `system` comes after the conversation, so the last message is not always the newest user turn. A script that must see everything should read `input.raw_input`.
+Except where noted, a request with such content is not refused, and an empty list does not mean there is nothing to check. `input.messages` can also leave out text when a request has an unusual shape. On such requests, text from separate fields such as `prompt` or `system` comes after the conversation, so the last message is not always the newest user turn. A script that must see everything should read `input.raw_input` or check `input.messages_complete`.
 
 A request whose messages can't be read is refused with `Policy error: the request could not be read for screening`. This includes a content part without a `type`, or a plain string in the content list, which some OpenAI-compatible servers accept, and an OpenAI Responses request with an input item of an unknown type. A chat, decision, OpenAI Responses, embeddings, completions or moderations request is also refused if it spells a key such as `messages`, `role` or `content` in another letter case (`Messages`). On Amazon Bedrock, Hugging Face and Ollama, a script filter refuses a request with `messages` that spells such a key in another letter case. Other prompt fields in another letter case, such as `Prompt`, are shown to the script. A Google request with both `systemInstruction` and `system_instruction` is refused too. If all the LLM's request filters are log-only, the request passes and is recorded as not checked. If a filter changes the body so that its messages can't be read, the request is refused when an enforcing filter follows.
 
 Script filters also refuse a request whose field names take up far too much space.
+
+#### **Check that a script sees everything** {#messages-complete}
+
+`input.messages_complete` is true when `input.messages` leave out no text of the prompt or conversation in this request. It is false when the request names a stored conversation, prompt or cached content. Images, audio and video don't count as text. The gateway trusts the type a request gives for an image, audio or video, and does not check the data or what an address points to. `messages_complete` covers prompt text only. Settings such as `metadata`, `user` and `stop` are also sent to the vendor. The gateway does not check for new or unknown fields inside settings such as `generationConfig`. If a vendor adds one that holds text for the model, `messages_complete` can still be true. To check everything that leaves, use `input.raw_input`. `messages_complete` is always false for decision requests, and in chat, tool and response filters. Test it with `!`, so that a gateway that doesn't have the field yet blocks too:
+
+```tengo
+output := {block: false, payload: "", message: ""}
+if !input.messages_complete {
+    output = {block: true, payload: "", message: "This request can't be fully checked"}
+}
+```
+
+This blocks every request with tool definitions, so all requests of coding agents. To allow them, check `input.raw_input` instead of blocking.
 
 ---
 
