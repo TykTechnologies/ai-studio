@@ -76,3 +76,53 @@ func TestExtract_OpenCodeSubagentGroup(t *testing.T) {
 		t.Errorf("grouped under %q", got)
 	}
 }
+
+// Claude Code's prompt id is the turn, and its request class comes along, for
+// each kind of call of a whole session. Tracing and the identity agree.
+func TestRecordedClaudeCodeTurns(t *testing.T) {
+	x := defaultExtractor()
+	classes := map[string]int{}
+	for i, rec := range loadRecorded(t, "claude-code-2.1.358/sessions.jsonl") {
+		h := rec.header()
+		r := x.Extract(h, "", nil)
+		if len(r.Invalid) != 0 {
+			t.Errorf("call %d: invalid %v", i+1, r.Invalid)
+		}
+		d, class := r.Declared, h.Get("X-Claude-Code-Request-Class")
+		if d.TurnID != h.Get("X-Claude-Code-Prompt-Id") || d.RequestClass != class || d.SubAgentID != h.Get("X-Claude-Code-Agent-Id") {
+			t.Errorf("call %d: turn %q, class %q, sub-agent %q", i+1, d.TurnID, d.RequestClass, d.SubAgentID)
+		}
+		if own := class == agentident.ClassMain || class == agentident.ClassSubagent; own != (d.TurnID != "") {
+			t.Errorf("call %d: %s with turn %q", i+1, class, d.TurnID)
+		}
+		if c := agentident.Detect(h).Call(h); c.TurnID != d.TurnID || c.RequestClass != d.RequestClass || c.SubagentID != d.SubAgentID {
+			t.Errorf("call %d: identity %+v, tracing %+v", i+1, c, d)
+		}
+		classes[class]++
+	}
+	if classes[agentident.ClassMain] != 11 || classes[agentident.ClassSubagent] != 2 || classes[agentident.ClassCompaction] != 3 || classes[agentident.ClassAuxiliary] != 1 {
+		t.Errorf("recorded classes: %v", classes)
+	}
+}
+
+// Without the hint headers there is no turn, and a class only for a sub-agent.
+// A prompt id that cannot be used does not cost the call its other facts.
+func TestExtract_ClaudeCodeWithoutTurn(t *testing.T) {
+	const session = "c8f8137c-8377-4e3d-81ad-c20c1b346bb2"
+	for name, tc := range map[string]struct {
+		header, value string
+		class         string
+		invalid       int
+	}{
+		"no hint headers":     {"X-Unrelated", "1", "", 0},
+		"sub-agent":           {"X-Claude-Code-Agent-Id", "a1", agentident.ClassSubagent, 0},
+		"compaction":          {"X-Claude-Code-Compaction", "manual", agentident.ClassCompaction, 0},
+		"malformed prompt id": {"X-Claude-Code-Prompt-Id", "not-a-uuid", "", 1},
+	} {
+		h := hdr("User-Agent", "claude-cli/2.1.358 (external, cli)", "X-Claude-Code-Session-Id", session, tc.header, tc.value)
+		r := defaultExtractor().Extract(h, "", nil)
+		if d := r.Declared; d.TurnID != "" || d.RequestClass != tc.class || d.SessionID != session || d.Harness != HarnessClaudeCode || len(r.Invalid) != tc.invalid {
+			t.Errorf("%s: %+v, invalid %v", name, d, r.Invalid)
+		}
+	}
+}
