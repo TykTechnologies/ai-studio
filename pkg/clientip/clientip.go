@@ -126,11 +126,8 @@ func (r *Resolver) isTrusted(a netip.Addr) bool {
 // connection has none.
 func (r *Resolver) Of(req *http.Request) netip.Addr {
 	peer, _ := parse(req.RemoteAddr)
-	var entries []string
-	if values := req.Header.Values(header); len(values) > 0 {
-		entries = strings.Split(strings.Join(values, ","), ",")
-	}
-	if len(entries) == 0 {
+	list := entries{lines: req.Header.Values(header)}
+	if len(list.lines) == 0 {
 		return peer
 	}
 	// Whoever connects to a Unix socket is on this machine.
@@ -142,33 +139,70 @@ func (r *Resolver) Of(req *http.Request) netip.Addr {
 		}
 		return peer
 	}
+	entry, _ := list.last()
+	last, ok := parse(entry)
+	if !ok {
+		return peer
+	}
 	if r == nil || !r.set || socket {
-		last, ok := parse(entries[len(entries)-1])
-		if !ok {
-			return peer
-		}
-		if len(entries) > 1 && private(last) {
+		if _, more := list.last(); more && private(last) {
 			r.warn(peer, "the last address in the header is private and others come before it: if a proxy has it, everyone behind that proxy counts as one address")
 		}
 		return last
 	}
 	// From the nearest proxy to the first address that is not one.
-	addr := peer
-	for i := len(entries) - 1; i >= 0; i-- {
-		next, ok := parse(entries[i])
+	addr := last
+	for n := 1; r.isTrusted(addr); n++ {
+		if n == maxEntries {
+			// Nobody has that many proxies, so a client that is in a trusted range
+			// itself has made these up, but not the last one: its proxy added that.
+			return last
+		}
+		entry, _ := list.last()
+		next, ok := parse(entry)
 		if !ok {
 			break
 		}
-		if addr = next; !r.isTrusted(addr) {
-			break
-		}
+		addr = next
 	}
 	return addr
 }
 
+// maxEntries is how many addresses of the header are looked at, and maxLength how
+// long one can be. The client decides how long the header is.
+const (
+	maxEntries = 32
+	maxLength  = 100
+)
+
+// entries reads the header from its end, as far as asked: its lines are one list.
+type entries struct {
+	lines []string // not read yet
+	line  string   // the rest of the one being read
+	in    bool     // reading line
+}
+
+// last takes the last entry, and is false when there is none left.
+func (e *entries) last() (string, bool) {
+	if !e.in {
+		if len(e.lines) == 0 {
+			return "", false
+		}
+		e.line, e.lines, e.in = e.lines[len(e.lines)-1], e.lines[:len(e.lines)-1], true
+	}
+	i := strings.LastIndexByte(e.line, ',')
+	entry := e.line[i+1:]
+	if e.in = i >= 0; e.in {
+		e.line = e.line[:i]
+	}
+	return entry, true
+}
+
 // parse reads an address with or without a port.
 func parse(s string) (netip.Addr, bool) {
-	s = strings.TrimSpace(s)
+	if s = strings.TrimSpace(s); len(s) > maxLength {
+		return netip.Addr{}, false
+	}
 	a, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"))
 	if err != nil {
 		ap, err := netip.ParseAddrPort(s)

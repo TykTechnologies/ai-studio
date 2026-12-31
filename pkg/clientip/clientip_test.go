@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -101,6 +102,42 @@ func TestOf(t *testing.T) {
 			})
 			engine.ServeHTTP(httptest.NewRecorder(), req.Clone(context.Background()))
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// The client decides how long the header is. That costs no memory, and gives it
+// no address of its choice.
+func TestOf_LongHeader(t *testing.T) {
+	const proxies, size = "10.0.0.0/8", 1_000_000
+	fill := func(entry string) string { return strings.Repeat(entry+",", size/(len(entry)+1)) }
+	for name, tc := range map[string]struct{ setting, header, want string }{
+		"unset":                        {"", fill("a") + "198.51.100.7", "198.51.100.7"},
+		"set":                          {proxies, fill("a") + "198.51.100.7", "198.51.100.7"},
+		"set, commas":                  {proxies, fill("") + "10.0.0.7", "10.0.0.7"},
+		"set, the names of proxies":    {proxies, "1.1.1.1," + fill("10.0.0.9") + "198.51.100.7", "198.51.100.7"},
+		"set, a client in their range": {proxies, "1.1.1.1," + fill("10.0.0.9") + "10.0.0.7", "10.0.0.7"},
+		"set, one long entry":          {proxies, strings.Repeat("1", size), "10.0.0.5"},
+		"set, long after a proxy":      {proxies, strings.Repeat("1", size) + ",10.0.0.7", "10.0.0.7"},
+		"set, only spaces":             {proxies, strings.Repeat(" ", size), "10.0.0.5"},
+		"set, 31 proxies":              {proxies, "198.51.100.7" + strings.Repeat(",10.0.0.9", maxEntries-1), "198.51.100.7"},
+		"set, 32 proxies":              {proxies, "198.51.100.7" + strings.Repeat(",10.0.0.9", maxEntries-1) + ",10.0.0.7", "10.0.0.7"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logged(t)
+			r, err := Parse(tc.setting)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = "10.0.0.5:4000"
+			req.Header.Set("X-Forwarded-For", tc.header)
+			assert.Equal(t, tc.want, r.Of(req).String())
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			for range 100 {
+				r.Of(req)
+			}
+			runtime.ReadMemStats(&after)
+			assert.Less(t, (after.TotalAlloc-before.TotalAlloc)/100, uint64(4096), "bytes for each request")
 		})
 	}
 }
