@@ -305,17 +305,33 @@ func toolWatches(db *gorm.DB, tools []watchKey) (map[watchKey]*IntegrityToolWatc
 	return out, nil
 }
 
-// FirstIntegrityAlertSessions are the sessions to look at first, by alert: the
-// earliest with a path that hides something, else the earliest.
-func FirstIntegrityAlertSessions(db *gorm.DB, alertIDs []uint) (map[uint]IntegrityAlertSession, error) {
-	out := map[uint]IntegrityAlertSession{}
-	var rows []IntegrityAlertSession
-	if err := db.Raw(`SELECT * FROM (SELECT s.*, ROW_NUMBER() OVER (PARTITION BY alert_id ORDER BY hiding_path DESC, seen_at, app_id, user_id, session_id) AS place
-		FROM integrity_alert_sessions s WHERE alert_id IN ?) ranked WHERE place = 1`, alertIDs).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, s := range rows {
-		out[s.AlertID] = s
-	}
-	return out, nil
+// OpenedIntegrityAlert is what the event of an alert says about it.
+type OpenedIntegrityAlert struct {
+	ID        uint
+	Kind      IntegrityKind
+	Flags     []string `gorm:"serializer:json"`
+	Namespace string
+	AgentType string // of the tool, or of the session for a file
+	Server    string
+	Name      string
+	// The session to look at first: the earliest with a path that hides something,
+	// else the earliest.
+	AppID, UserID uint
+	SessionID     string
+}
+
+// ListOpenedIntegrityAlerts are the alerts with these ids, the last seen first. It
+// runs in the transaction that opens them, so it reads no more than an event needs.
+func ListOpenedIntegrityAlerts(db *gorm.DB, ids []uint) (out []OpenedIntegrityAlert, err error) {
+	err = db.Raw(`SELECT a.id, a.kind, a.flags, COALESCE(p.namespace, f.namespace, '') AS namespace, COALESCE(p.agent_type, s.agent_type, '') AS agent_type,
+		COALESCE(p.server, '') AS server, COALESCE(p.tool, f.name, '') AS name,
+		COALESCE(s.app_id, 0) AS app_id, COALESCE(s.user_id, 0) AS user_id, COALESCE(s.session_id, '') AS session_id
+		FROM integrity_alerts a
+		LEFT JOIN tool_definition_pins p ON a.kind = ? AND p.id = a.version_id
+		LEFT JOIN instruction_file_versions f ON a.kind = ? AND f.id = a.version_id
+		LEFT JOIN (SELECT alert_id, app_id, user_id, session_id, agent_type,
+			ROW_NUMBER() OVER (PARTITION BY alert_id ORDER BY hiding_path DESC, seen_at, app_id, user_id, session_id) AS place
+			FROM integrity_alert_sessions WHERE alert_id IN ?) s ON s.alert_id = a.id AND s.place = 1
+		WHERE a.id IN ? ORDER BY a.last_seen_at DESC, a.id DESC`, IntegrityToolDefinition, IntegrityInstructionFile, ids, ids).Scan(&out).Error
+	return out, err
 }

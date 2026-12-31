@@ -61,7 +61,7 @@ func SetIntegrityToolWatch(db *gorm.DB, versionID uint, watched bool, by uint, n
 		}
 		w = IntegrityToolWatch{Namespace: p.Namespace, AgentType: p.AgentType, Server: p.Server, Tool: p.Tool,
 			Watched: WatchedByDefault(p.AgentType, p.Server, p.Tool)}
-		key := tx.Where("namespace = ? AND agent_type = ? AND server = ? AND tool = ?", p.Namespace, p.AgentType, p.Server, p.Tool)
+		key := tx.Where("namespace = ? AND agent_type = ? AND server = ? AND tool = ?", p.Namespace, p.AgentType, p.Server, p.Tool).Session(&gorm.Session{})
 		var rows []IntegrityToolWatch
 		if err := key.Limit(1).Find(&rows).Error; err != nil {
 			return err
@@ -72,11 +72,18 @@ func SetIntegrityToolWatch(db *gorm.DB, versionID uint, watched bool, by uint, n
 		if w.Watched == watched {
 			return nil
 		}
-		w.Watched, w.ChangedBy, w.ChangedAt, changed = watched, by, now.UTC(), true
-		return tx.Clauses(clause.OnConflict{
+		w.Watched, w.ChangedBy, w.ChangedAt = watched, by, now.UTC()
+		// Of administrators who do the same at once, only the first one changes it.
+		res := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "namespace"}, {Name: "agent_type"}, {Name: "server"}, {Name: "tool"}},
 			DoUpdates: clause.AssignmentColumns([]string{"watched", "changed_by", "changed_at"}),
-		}).Create(&w).Error
+			Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "integrity_tool_watches.watched <> excluded.watched"}}},
+		}).Create(&w)
+		if changed = res.RowsAffected > 0; changed || res.Error != nil {
+			return res.Error
+		}
+		w = IntegrityToolWatch{}
+		return key.Take(&w).Error
 	})
 	return w, changed && err == nil, err
 }

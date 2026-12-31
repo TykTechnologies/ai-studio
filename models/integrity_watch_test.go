@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
@@ -84,6 +85,43 @@ func TestSetIntegrityToolWatch_Postgres(t *testing.T) {
 
 		_, _, err = models.SetIntegrityToolWatch(db, 12345, false, admin, now)
 		assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	})
+}
+
+// Of administrators who say the same about a tool at once, one is told that it
+// is a change, and the row has that one's name.
+func TestSetIntegrityToolWatch_AtOnce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		i.see(now, toolCall("s", 1, now))
+		var pin models.ToolDefinitionPin
+		require.NoError(t, db.First(&pin).Error)
+
+		for round := range 20 { // the first one has no row yet
+			var changes [8]bool
+			var rows [8]models.IntegrityToolWatch
+			var g errgroup.Group
+			for n := range changes {
+				g.Go(func() (err error) {
+					rows[n], changes[n], err = models.SetIntegrityToolWatch(db, pin.ID, round%2 == 1, uint(n+1), now)
+					return err
+				})
+			}
+			require.NoError(t, g.Wait())
+			var by []uint
+			for n, changed := range changes {
+				if changed {
+					by = append(by, uint(n+1))
+				}
+			}
+			require.Len(t, by, 1, "round %d", round)
+			for _, row := range rows {
+				require.Equal(t, by[0], row.ChangedBy, "round %d", round)
+				require.Equal(t, round%2 == 1, row.Watched)
+			}
+		}
 	})
 }
 
