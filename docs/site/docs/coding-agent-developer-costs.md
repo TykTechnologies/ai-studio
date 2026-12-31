@@ -37,7 +37,7 @@ A vendor's user belongs to the AI Studio user with the same email address. The t
 | Row | Meaning |
 |---|---|
 | An address, user name or key, with the vendor | The vendor reports it, and no AI Studio user has it. GitHub Copilot reports user names: say who they are on the page **Vendor usage** |
-| Seats without a known active user | See [How a seat's cost is shared out](#how-a-seat-s-cost-is-shared-out) |
+| Seats without a known user | See [How a seat's cost is shared out](#how-a-seat-s-cost-is-shared-out) |
 | Not assigned to a user by the vendor | The vendor names nobody |
 | Calls through a gateway without a user | For example, an App without an owner |
 | Deleted users | Costs of users who were deleted in AI Studio, together and without names. They stay, so that earlier totals don't change |
@@ -65,15 +65,15 @@ A price for a day that already has one replaces it. If you delete a price, the o
 
 ### How a seat's cost is shared out
 
+**OpenAI (ChatGPT workspace) and Grok Build:**
+
 - **Everyone who was active at the vendor in the month** counts with the price of one seat. Active means that the connector imported use of that person.
-- **What is left** is listed as **seats without a known active user**. Together, the parts are always the full amount.
+- **What is left** is listed as **seats without a known user**. Together, the parts are always the full amount.
 - **If more people were active than you have seats,** they share the full amount equally.
-- **Part of a month** costs its share of the days. Days in the future cost nothing yet.
 
-**For Claude, this depends on what Anthropic reports:**
+**Anthropic:** the whole amount is listed as **seats without a known user**. Anthropic's reports don't tell who uses a Claude seat. They do name people who use Claude Code with an API key, but those may have no seat, so AI Studio gives them no part of the cost.
 
-- **Claude Team, Pro and Max:** Anthropic doesn't report their use. Nobody is known to be active because of such a seat, so its cost is listed without a user.
-- **If the same organization also uses Claude Code with API keys,** those people are known to be active, and the seats' cost goes to them, whether or not they have a seat. In that case, look only at the total of the seats, not at single people.
+**Part of a month** costs its share of the days. Days in the future cost nothing yet.
 
 ## GitHub Copilot
 

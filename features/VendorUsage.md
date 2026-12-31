@@ -29,7 +29,7 @@ Connectors import what the vendors of coding agents report about use and cost, f
 - **The past** is counted newest day first. After each day the roller rests four times as long as that day took, at most a minute. A price recalculation starts this again. `agent_spend_state` says how far it is, and the page shows it. 400 days are kept, which is also the longest report.
 - **No budget and no anomaly detection reads it.** Nothing from vendors is written to `llm_chat_records`.
 - **The total** is the gateways' costs plus what vendors bill (`Billed`). Costs that a vendor reports for API keys (`Vendor.APICost`) are shown but not in the total: a gateway's own key can be among them.
-- **Seat prices** (`vendor_seat_prices`) are for vendors with `Vendor.SeatPrice`. Each user who was active at the vendor in the month gets one seat's price, the rest is `unused_seats`. `Share` divides in whole nano units, so the parts always add up to the amount.
+- **Seat prices** (`vendor_seat_prices`) are for vendors with `Vendor.SeatPrice`. Each user who was active at the vendor in the month gets one seat's price, the rest is `unused_seats`. With `Vendor.SeatNote` (Anthropic), all of it is: the vendor's reports don't tell who uses a seat. `Share` divides in whole nano units, so the parts always add up to the amount.
 - **Copilot costs** (`copilot_costs.go`, setting `costs`, off by default) are the organization's amounts of a day, divided among today's seat holders and by the credits used. Their products (`models.VendorCostProducts`) are no use: they don't count as activity.
 - **A deleted user's rows stay**, as their chat records do, and are shown together as deleted users.
 
