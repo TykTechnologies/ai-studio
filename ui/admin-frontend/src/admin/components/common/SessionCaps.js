@@ -59,10 +59,14 @@ export const useSessionCaps = (path) => {
         if (invalid) return "Enter an amount above 0, or nothing.";
         try {
           const r = await apiClient.put(url, {
-            caps: CLASSES.filter((c) => texts[c].trim() !== "").map((c) => ({
-              amount: Number(texts[c]),
-              ...(c && { autonomy_class: c }),
-            })),
+            caps: [
+              ...CLASSES.filter((c) => texts[c].trim() !== "").map((c) => ({
+                amount: Number(texts[c]),
+                ...(c && { autonomy_class: c }),
+              })),
+              // Saving replaces every cap, so those that have no field here go back as they are.
+              ...view.caps.filter(({ autonomy_class: of = "" }) => !CLASSES.includes(of)),
+            ],
           });
           show(r.data.data);
           return null;

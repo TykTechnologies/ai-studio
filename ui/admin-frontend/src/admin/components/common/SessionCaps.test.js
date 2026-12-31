@@ -76,6 +76,17 @@ describe("SessionCaps", () => {
     await waitFor(() => expect(button()).toBeDisabled());
   });
 
+  it("sends back a cap that it has no field for", async () => {
+    const other = { amount: 3, autonomy_class: "supervised" };
+    apiClient.get.mockResolvedValue(answer([{ amount: 5 }, other]));
+    apiClient.put.mockResolvedValue(answer([{ amount: 8 }, other]));
+    renderForm();
+    await screen.findByLabelText(CAP);
+    type(CAP, "8");
+    fireEvent.click(button());
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/projects/3/session-caps", { caps: [{ amount: 8 }, other] }));
+  });
+
   it.each(["0", "-1", "abc", "1e999", "NaN"].flatMap((v) => [[v, CAP], [v, AUTONOMOUS]]))("refuses %s as %s", async (value, label) => {
     apiClient.get.mockResolvedValue(answer([]));
     renderForm();

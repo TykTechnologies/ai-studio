@@ -39,6 +39,7 @@ func (s *BudgetSyncService) sessionCaps() (caps, classCaps []budget.SessionCapDa
 	if err := s.db.Order("id").Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
+	caps = make([]budget.SessionCapData, 0, len(rows))
 	for _, r := range rows {
 		c := budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount, AutonomyClass: string(r.AutonomyClass)}
 		if c.AutonomyClass == "" {

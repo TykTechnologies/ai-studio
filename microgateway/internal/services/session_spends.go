@@ -75,9 +75,9 @@ type sessionSpend struct {
 	// parent is the session that started this one, "" for none that is known.
 	// agentType is its own. Both are the first that it spent with.
 	parent, agentType string
-	// autonomy is how the agent said it runs with the session's latest request. It
-	// is not stored: after a restart, the caps for a class count again for a session
-	// above another once it sends a request itself.
+	// autonomy is how the agent said it runs with the session's latest request that
+	// says so. It is not stored: after a restart, the caps for a class count again for
+	// a session above another once it sends a request itself.
 	autonomy string
 
 	spent    float64 // of the sessions below it too, and pending included
@@ -139,7 +139,7 @@ func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
 		types := []string{e.agentType}
 		if i == 0 {
 			types = append(types, of.AgentType)
-			e.autonomy = of.Autonomy
+			e.autonomy = cmp.Or(of.Autonomy, e.autonomy)
 		}
 		of.Autonomy = e.autonomy
 		for _, of.AgentType = range types {
@@ -170,7 +170,7 @@ func (s *SessionSpends) Record(of budget.Session, amount float64) {
 		}
 		if i == 0 {
 			e.agentType = cmp.Or(e.agentType, models.DiscoveredAgentTypeID(of.AgentType))
-			e.autonomy = cmp.Or(e.autonomy, of.Autonomy)
+			e.autonomy = cmp.Or(of.Autonomy, e.autonomy)
 			if len(chain) > 1 {
 				e.parent = cmp.Or(e.parent, chain[1].id)
 			}
@@ -324,7 +324,7 @@ type sessionCaps map[sessionCapKey]float64
 func newSessionCaps(all, byClass []budget.SessionCapData) sessionCaps {
 	caps := make(sessionCaps, len(all)+len(byClass))
 	for _, c := range all {
-		caps[sessionCapKey{c.Scope, c.ScopeID, ""}] = c.Amount
+		caps[sessionCapKey{c.Scope, c.ScopeID, c.AutonomyClass}] = c.Amount
 	}
 	for _, c := range byClass {
 		if c.AutonomyClass != "" { // never one for every session
@@ -341,8 +341,12 @@ func (c sessionCaps) lowest(of budget.Session) (amount float64, ok bool) {
 	if len(c) == 0 {
 		return 0, false
 	}
+	classes := []string{"", of.Autonomy}
+	if of.Autonomy == "" {
+		classes = classes[:1]
+	}
 	add := func(scope, id string) {
-		for _, class := range []string{"", of.Autonomy} {
+		for _, class := range classes {
 			if v, has := c[sessionCapKey{scope, id, class}]; has && (!ok || v < amount) {
 				amount, ok = v, true
 			}

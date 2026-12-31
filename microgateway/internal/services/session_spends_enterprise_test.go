@@ -138,6 +138,7 @@ func TestSessionCaps_Lowest(t *testing.T) {
 	caps := newSessionCaps([]budget.SessionCapData{
 		{Scope: "project", ScopeID: "7", Amount: 5}, {Scope: "project", ScopeID: "9", Amount: 2},
 		{Scope: "agent_type", ScopeID: "codex", Amount: 3}, {Scope: "agent_type", ScopeID: "7", Amount: 1},
+		{Scope: "project", ScopeID: "4", Amount: 2, AutonomyClass: "autonomous"},
 	}, []budget.SessionCapData{
 		{Scope: "project", ScopeID: "7", Amount: 1, AutonomyClass: "autonomous"}, {Scope: "agent_type", ScopeID: "codex", Amount: 4, AutonomyClass: "autonomous"},
 		{Scope: "project", ScopeID: "6", Amount: 2, AutonomyClass: "autonomous"}, {Scope: "project", ScopeID: "5", Amount: 2},
@@ -159,8 +160,10 @@ func TestSessionCaps_Lowest(t *testing.T) {
 		"supervised":                            {budget.Session{ProjectID: 7, Autonomy: "supervised"}, 5},
 		"unknown":                               {budget.Session{ProjectID: 7, Autonomy: "unknown"}, 5},
 		"autonomous, with only a cap for those": {budget.Session{ProjectID: 6, Autonomy: "autonomous"}, 2},
-		"interactive, with only a cap for autonomous": {budget.Session{ProjectID: 6, Autonomy: "interactive"}, 0},
-		"a class cap that names no class is left out": {budget.Session{ProjectID: 5}, 0},
+		"interactive, with only a cap for autonomous":  {budget.Session{ProjectID: 6, Autonomy: "interactive"}, 0},
+		"a class cap that names no class is left out":  {budget.Session{ProjectID: 5}, 0},
+		"a class cap among the caps for every session": {budget.Session{ProjectID: 4}, 0},
+		"which counts for its class":                   {budget.Session{ProjectID: 4, Autonomy: "autonomous"}, 2},
 	} {
 		got, ok := caps.lowest(c.of)
 		assert.Equal(t, c.want, got, name)
@@ -289,6 +292,17 @@ func TestSessionCaps_AutonomyClass(t *testing.T) {
 			assert.True(t, x.refused(s), "%q over the cap for every session", class)
 		}
 
+		// A request that doesn't say how it runs leaves the session's class.
+		quiet, underQuiet := as("quiet", "", "autonomous"), as("under-quiet", "quiet", "unknown")
+		x.spend(quiet, 0.6)
+		quiet.Autonomy = ""
+		assert.True(t, x.refused(quiet))
+		x.spend(quiet, 0.1)
+		assert.True(t, x.refused(underQuiet))
+		quiet.Autonomy = "interactive"
+		assert.False(t, x.refused(quiet), "a person went on with it")
+		assert.False(t, x.refused(underQuiet))
+
 		person, started := as("person", "", "interactive"), as("started", "person", "autonomous")
 		x.spend(person, 0.6)
 		assert.False(t, x.refused(started), "the session of a person above it has no cap for autonomous ones")
@@ -314,24 +328,29 @@ func TestSessionCaps_AutonomyClass(t *testing.T) {
 // Whatever classes a client names, it never gets more than with only the cap for every
 // session.
 func TestSessionCaps_ClassNeverRaisesTheCap(t *testing.T) {
+	seed := rand.Uint64()
+	r := rand.New(rand.NewPCG(seed, 0))
+	compared := 0
 	for range 40 {
 		general, both := newSessionTest(t, setupEdgeSyncTestDB(t)), newSessionTest(t, setupEdgeSyncTestDB(t))
 		general.caps(projectCap(1))
-		both.classCaps(1, []float64{0.2, 0.9, 1, 5}[rand.IntN(4)])
+		both.classCaps(1, []float64{0.2, 0.9, 1, 5}[r.IntN(4)])
 		for range 60 {
-			s := inProject(1, 5, strconv.Itoa(rand.IntN(3)))
-			s.ParentID = []string{"", "0", "1"}[rand.IntN(3)]
+			s := inProject(1, 5, strconv.Itoa(r.IntN(3)))
+			s.ParentID = []string{"", "0", "1"}[r.IntN(3)]
 			named := s
-			named.Autonomy = []string{"", "interactive", "supervised", "autonomous", "unknown", "made-up"}[rand.IntN(6)]
-			if amount := rand.Float64() / 10; rand.IntN(3) > 0 {
+			named.Autonomy = []string{"", "interactive", "supervised", "autonomous", "unknown", "made-up"}[r.IntN(6)]
+			if amount := r.Float64() / 10; r.IntN(3) > 0 {
 				general.spend(s, amount)
 				both.spend(named, amount)
 			}
 			if general.refused(s) {
-				require.True(t, both.refused(named), "class %q", named.Autonomy)
+				compared++
+				require.True(t, both.refused(named), "class %q, seed %d", named.Autonomy, seed)
 			}
 		}
 	}
+	assert.Positive(t, compared, "seed %d", seed)
 }
 
 // Without a session or a verified user there is no cap, and nothing counts.
