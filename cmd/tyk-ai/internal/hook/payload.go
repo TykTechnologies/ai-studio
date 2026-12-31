@@ -47,7 +47,7 @@ type Event struct {
 	SessionStart bool
 	// Session and ToolUse are the client's ids, "" if it says none.
 	Session, ToolUse string
-	// Turn is the client's id of the user's prompt that led to the event, ""
+	// Turn is the client's id of the turn, or of the prompt that started it, ""
 	// if it says none.
 	Turn string
 	// Kind is "" if no rule can be about the event.
