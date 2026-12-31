@@ -78,7 +78,9 @@ Keep a policy to a few hundred rules. With many more, checking a long command ca
 
 ### Block when a check fails
 
-Some calls can't be checked in full, for example a command that contains code for Python. By default they go on, and the decision log says so. With **Block when a check fails** (`"on_unavailable": "deny"`), an enforced deny rule blocks them instead.
+Some calls can't be checked completely or in time, for example because the command is extremely long, or because it contains code for Python. Unless a rule already stops such a call for what could be checked, it goes on and is recorded as not fully checked. An enforced deny rule with **Block when a check fails** (`"on_unavailable": "deny"`) blocks it instead. Use that setting for rules that must never be skipped. Ask rules and log-only rules can't have it.
+
+The [decision log](#the-decision-log) shows [the reason](./coding-agent-tool-rules-machines.md#why-a-call-wasn-t-fully-checked), such as `work_limit` for a call that is too long or too complex, and `deadline` for a check that took too long. To find these calls, filter **Check** by **Not fully checked**. A `deadline` is also reported as the compliance event `tool_rule.gap`, because it points to a problem on the machine.
 
 Such a rule also stays in force while the machine has no valid copy of the rules, and it blocks every tool call if the hook itself is broken, for example because `tyk-ai` is missing. This takes effect once the [new files are installed](./coding-agent-tool-rules-machines.md#when-you-need-new-files).
 
