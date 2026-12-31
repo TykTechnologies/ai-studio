@@ -255,6 +255,28 @@ func TestComputeSnapshotChecksum(t *testing.T) {
 		assert.NotEqual(t, checksum1, checksum2, "LLM changes should still affect checksum even though Apps are excluded")
 	})
 
+	t.Run("giving an App a tool or data source does not change the checksum", func(t *testing.T) {
+		snapshot := func(appIDs ...uint32) *pb.ConfigurationSnapshot {
+			return &pb.ConfigurationSnapshot{
+				Apps:        []*pb.AppConfig{{Id: 1, Name: "app-1"}},
+				Tools:       []*pb.ToolConfig{{Id: 5, Name: "tool", AppIds: appIDs}},
+				Datasources: []*pb.DatasourceConfig{{Id: 6, Name: "docs", AppIds: appIDs}},
+			}
+		}
+		none, err := ComputeSnapshotChecksum(snapshot())
+		require.NoError(t, err)
+		given := snapshot(1)
+		one, err := ComputeSnapshotChecksum(given)
+		require.NoError(t, err)
+		assert.Equal(t, none, one, "Apps reach edges without a push")
+		assert.Equal(t, []uint32{1}, given.Tools[0].AppIds, "the snapshot itself keeps the list")
+
+		given.Tools[0].Name = "renamed"
+		renamed, err := ComputeSnapshotChecksum(given)
+		require.NoError(t, err)
+		assert.NotEqual(t, one, renamed, "a change to the tool itself still waits for a push")
+	})
+
 	t.Run("complex snapshot produces consistent checksum", func(t *testing.T) {
 		snapshot := &pb.ConfigurationSnapshot{
 			Version:       "1234567890",

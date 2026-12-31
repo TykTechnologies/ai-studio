@@ -149,6 +149,15 @@ func TestSetAppPluginResources(t *testing.T) {
 		assert.Contains(t, instanceIDs, "server-2")
 	})
 
+	t.Run("a failure keeps the resources the app had", func(t *testing.T) {
+		// The second insert fails on the unique index.
+		err := service.SetAppPluginResources(app.ID, prt.ID, []string{"server-3", "server-3"})
+		assert.Error(t, err)
+		var held []string
+		assert.NoError(t, db.Model(&models.AppPluginResource{}).Where("app_id = ?", app.ID).Order("instance_id").Pluck("instance_id", &held).Error)
+		assert.Equal(t, []string{"server-1", "server-2"}, held)
+	})
+
 	t.Run("replace resource instances", func(t *testing.T) {
 		err := service.SetAppPluginResources(app.ID, prt.ID, []string{"server-3"})
 		assert.NoError(t, err)

@@ -693,6 +693,22 @@ type budgetRaise struct {
 	cost  float64
 }
 
+// appSettings are the columns of an App's agent tracing overrides and plugin
+// resource grants; empty (NULL) for none.
+func appSettings(app *pb.AppConfig) (tracing, pluginResources database.JSON, err error) {
+	if app.Tracing != "" {
+		tracing = database.JSON(app.Tracing)
+	}
+	if len(app.PluginResources) > 0 {
+		b, err := json.Marshal(app.PluginResources)
+		if err != nil {
+			return nil, nil, fmt.Errorf("encode the plugin resources of App %d: %w", app.Id, err)
+		}
+		pluginResources = b
+	}
+	return tracing, pluginResources, nil
+}
+
 // syncApps syncs App entities and recreates app_llms join table - THE CRITICAL PART.
 // Apps are updated in place, so one the snapshot has is never missing; those
 // it no longer has are retired (soft-deleted), except kept: Apps the edge
@@ -750,15 +766,9 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 		if pbApp.Metadata != "" {
 			app.Metadata = database.JSON(pbApp.Metadata)
 		}
-		if pbApp.Tracing != "" {
-			app.Tracing = database.JSON(pbApp.Tracing)
-		}
-
-		// Serialize plugin resource associations for gateway access
-		if len(pbApp.PluginResources) > 0 {
-			if prJSON, err := json.Marshal(pbApp.PluginResources); err == nil {
-				app.PluginResourcesJSON = database.JSON(prJSON)
-			}
+		var err error
+		if app.Tracing, app.PluginResourcesJSON, err = appSettings(pbApp); err != nil {
+			return nil, err
 		}
 
 		// Handle budget start date if available  

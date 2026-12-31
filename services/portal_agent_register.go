@@ -243,6 +243,9 @@ func (s *Service) bindStandalonePortalAgent(appID uint, id PortalAgentIdentity, 
 		if err != nil {
 			return err
 		}
+		if err := models.MarkAppGuardrails(tx, appID); err != nil { // while it is still on
+			return err
+		}
 		off := tx.Model(&models.App{}).Where("id = ? AND is_active = ?", appID, true).Update("is_active", false)
 		if off.Error != nil {
 			return off.Error

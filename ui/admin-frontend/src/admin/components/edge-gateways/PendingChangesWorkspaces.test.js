@@ -18,7 +18,7 @@ const withWorkspaces = {
   lastPushAt: null,
   changes: [
     { type: 'llm', id: 4, name: 'GPT', change: 'updated', workspaceId: 1, workspaceName: 'Default' },
-    { type: 'app', change: 'created', workspaceId: 7, workspaceName: '', hidden: true },
+    { type: 'model_router', change: 'created', workspaceId: 7, workspaceName: '', hidden: true },
     { type: 'plugin', id: 2, name: 'Guard', change: 'updated', workspaceId: null },
   ],
   byWorkspace: [
@@ -49,10 +49,10 @@ describe('push preview: Workspaces', () => {
     expect(screen.getByTestId('pending-changes-workspaces')).toHaveTextContent('By Workspace: Default 1 · Workspace #7 1 · 1 global');
     const llm = within(screen.getByTestId('pending-changes-group-llm'));
     expect(llm.getByTestId('pending-change-workspace')).toHaveTextContent('Default');
-    const app = within(screen.getByTestId('pending-changes-group-app'));
-    expect(app.getByText('An object you cannot see')).toBeInTheDocument();
-    expect(app.queryByRole('link')).toBeNull();
-    expect(app.getByTestId('pending-change-workspace')).toHaveTextContent('Workspace #7');
+    const router = within(screen.getByTestId('pending-changes-group-model_router'));
+    expect(router.getByText('An object you cannot see')).toBeInTheDocument();
+    expect(router.queryByRole('link')).toBeNull();
+    expect(router.getByTestId('pending-change-workspace')).toHaveTextContent('Workspace #7');
     expect(within(screen.getByTestId('pending-changes-group-plugin')).queryByTestId('pending-change-workspace')).toBeNull();
   });
 
@@ -74,7 +74,7 @@ describe('push preview: Workspaces', () => {
         data: {
           namespace: 'default',
           total: 1,
-          changes: [{ type: 'app', change: 'created', workspace_id: 7, hidden: true }],
+          changes: [{ type: 'model_router', change: 'created', workspace_id: 7, hidden: true }],
           by_workspace: [{ workspace_id: 7, name: '', total: 1 }],
           unattributed_total: 0,
         },

@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // appHub answers questions about Apps with the App it is set to.
@@ -150,6 +151,90 @@ func TestGetAppByID_StoresEveryGrant(t *testing.T) {
 			assert.Equal(t, want, n, table)
 		}
 	}
+}
+
+// So do its plugin resources and tracing settings, a removal included. An
+// older control plane does not send them, which changes nothing.
+func TestApp_SettingsFollowTheApp(t *testing.T) {
+	for source, store := range map[string]func(h *HybridGatewayService, app *pb.AppConfig) error{
+		"refresh and credential sync": func(h *HybridGatewayService, app *pb.AppConfig) error { return storeApps(h.db, []*pb.AppConfig{app}) },
+		"key validation":              func(h *HybridGatewayService, app *pb.AppConfig) error { return storePulledApp(h.db, app) },
+	} {
+		t.Run(source, func(t *testing.T) {
+			h, _, held, _ := appRefreshFixture(t, time.Minute)
+			for _, id := range []uint{held, held + 1} {
+				stored := func() database.App {
+					t.Helper()
+					var app database.App
+					require.NoError(t, h.db.First(&app, id).Error)
+					return app
+				}
+				app := readyAppNamed(id, "app").App
+				app.SettingsComplete, app.Tracing = true, `{"enabled":false}`
+				app.PluginResources = []*pb.PluginResourceAssociation{{PluginId: 3, ResourceTypeSlug: "mcp", InstanceIds: []string{"srv-1"}}}
+				require.NoError(t, store(h, app))
+				assert.JSONEq(t, `{"enabled":false}`, string(stored().Tracing))
+				assert.Contains(t, string(stored().PluginResourcesJSON), "srv-1")
+
+				require.NoError(t, store(h, readyAppNamed(id, "older control plane").App))
+				assert.Equal(t, "older control plane", stored().Name)
+				assert.NotEmpty(t, stored().Tracing)
+				assert.Contains(t, string(stored().PluginResourcesJSON), "srv-1")
+
+				none := readyAppNamed(id, "app").App
+				none.SettingsComplete = true
+				require.NoError(t, store(h, none))
+				assert.Empty(t, stored().Tracing)
+				assert.Empty(t, stored().PluginResourcesJSON)
+			}
+		})
+	}
+}
+
+// One credential sync may bring Apps with their settings and Apps without
+// them (replicas of two versions in a rolling upgrade): each keeps or gets its
+// own.
+func TestStoreApps_WithAndWithoutSettings(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		const with, without, cleared, fresh = 7101, 7102, 7103, 7104
+		app := func(id uint32, name string, complete bool, tracing string, instance string) *pb.AppConfig {
+			a := &pb.AppConfig{Id: id, Name: name, IsActive: true, SettingsComplete: complete, Tracing: tracing, LlmIds: []uint32{id}}
+			if instance != "" {
+				a.PluginResources = []*pb.PluginResourceAssociation{{PluginId: 3, ResourceTypeSlug: "mcp", InstanceIds: []string{instance}}}
+			}
+			return a
+		}
+		store := func(apps ...*pb.AppConfig) {
+			t.Helper()
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error { return storeApps(tx, apps) }))
+		}
+		check := func(id uint32, name, tracing, instance string) {
+			t.Helper()
+			var got database.App
+			require.NoError(t, db.First(&got, id).Error)
+			assert.Equal(t, name, got.Name)
+			if tracing == "" {
+				assert.Empty(t, got.Tracing, "App %d", id)
+			} else {
+				assert.JSONEq(t, tracing, string(got.Tracing), "App %d", id)
+			}
+			if instance == "" {
+				assert.Empty(t, got.PluginResourcesJSON, "App %d", id)
+			} else {
+				assert.Contains(t, string(got.PluginResourcesJSON), instance, "App %d", id)
+			}
+			var grants int64
+			require.NoError(t, db.Model(&database.AppLLM{}).Where("app_id = ?", id).Count(&grants).Error)
+			assert.EqualValues(t, 1, grants, "App %d", id)
+		}
+		const off, on = `{"enabled":false}`, `{"enabled":true}`
+		store(app(with, "a", true, off, "srv-1"), app(without, "a", true, off, "srv-1"), app(cleared, "a", true, off, "srv-1"))
+		store(app(with, "b", true, on, "srv-2"), app(without, "b", false, "", ""), app(cleared, "b", true, "", ""), app(fresh, "b", false, "", ""))
+		check(with, "b", on, "srv-2")
+		check(without, "b", off, "srv-1")
+		check(cleared, "b", "", "")
+		check(fresh, "b", "", "")
+	})
 }
 
 // The validation of an App's key brings the App: it is not asked about again.

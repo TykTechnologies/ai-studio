@@ -54,30 +54,28 @@ describe("isConfigSave", () => {
     expect(isConfigSave("post", "/plugins/9/rpc/list_assets")).toBe(false);
   });
 
-  it("does not count an agent's status change, which edges get without a push", () => {
-    ["suspend", "reactivate", "revoke"].forEach((action) => {
-      expect(affectsGatewayConfig("post", `/apps/9/${action}`)).toBe(true);
-      expect(isConfigSave("post", `/apps/9/${action}`)).toBe(false);
+  it("does not count a change to an App, which edges get without a push", () => {
+    [
+      ["post", "/apps"],
+      ["patch", "/apps/9"],
+      ["patch", "/apps/9?x=1"],
+      ["delete", "/apps/9"],
+      ["post", "/apps/9/suspend"],
+      ["post", "/apps/9/activate-credential"],
+      ["post", "/apps/9/token-binding/approve"],
+      ["delete", "/apps/9/bindings/3"],
+      ["post", "/apps/9/tools/4"],
+      ["patch", "/apps/9/budget-settings"],
+    ].forEach(([method, path]) => {
+      expect(affectsGatewayConfig(method, path)).toBe(true);
+      expect(isConfigSave(method, path)).toBe(false);
     });
-    expect(isConfigSave("patch", "/apps/9")).toBe(true);
   });
 
-  it("does not count switching an App's key or deciding its approval, which edges get without a push", () => {
-    ["activate-credential", "deactivate-credential", "token-binding/approve", "token-binding/reject"].forEach((action) => {
-      expect(affectsGatewayConfig("post", `/apps/9/${action}`)).toBe(true);
-      expect(isConfigSave("post", `/apps/9/${action}`)).toBe(false);
-    });
-    // Other changes of an App still do.
-    expect(isConfigSave("post", "/apps")).toBe(true);
-    expect(isConfigSave("patch", "/apps/9")).toBe(true);
-    expect(isConfigSave("delete", "/apps/9")).toBe(true);
-  });
-
-  it("does not count binding or unbinding an App's identity, which edges get without a push", () => {
-    [["put", "token-binding"], ["delete", "token-binding"], ["post", "bindings"], ["delete", "bindings/3"]].forEach(([method, path]) => {
-      expect(affectsGatewayConfig(method, `/apps/9/${path}`)).toBe(true);
-      expect(isConfigSave(method, `/apps/9/${path}`)).toBe(false);
-    });
+  it("counts the parts of an App that travel in the pushed configuration", () => {
+    expect(isConfigSave("put", "/apps/9/guardrail-capability")).toBe(true);
+    expect(isConfigSave("post", "/apps/9/guardrail-exceptions/2/approve")).toBe(true);
+    expect(isConfigSave("post", "/apps/9/prompt-templates")).toBe(true);
   });
 });
 
