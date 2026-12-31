@@ -520,7 +520,14 @@ const (
 	// 107: apps.guardrails_changed_at (nullable; midsommar-clean-ksqzy, TAS-78):
 	//     when a change to an App last changed what a push says about its
 	//     guardrails, for the pending changes list. Additive.
-	SchemaVersion          = 107
+	// 108: llm_chat_records.trace_span_id with its index
+	//     (idx_llm_chat_records_trace_span, partial, models.ConcurrentIndexes),
+	//     proxy_logs.trace_id, tool_decisions.tool_call_id and turn_id, and
+	//     agent_trace_spans.client_turn_id (midsommar-clean-kh3ib.7, TAS-138):
+	//     a usage record's step in agent tracing, a proxy log's trace, and the
+	//     client's own ids. Additive: all may be empty or NULL, and rows from
+	//     older code are found by their request id as before.
+	SchemaVersion          = 108
 	MinReaderSchemaVersion = 94
 )
 
