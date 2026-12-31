@@ -29,6 +29,7 @@ The contract is the comments in `models/ledger.go` (coverage, counting, when rol
 | Hub: settings in the snapshot, storing a pulse | `grpc/snapshot_context_ledger.go`, `grpc/analytics_pulse_store.go` |
 | Hub: settings, retention, rollups, dictionary, taxonomies, reads | `services/ledger` |
 | Tables | `models/ledger.go`, `ledger_roll.go`, `ledger_store.go`, `ledger_key.go` |
+| Tool definitions and instruction files | [IntegrityAlerts.md](IntegrityAlerts.md) |
 | Partitions | `pkg/partition` |
 | Archive: setting, what happens when it fails | `services/ledger/archive.go`, `models/ledger_archive.go` |
 | Archive: Parquet files and the bucket | `enterprise/features/ledgerarchive` |

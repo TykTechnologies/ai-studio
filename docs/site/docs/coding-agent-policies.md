@@ -584,6 +584,7 @@ We tested the files with OpenCode 2.7.0 on Linux (Debian), macOS 15.8.4 (the con
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md): for developers
 - [Coding Agents](./coding-agents.md): which agents are recognized, their sessions and the agent type catalog
 - [Sign In from Coding Tools](./coding-agent-sign-in.md): set up, approve and end sign-ins
+- [Integrity Alerts](./coding-agent-integrity-alerts.md) (Enterprise): when an MCP server's tools change after you approved them
 - [Agent Identity](./agent-identity.md): how sign-in tokens appear in analytics, and what they reach
 - [Projects](./projects-admin.md)
 - [Configuration](./configuration.md): `BASE_PATH`

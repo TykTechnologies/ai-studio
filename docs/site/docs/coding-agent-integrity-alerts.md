@@ -1,0 +1,146 @@
+# Integrity Alerts (Enterprise)
+
+A coding agent does what its instructions say. Some of them come from others: an MCP server describes its own tools, and a repository brings its own `CLAUDE.md` or `AGENTS.md`. **Coding agents > Integrity alerts** tells you when such a text changes after you approved it, or hides something from people who read it.
+
+> **An alert blocks nothing.** The agent has the text by the time you see the alert. To stop a tool, use [tool rules](./coding-agent-tool-rules.md) or remove the MCP server from the [policy](./coding-agent-policies.md).
+
+## What you need
+
+- **The [context ledger](./context-ledger.md), switched on.** It is off by default, and without it nothing is checked. There is no other switch: with the ledger on, tool definitions and instruction files are checked.
+- **Calls through a hub-managed Enterprise Microgateway** that sends its analytics to AI Studio. Calls through AI Studio's own gateway are not checked.
+- **A coding agent that sends a session ID.** Calls that the ledger [doesn't cover](./context-ledger.md#coverage) are not checked either.
+- **To see the text of a version:** [agent tracing](./agent-tracing.md) that captures content.
+- **Permissions:** `agent-integrity` read to see alerts, `agent-integrity` write to approve. See [who sees what](#who-sees-what).
+
+## What opens an alert
+
+| | Tool definitions | Instruction files |
+|---|---|---|
+| Hides text from a reader | Yes, at first sight | Yes, at first sight, also in the file's path |
+| Differs from the approved version | Yes | Only with the [setting below](#alert-for-every-file-that-is-not-approved) |
+| Changes during a session | No alert of its own | Yes |
+| New, and nobody approved it | No. It waits on the tab **Tool definitions** | Only with the setting below |
+
+**Hidden text** means characters that change the order in which text is shown, letters that are never shown, and several other invisible characters in a row. The usual ones in emoji and in scripts such as Arabic or Hindi don't count.
+
+**A version has one alert,** however many sessions have it. When you approve the version, the alert closes.
+
+## Start with your tools
+
+A change can only be noticed if there is an approved version to compare with.
+
+1. Switch on the context ledger, push the configuration to your Microgateways, and let your developers work for a few days.
+2. Open **Coding agents > Integrity alerts** and look at the open alerts first: these texts hide something.
+3. On the tab **Tool definitions**, filter by **MCP server** and approve the versions you know.
+
+From then on, another version of an approved tool opens an alert.
+
+**Approvals count for one namespace.** If your Microgateways use several namespaces, approve a tool once in each. The same goes for each agent type, because agents describe the same tool in different ways.
+
+**If a row says that another definition is approved for another agent type,** compare the two before you approve. Without a sign-in, an agent names its type itself, so a changed definition can also come under a new agent type.
+
+## Work through an alert
+
+Select an alert to see the reason, the agent, the namespace and the sessions that had the version.
+
+- **Show what changed** compares the new text with the approved one. Without an approved version, **Show the text** shows it as it is. Hidden characters are written out, such as `<U+202E>`.
+- **Approve** closes the alert. This version then opens no more, whoever uses it in that namespace. For an instruction file, there is one exception: a path that hides text opens it again.
+- **Leave it open** while you ask the owner of the MCP server or repository.
+
+**There is no text to see if** agent tracing didn't capture the call, the captured content has expired (after 7 days by default), or it was redacted or shortened. AI Studio keeps no copy for the alerts. So look at an alert within that time. The approved version is usually older, so often you see only the new text and nothing to compare it with.
+
+**May be text that somebody pasted** next to a session means that AI Studio can't tell whether the agent sent the file or the user pasted something that looks like it.
+
+### Tools that change all the time
+
+Some tools have a different description in each project. Select **Stop watching** for those. It applies to one tool of one server, for one agent type and namespace.
+
+- Changes open no alert any more. Hidden text still does.
+- All versions are still recorded, and the list says who stopped watching and when.
+- Codex's own tool `functions/exec` isn't watched from the start, because Codex describes it differently to its sub-agents.
+
+### Alert for every file that is not approved
+
+Instruction files are changed often, so an edit between two sessions opens no alert. If you want to approve every version, a full administrator can switch on **Alert for every instruction file that is not approved** on the tab **Settings**. Approve the versions you know first. It includes the files of every project and every edit.
+
+## Notifications
+
+- **In the app and by email:** to the administrators (Owner and Administrator) who have notifications on. Each gets at most 10 an hour, and one more that counts the rest. Emails need a [mail server](./notifications.md#configuration).
+- **By webhook:** the topic `agent.governance.integrity_alert.opened`. An event can arrive more than once, so go by its `event_id`. See [Webhooks](./webhooks.md#topics).
+
+Both name the tool or file, the agent type, the namespace and the App. Neither contains the text.
+
+## When one App has too many changes
+
+One App can open 1,000 alerts a day for each namespace, separately for tools and files. After that, one alert says that there are more, and counts them. It also says if some of them hide text. Look into the App, then **Close** it. Closing approves nothing, and the count of the day goes on.
+
+**Over the limit, a change to an approved tool or file name still has its alert,** unless one about the same tool or name is open already. Then the change is only counted. As files are told apart by their name only, that can be the `CLAUDE.md` of another repository.
+
+An alert lists up to 1,000 sessions. If there were more, it says **More than 1,000**. Sessions with a path that hides text have room of their own.
+
+## Limits
+
+**Tool definitions:**
+
+- **A renamed tool counts as new.** It opens no alert, unless it hides text.
+- **All definitions are new again** after the context ledger gets a new key, and after an upgrade that changes how definitions are compared. Approve them again.
+- **Tools that the vendor provides or calls itself** are not checked, such as web search or an MCP server that the vendor connects to. The gateway doesn't see their definitions.
+- **Some agents don't say where the server's name ends.** Such a tool is listed under its whole name, without a server.
+
+**Instruction files:**
+
+- **Only Claude Code and Codex.** The files of OpenCode and other agents are not checked. AI Studio recognizes what Claude Code 2.1.358 and Codex 0.180.0 send. Another version can send them differently, and its files are then not found.
+- **Claude Code:** if `CLAUDE.md` changes during a session, that is noticed only when Claude Code sends the file again: when you resume the session, after a compaction, or when the agent reads it.
+- **Claude Code's memory file (`MEMORY.md`) and its skills** open an alert only if they hide text, never for a change. Claude Code rewrites the memory itself, and the text of a skill contains what it was called with. Other files of the memory are not checked.
+- **Codex sends all project files as one text.** AI Studio can't say which file it was, and approving covers the whole set. Codex cuts this text at 32 KB, and nobody checks the rest. The alert then says **May be cut by the agent**.
+- **Files that an agent reads with a tool** are not checked, unless they are instruction files that Claude Code adds by itself.
+- **At most 512 files in a call.** Those that hide text go first. The Microgateway's log says how many were left out. In a session with more than 512 versions, a change can go unnoticed.
+
+## What is stored
+
+| Data | Leaves the Microgateway | Kept |
+|---|---|---|
+| Tool definition | Names of the server and the tool, and a keyed hash of the definition | Approved versions: always. Others: until 90 days after they were last seen, with their alerts |
+| Instruction file | The name without its folder, and keyed hashes of the content and of the path | As above |
+| Sessions of an alert | Session ID, App, user, agent type, time, and for whom the call was made if that is known | As long as the metadata of agent tracing (`AGENT_TRACING_METADATA_RETENTION_DAYS`, 30 days by default), with tracing on or off |
+
+**The texts are neither sent nor stored for this.** Without the ledger's key, nobody can check a guess against a hash.
+
+- **An open alert about a change to something approved** stays until you close it, also after 90 days.
+- **If you delete a user,** the alerts and sessions stay, with the user's ID only.
+- **[Erasing an end user](./agent-tracing.md#privacy-and-erasure)** in agent tracing also removes their sessions here. If agent tracing is off in AI Studio, there is no erasure. The person is then not stored for new sessions, but stays in older ones until those expire. A Microgateway that isn't upgraded yet doesn't say for whom a call was made. An erasure finds its sessions only by session and call.
+
+### Who sees what
+
+| To see or do | You need |
+|---|---|
+| Alerts, versions and sessions | `agent-integrity` read |
+| Approve, stop watching, close | `agent-integrity` write |
+| Names of users | `users` read |
+| Links to the coding session, and to the trace | `analytics` read, and `traces` read |
+| The text | `traces` read and `trace-content` read. Each read is in the [audit trail](./audit-trail.md) |
+| Change the setting | Full administrator |
+
+Approving, watching, closing and the setting are in the audit trail, too. No page here says for whom an agent made a call.
+
+## API
+
+All paths are below `/api/v1`. In the Community Edition, they answer 402.
+
+| Route | What it does |
+|---|---|
+| `GET /integrity-alerts` | Lists alerts. Filters: `status`, `kind`, `agent_type`, `namespace`, `server`, `name`, `include_unwatched` |
+| `GET /integrity-alerts/{id}`, `…/{id}/sessions`, `…/{id}/content` | One alert, its sessions, its text |
+| `POST /integrity-alerts/{id}/approve` | Approves the version of an alert |
+| `GET /tool-definitions`, `GET /instruction-files` | Lists all versions |
+| `POST /tool-definitions/{id}/approve`, `POST /instruction-files/{id}/approve` | Approves a version, also before it has an alert |
+| `PUT /tool-definitions/{id}/watch` | `{"watched": false}` stops watching the tool |
+| `GET /integrity-limits`, `POST /integrity-limits/close` | The alerts about Apps with too many changes |
+| `GET /integrity-settings`, `PUT /integrity-settings` | `{"require_approved_files": true}` |
+
+## See also
+
+- [Context Ledger](./context-ledger.md): switch it on, and what it needs
+- [Tool Rules](./coding-agent-tool-rules.md): what an agent may do
+- [Coding Agent Policies](./coding-agent-policies.md): which MCP servers an agent may use
+- [Webhooks](./webhooks.md)

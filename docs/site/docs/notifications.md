@@ -35,6 +35,8 @@ Examples of events that might trigger notifications include:
     *   **Re-attest the guardrail capability**: someone who is not a full administrator changed the tools, datasources, MCP servers or plugin resources of an app whose capability was attested, on an app whose LLMs run a guardrail, so the capability was cleared. Links to the app page.
 *   **[Projects](./projects-admin.md#expected-agent-types):**
     *   **Unexpected agent type**: an agent type that a project does not expect called its models. Sent to administrators who have notifications on and to the project's Leads, once per agent type and day.
+*   **[Integrity alerts](./coding-agent-integrity-alerts.md#notifications)** (Enterprise):
+    *   A coding agent was given a tool definition or instruction file that needs a look. Sent to administrators who have notifications on, at most 10 an hour each, and one more that counts the rest.
 *   **System Health & Errors:**
     *   Significant system errors or failures.
     *   Service degradation alerts.

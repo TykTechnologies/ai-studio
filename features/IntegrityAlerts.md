@@ -1,0 +1,49 @@
+# Integrity Alerts (Enterprise)
+
+Alerts for tool definitions and instruction files that coding agents were given: changed after an approval, or hiding text. **Jira:** TAS-110 (tool definitions), TAS-111 (instruction files, pages). **User docs:** `docs/site/docs/coding-agent-integrity-alerts.md`.
+
+It runs on the [context ledger](ContextLedger.md): what the ledger doesn't record is not checked.
+
+## Rules
+
+1. **No content leaves the edge or is stored.** A sighting has names, keyed hashes and flags. The text comes from agent tracing's captured request, found by its hash, for a reader who may see it.
+2. **It only alerts.** Nothing is blocked.
+3. **A version has one alert.** Sessions are added to it. Approving the version closes it, also when a call with it is stored at the same moment.
+4. **What a client can send without end is limited:** alerts per App, namespace, kind and day, sessions per alert, files per call. What hides something goes first or has room of its own.
+5. **An event is written in the transaction that opens the alert** (`governance_outbox`), and the leader publishes it.
+
+## Parts
+
+| Part | Where |
+|---|---|
+| Tool definitions in a request, their hash, flags | `pkg/contextledger/pins.go` (`PinVersion`) |
+| Instruction files in a request, their hashes, flags | `pkg/contextledger/files.go` (`FilesVersion`) |
+| What a thread had before (`changed_in_session`) | `pkg/contextledger/capture` |
+| Storing versions, opening alerts, sessions | `models/integrity_store.go`, `instruction_file_store.go` |
+| Limit per App | `models/integrity_limit.go` |
+| Approving, watching, lists | `models/integrity_admin.go`, `integrity_watch.go`, `integrity_view.go` |
+| Retention | `models/integrity_retention.go`, started by `services/ledger` |
+| Text of a version, events, notifications | `services/agentintegrity` |
+| Outbox | `services/governanceoutbox`, `pkg/agentgovernance` |
+| API and pages | `api/integrity_handlers.go`, `pages/IntegrityAlerts.js`, `IntegrityAlertDetail.js` |
+| Audit diffs, webhook texts | `enterprise/features/audit`, `enterprise/features/webhooks` |
+
+## What a version is
+
+- **Tool definition:** namespace, agent type, wire format, server, tool, and the hash of its canonical JSON without cache markers and what only the vendor reads. Compared with the version of the same tool that was approved last.
+- **Instruction file:** namespace, base name and the hash of its content. The path is only a hash in the session's row.
+- **Both** also have the version of the hash rules and the key's ID. A new key or `PinVersion`/`FilesVersion` makes everything a first sighting.
+
+## When an alert opens
+
+- **Tool definition:** it has a flag, or the tool has another approved version and is watched (`integrity_tool_watches`, else `WatchedByDefault`).
+- **Instruction file:** it hides something, the session had another version of it, or `ledger_settings.require_approved_files` is on. A text that may be pasted (`confidence` low) counts only for what it hides.
+- **A closed alert opens again** only for a file whose path hides something.
+
+## Notifications
+
+`agent.governance.integrity_alert.opened`, payload `IntegrityAlertV2`, IDs instead of people. Over the limit of an App, the event has the flag `too_many_changes` and no alert ID. Users with `IsAdmin` get at most 10 notifications in a UTC hour and one with the count of the rest. Names from outside go through `agentgovernance.DisplayName`.
+
+## Schema
+
+101 (tables), 102 (namespaces, who a call was for), 103 (approved files, confidence, paths), 104 (`integrity_alert_limits`), 107 (`integrity_tool_watches`). All additive.
