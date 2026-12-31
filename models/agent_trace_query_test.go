@@ -273,8 +273,8 @@ func TestListAgentTraceSpans_FiltersAndScope(t *testing.T) {
 	})
 }
 
-// Turns settle for export when closed or older than max_delay, and each is
-// listed until marked exported.
+// Turns are listed for export once they have ended, however old they are, and
+// until they are marked exported.
 func TestAgentTraceTracesToExport(t *testing.T) {
 	agentTraceDBs(t, func(t *testing.T, db *gorm.DB) {
 		mk := func(b byte, status string, started time.Time) []byte {
@@ -283,15 +283,14 @@ func TestAgentTraceTracesToExport(t *testing.T) {
 			return id
 		}
 		closed := mk(1, "ok", queryBase)
-		old := mk(2, "in_progress", queryBase.Add(-time.Hour))
-		mk(3, "in_progress", queryBase.Add(time.Minute))
-		cutoff := queryBase.Add(-30 * time.Second)
-		got, err := ListAgentTraceTracesToExport(db, cutoff, 10)
+		old := mk(2, "abandoned", queryBase.Add(-time.Hour))
+		mk(3, "in_progress", queryBase.Add(-2*time.Hour))
+		got, err := ListAgentTraceTracesToExport(db, queryBase, 10)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, old, got[0].TraceID, "oldest first")
 		require.NoError(t, MarkAgentTraceExported(db, 1, closed, queryBase))
-		got, err = ListAgentTraceTracesToExport(db, cutoff, 10)
+		got, err = ListAgentTraceTracesToExport(db, queryBase, 10)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, old, got[0].TraceID)

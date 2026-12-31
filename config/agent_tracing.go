@@ -99,7 +99,7 @@ type AgentTracingConfig struct {
 	ExportContent                    string // none | reference | inline
 	ExportMaxAttributeBytes          int
 	ExportMaxSpanContentBytes        int
-	ExportMaxDelay                   time.Duration
+	ExportMaxDelay                   time.Duration // no effect: a turn in progress is never exported, however old. The exporter warns if it is set.
 	ExportInferredSessionAsSessionID bool
 	ExportConversationIDFallback     string // never | inferred
 	ExportUserIDMode                 string // user.id to exporters: off | hashed (keyed pseudonym, default) | raw (jyx.173)
