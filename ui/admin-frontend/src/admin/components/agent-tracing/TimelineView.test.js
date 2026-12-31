@@ -208,6 +208,20 @@ describe("TimelineView", () => {
     expect(screen.getAllByTestId("timeline-lane")[0].textContent).toBe("Session");
   });
 
+  // A trace is App and session ID: another caller of the App can add calls to it.
+  it.each([
+    ["only its own calls", {}, "claude_code(verified)"],
+    ["a call without an agent", { agent_id: undefined }, "claude_code(declared, not verified)"],
+    ["a call of an unknown agent", { agent_id: "gone" }, "claude_code(declared, not verified)"],
+    ["a verified call without an agent", { agent_id: undefined, verified: true }, "claude_code(verified)"],
+  ])("marks the first lane by every call in it: %s", (_, { verified, ...over }, want) => {
+    const attributes = { "tyk.identity.agent_type.id": "claude_code", "tyk.identity.agent_type.source": "token" };
+    const own = { ...llm1, attributes };
+    const other = { ...llm2, ...over, attributes: verified || !("agent_id" in over) ? attributes : {} };
+    renderTimeline([own, other], { ...detail, agents: [{ ...agents[0], name: "claude_code" }] });
+    expect(screen.getAllByTestId("timeline-lane")[0].textContent).toBe(want);
+  });
+
   it("renders lanes, bars by kind, inferred hatching, error colour, gateway ticks, the gap label and turn rules", () => {
     renderTimeline();
     expect(screen.getAllByTestId("timeline-lane").map((l) => l.textContent)).toEqual([

@@ -147,6 +147,8 @@ const Loaded = ({ sessionId, title }) => {
             key={detail.session?.id}
             detail={detail}
             spans={spans}
+            // Older steps can have expired: the session still counts them.
+            spansComplete={!windowed && !loadingSpans && !error && spans.length >= (detail.session?.totals?.span_count || 0)}
             resources={resources}
             previews={previews}
             windowed={windowed}

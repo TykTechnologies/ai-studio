@@ -45,6 +45,7 @@ export const reducer = (state, action) => {
 export const SessionDetailProvider = ({
   detail,
   spans,
+  spansComplete = true, // spans are all of the session's
   resources,
   previews = null,
   children,
@@ -65,6 +66,7 @@ export const SessionDetailProvider = ({
       dispatch,
       detail,
       spans,
+      spansComplete,
       resources,
       previews,
       index,
@@ -74,7 +76,7 @@ export const SessionDetailProvider = ({
       turns,
       truncated,
     }),
-    [state, detail, spans, resources, previews, index, windowed, turns, truncated],
+    [state, detail, spans, spansComplete, resources, previews, index, windowed, turns, truncated],
   );
   return <SessionDetailContext.Provider value={value}>{children}</SessionDetailContext.Provider>;
 };
