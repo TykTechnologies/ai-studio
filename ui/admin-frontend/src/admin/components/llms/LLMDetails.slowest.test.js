@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -187,9 +187,12 @@ describe("LLMDetails slowest requests", () => {
     await waitFor(() => expect(lastLogParams().sort).toBeUndefined());
   });
 
-  it("without proxy-log read: no link, no column, no proxy-log request", async () => {
+  it("without proxy-log read: no link, no column, no proxy-log request, no notice", async () => {
+    mockRemoved(apiClient, { llm_chat_records: null, proxy_logs: new Date().toISOString(), compliance_events: null });
     renderWith(identity([]));
     expect(await screen.findByTestId("performance-section")).toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.queryByText(/removed by retention/)).not.toBeInTheDocument();
     await screen.findByTestId("value-ttft");
     expect(screen.queryByTestId("view-slowest-requests")).not.toBeInTheDocument();
     expect(screen.queryByTestId("proxy-log-latency-sort")).not.toBeInTheDocument();
