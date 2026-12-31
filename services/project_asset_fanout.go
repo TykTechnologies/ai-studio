@@ -164,10 +164,10 @@ func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []mod
 		// here, and better shown than lost (clearGuardrailCapability).
 		if err := tx.Model(&models.App{}).Where("id IN ?", attested).
 			UpdateColumns(map[string]interface{}{
-				"guardrail_capability":            "",
-				"guardrail_capability_reset_by":   by,
-				"guardrail_capability_reset_at":   now,
-				"guardrails_changed_at": now,
+				"guardrail_capability":          "",
+				"guardrail_capability_reset_by": by,
+				"guardrail_capability_reset_at": now,
+				"guardrails_changed_at":         now,
 			}).Error; err != nil {
 			return nil, err
 		}
