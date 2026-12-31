@@ -39,7 +39,8 @@ func beginRequestCapture(r *http.Request) (*http.Request, *agenttrace.Recorder) 
 	if rec == nil {
 		return r, nil
 	}
-	if IsInternalHop(r) {
+	internalHop := IsInternalHop(r)
+	if internalHop {
 		if outer, ok := agenttrace.ParseSpanID(r.Header.Get(hdrInternalSpan)); ok {
 			rec.MarkAttemptOf(outer)
 		}
@@ -69,7 +70,7 @@ func beginRequestCapture(r *http.Request) (*http.Request, *agenttrace.Recorder) 
 	}
 	rec.SetTraceID(traceID)
 	d := res.Declared
-	if IsInternalHop(r) {
+	if internalHop {
 		outer, _ := agenttrace.ParseTraceID(r.Header.Get(hdrInternalTrace))
 		rec.SetDeclaredTraceID(outer)
 	} else {
