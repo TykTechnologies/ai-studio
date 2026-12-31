@@ -1,0 +1,349 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/retention"
+	"github.com/gin-gonic/gin"
+)
+
+const (
+	defaultRetentionRuns = 20
+	maxRetentionRuns     = 100
+)
+
+// SetRetention hands the API the service that purges. Without it the API reads the
+// settings with one of its own.
+func (a *API) SetRetention(s *retention.Service) { a.retention = s }
+
+func (a *API) retentionService() *retention.Service {
+	if a.retention != nil {
+		return a.retention
+	}
+	return retention.New(a.service.DB, config.Get("").Performance)
+}
+
+// RetentionWarning is something that works with a shorter period but shows less.
+type RetentionWarning struct {
+	Consumer string `json:"consumer"`
+	// BelowDays is the period from which on it shows everything, 0 when any
+	// period cuts it short.
+	BelowDays int    `json:"below_days"`
+	Message   string `json:"message"`
+}
+
+// RetentionDatasetSettings is how long one data set is kept.
+type RetentionDatasetSettings struct {
+	Dataset models.RetentionDataset `json:"dataset" swaggertype:"string" enums:"llm_chat_records,proxy_logs,compliance_events"`
+	// RetentionDays is the period that was set, null when everything is kept.
+	RetentionDays *int `json:"retention_days"`
+	// DaysInEffect is the period the purge uses: longer than retention_days when
+	// the minimum has risen since; null when everything is kept.
+	DaysInEffect *int `json:"days_in_effect"`
+	// MinimumDays is the shortest period allowed, and MinimumSetBy what needs it;
+	// empty when it is only the shortest there is.
+	MinimumDays  int      `json:"minimum_days"`
+	MinimumSetBy []string `json:"minimum_set_by"`
+	// Warnings are for all periods; the preview has those of one.
+	Warnings    []RetentionWarning `json:"warnings"`
+	ConfirmedAt *time.Time         `json:"confirmed_at"`
+	// UpdatedAt and UpdatedBy are when and by whom it was last saved, null for
+	// never. UpdatedByName is empty for a user that was deleted.
+	UpdatedAt     *time.Time `json:"updated_at"`
+	UpdatedBy     *uint      `json:"updated_by"`
+	UpdatedByName string     `json:"updated_by_name"`
+}
+
+// RetentionDailyTotals are the UTC days of chat records that have a daily total,
+// without which none of a day's records are deleted.
+type RetentionDailyTotals struct {
+	DaysDone int `json:"days_done"`
+	// DaysLeft is how many expired days have none yet, at most: it can include
+	// days without records.
+	DaysLeft int `json:"days_left"`
+}
+
+// RetentionPurge is what the purge does now.
+type RetentionPurge struct {
+	// State is "off" when everything is kept; "pending" or "overdue" when no
+	// replica has reported a pass lately; "running"; "idle" between two passes;
+	// "waiting" when nothing is deleted for now; "failed" when the last pass did.
+	State string `json:"state" enums:"off,pending,overdue,running,idle,waiting,failed"`
+	// Step is what a running pass does with the records of dataset: "summarising"
+	// adds chat records up into daily totals, which comes before "deleting" them.
+	// Both are empty between two data sets.
+	Step    string                  `json:"step" enums:"summarising,deleting"`
+	Dataset models.RetentionDataset `json:"dataset" swaggertype:"string" enums:"llm_chat_records,proxy_logs,compliance_events"`
+	// DailyTotals is how far the chat records are added up, null when all of them
+	// are kept.
+	DailyTotals *RetentionDailyTotals `json:"daily_totals"`
+	// Reason is why it waits or failed.
+	Reason string `json:"reason"`
+	// WaitingUntil is when a wait ends by itself, null when something has to be
+	// done first.
+	WaitingUntil *time.Time `json:"waiting_until"`
+	// CheckedAt is when a pass last reported, null for never, and Replica which
+	// replica did.
+	CheckedAt *time.Time `json:"checked_at"`
+	Replica   string     `json:"replica"`
+}
+
+// RetentionSettings are the periods and the state of the purge.
+type RetentionSettings struct {
+	Datasets []RetentionDatasetSettings `json:"datasets"`
+	Purge    RetentionPurge             `json:"purge"`
+}
+
+// RetentionSettingsResponse is the answer of /retention-settings.
+type RetentionSettingsResponse struct {
+	Data RetentionSettings `json:"data"`
+}
+
+// RetentionPreview is what a period would delete now.
+type RetentionPreview struct {
+	Dataset models.RetentionDataset `json:"dataset" swaggertype:"string" enums:"llm_chat_records,proxy_logs,compliance_events"`
+	Days    int                     `json:"days"`
+	// Cutoff is the UTC midnight before which records would be deleted.
+	Cutoff time.Time `json:"cutoff"`
+	// Oldest is the time of the oldest record that would be deleted, null when
+	// there is none or it wasn't found in time.
+	Oldest *time.Time `json:"oldest"`
+	// Records is how many would be deleted, null when counting took too long. With
+	// more_records there are more than that.
+	Records     *int64 `json:"records"`
+	MoreRecords bool   `json:"more_records"`
+	// UpTo says that some of them can stay for now: chat records of a day that
+	// needs a repair, which are deleted once it is repaired.
+	UpTo     bool               `json:"up_to"`
+	Warnings []RetentionWarning `json:"warnings"`
+}
+
+// RetentionPreviewResponse is the answer of /retention-settings/preview.
+type RetentionPreviewResponse struct {
+	Data RetentionPreview `json:"data"`
+}
+
+// RetentionRun is one purge of a data set.
+type RetentionRun struct {
+	ID      uint                    `json:"id"`
+	Dataset models.RetentionDataset `json:"dataset" swaggertype:"string" enums:"llm_chat_records,proxy_logs,compliance_events"`
+	// Cutoff is the time before which records were deleted.
+	Cutoff time.Time `json:"cutoff"`
+	// Method is "batch", or "late" for chat records that came after their day was
+	// summarised.
+	Method      string    `json:"method" enums:"batch,late"`
+	RowsRemoved int64     `json:"rows_removed"`
+	StartedAt   time.Time `json:"started_at"`
+	// DurationMS is null while it runs, and when Studio stopped during it.
+	DurationMS *int64 `json:"duration_ms"`
+	// Outcome is "stopped" when there was more to do, which a later run goes on
+	// with.
+	Outcome string `json:"outcome" enums:"running,done,stopped,failed,interrupted"`
+	// Error can hold SQL that repairs the problem.
+	Error string `json:"error"`
+}
+
+// RetentionRunList is the answer of /retention-runs.
+type RetentionRunList struct {
+	Data []RetentionRun `json:"data"`
+}
+
+// RetentionRemoved says, for each data set, before which UTC midnight records were
+// deleted; null when none were.
+type RetentionRemoved struct {
+	LLMChatRecords   *time.Time `json:"llm_chat_records"`
+	ProxyLogs        *time.Time `json:"proxy_logs"`
+	ComplianceEvents *time.Time `json:"compliance_events"`
+}
+
+// RetentionRemovedResponse is the answer of /retention-removed.
+type RetentionRemovedResponse struct {
+	Data RetentionRemoved `json:"data"`
+}
+
+func retentionError(c *gin.Context, err error) {
+	if errors.Is(err, retention.ErrInvalid) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	logger.Errorf("%s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+	jsonError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+}
+
+func retentionWarnings(warnings []retention.Warning) []RetentionWarning {
+	out := make([]RetentionWarning, len(warnings))
+	for i, w := range warnings {
+		out[i] = RetentionWarning{Consumer: string(w.Consumer), BelowDays: w.Below, Message: w.Message}
+	}
+	return out
+}
+
+// utcOrNil is t in UTC, nil for the zero time.
+func utcOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	t = t.UTC()
+	return &t
+}
+
+// @Summary Get how long records are kept
+// @Description How long chat records, proxy logs and compliance events are kept, the shortest period allowed and what needs it, and what the purge does now. By default everything is kept. The purge deletes whole UTC days, so a record is kept for at least the period. Full administrators only.
+// @Tags retention
+// @Produce json
+// @Success 200 {object} RetentionSettingsResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /retention-settings [get]
+// @Security BearerAuth
+func (a *API) getRetentionSettings(c *gin.Context) {
+	ctx, svc := c.Request.Context(), a.retentionService()
+	periods, err := svc.Periods(ctx)
+	if err != nil {
+		retentionError(c, err)
+		return
+	}
+	status, err := svc.Status(ctx)
+	if err != nil {
+		retentionError(c, err)
+		return
+	}
+	names, err := a.retentionUserNames(c, periods)
+	if err != nil {
+		retentionError(c, err)
+		return
+	}
+	out := RetentionSettings{Purge: RetentionPurge{
+		State: status.State, Step: status.Step, Dataset: status.Dataset, Reason: status.Reason, WaitingUntil: status.WaitingUntil, CheckedAt: utcOrNil(status.CheckedAt), Replica: status.Node,
+	}}
+	if t := status.Totals; t != nil {
+		out.Purge.DailyTotals = &RetentionDailyTotals{DaysDone: t.Done, DaysLeft: t.Left}
+	}
+	for _, p := range periods {
+		d := RetentionDatasetSettings{
+			Dataset: p.Dataset, RetentionDays: p.RetentionDays, DaysInEffect: p.InEffect,
+			MinimumDays: p.Limits.Minimum, MinimumSetBy: []string{}, Warnings: retentionWarnings(p.Limits.Warnings),
+			ConfirmedAt: p.ConfirmedAt, UpdatedAt: utcOrNil(p.UpdatedAt), UpdatedBy: p.UpdatedBy,
+		}
+		for _, consumer := range p.Limits.SetBy {
+			d.MinimumSetBy = append(d.MinimumSetBy, string(consumer))
+		}
+		if p.UpdatedBy != nil {
+			d.UpdatedByName = names[*p.UpdatedBy]
+		}
+		out.Datasets = append(out.Datasets, d)
+	}
+	c.JSON(http.StatusOK, RetentionSettingsResponse{Data: out})
+}
+
+func (a *API) retentionUserNames(c *gin.Context, periods []retention.Period) (map[uint]string, error) {
+	var ids []uint
+	for _, p := range periods {
+		if p.UpdatedBy != nil {
+			ids = append(ids, *p.UpdatedBy)
+		}
+	}
+	names := map[uint]string{}
+	if len(ids) == 0 {
+		return names, nil
+	}
+	var users []models.User
+	if err := a.service.DB.WithContext(c.Request.Context()).Select("id", "name").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		names[u.ID] = u.Name
+	}
+	return names, nil
+}
+
+// @Summary Preview what a retention period would delete
+// @Description How many records the purge would delete now, and from when, if a data set were kept for that many days. Changes nothing. It counts up to 1,000,000 records, and stops after 2 seconds: records is null then. Chat records of a day that needs a repair are counted, as they are deleted once it is repaired; up_to is true then. Full administrators only.
+// @Tags retention
+// @Produce json
+// @Param dataset query string true "Data set" Enums(llm_chat_records, proxy_logs, compliance_events)
+// @Param days query int true "Period in days"
+// @Success 200 {object} RetentionPreviewResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /retention-settings/preview [get]
+// @Security BearerAuth
+func (a *API) previewRetention(c *gin.Context) {
+	days, err := strconv.Atoi(c.Query("days"))
+	if err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "days must be a whole number")
+		return
+	}
+	dataset := models.RetentionDataset(c.Query("dataset"))
+	p, err := a.retentionService().Preview(c.Request.Context(), dataset, days)
+	if err != nil {
+		retentionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, RetentionPreviewResponse{Data: RetentionPreview{
+		Dataset: dataset, Days: p.Days, Cutoff: p.Cutoff, Oldest: p.Oldest, Records: p.Records, MoreRecords: p.More, UpTo: p.UpTo, Warnings: retentionWarnings(p.Warnings),
+	}})
+}
+
+// @Summary List the last purges
+// @Description The last runs that had something to delete or failed, the latest first. A pass that finds nothing to do has none. An error can hold SQL that repairs the problem. Full administrators only.
+// @Tags retention
+// @Produce json
+// @Param dataset query string false "Only this data set" Enums(llm_chat_records, proxy_logs, compliance_events)
+// @Param limit query int false "How many (default 20, at most 100)"
+// @Success 200 {object} RetentionRunList
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /retention-runs [get]
+// @Security BearerAuth
+func (a *API) listRetentionRuns(c *gin.Context) {
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", strconv.Itoa(defaultRetentionRuns)))
+	if err != nil || limit < 1 || limit > maxRetentionRuns {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "limit must be 1 to "+strconv.Itoa(maxRetentionRuns))
+		return
+	}
+	runs, err := a.retentionService().Runs(c.Request.Context(), models.RetentionDataset(c.Query("dataset")), limit)
+	if err != nil {
+		retentionError(c, err)
+		return
+	}
+	out := make([]RetentionRun, len(runs))
+	for i, r := range runs {
+		out[i] = RetentionRun{ID: r.ID, Dataset: r.Dataset, Cutoff: r.Cutoff.UTC(), Method: r.Method, RowsRemoved: r.RowsRemoved,
+			StartedAt: r.StartedAt.UTC(), Outcome: r.Outcome, Error: r.Error}
+		if r.Outcome != models.RetentionRunning && r.Outcome != models.RetentionInterrupted {
+			out[i].DurationMS = &runs[i].DurationMS
+		}
+	}
+	c.JSON(http.StatusOK, RetentionRunList{Data: out})
+}
+
+// @Summary Get before when records were removed by retention
+// @Description For each data set, the UTC midnight before which records were deleted, null when none were. Pages that list records say so for a period that reaches further back. Every administrator can read it.
+// @Tags retention
+// @Produce json
+// @Success 200 {object} RetentionRemovedResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /retention-removed [get]
+// @Security BearerAuth
+func (a *API) getRetentionRemoved(c *gin.Context) {
+	before, err := a.retentionService().RemovedBefore(c.Request.Context())
+	if err != nil {
+		retentionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, RetentionRemovedResponse{Data: RetentionRemoved{
+		LLMChatRecords:   utcOrNil(before[models.RetentionChatRecords]),
+		ProxyLogs:        utcOrNil(before[models.RetentionProxyLogs]),
+		ComplianceEvents: utcOrNil(before[models.RetentionComplianceEvents]),
+	}})
+}

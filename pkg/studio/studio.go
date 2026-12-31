@@ -870,6 +870,7 @@ func New(opts Options) (_ *Studio, err error) {
 	// Before the recorder starts: it must not take what this process stores for
 	// proof that the clock is right.
 	s.retention = retention.New(s.db, conf.Performance)
+	s.retention.SetNode(nodeID)
 	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog(), analytics.WithLedgerRollups())
 	if len(opts.AnalyticsSinks) > 0 {
 		s.analyticsPrimary = analytics.GetHandler()
@@ -974,6 +975,7 @@ func New(opts Options) (_ *Studio, err error) {
 			return st.State == dbstate.Writable, st.Failovers
 		})
 	}
+	s.api.SetRetention(s.retention)
 	// Last: it writes to the audit trail, which the API attaches, and a Studio that
 	// doesn't start deletes nothing.
 	s.stopRetention = s.retention.Start(studioLeader{lease: s.leadership}, service.Audit)

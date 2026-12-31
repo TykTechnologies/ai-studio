@@ -34,6 +34,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/marketplace_management"
 	"github.com/TykTechnologies/midsommar/v2/services/performance"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
+	"github.com/TykTechnologies/midsommar/v2/services/retention"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
@@ -121,6 +122,8 @@ type API struct {
 	spendSeriesEval              *spendanomaly.Evaluator
 	pluginSecurityService        plugin_security.Service
 	marketplaceManagementService marketplace_management.Service
+	// retention is the service that purges (SetRetention).
+	retention *retention.Service
 	// Audit trail (ENT: records management API activity, CE: no-op)
 	auditService audit.Service
 	// authThrottle counts login, password-reset, registration and OAuth
@@ -1273,6 +1276,12 @@ func (a *API) setupRoutes() error {
 	v1.POST("/vendor-identities/:vendor/import", authz.Write("vendor-usage"), a.importVendorIdentities)
 	v1.PUT("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.setVendorIdentity)
 	v1.DELETE("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.deleteVendorIdentity)
+
+	// Retention (TAS-108). The runs' error texts hold SQL for a repair.
+	v1.GET("/retention-settings", authz.FullAdmin, a.getRetentionSettings)
+	v1.GET("/retention-settings/preview", authz.FullAdmin, a.previewRetention)
+	v1.GET("/retention-runs", authz.FullAdmin, a.listRetentionRuns)
+	v1.GET("/retention-removed", authz.AnyAdmin, a.getRetentionRemoved)
 
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
