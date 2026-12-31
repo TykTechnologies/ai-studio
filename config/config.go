@@ -220,11 +220,6 @@ type AppConf struct {
 	// LLM performance analytics (TAS-135)
 	Performance PerformanceConfig
 
-	// AnalyticsPartitionSize is ANALYTICS_PARTITION_SIZE: the size of new
-	// partitions of llm_chat_records, proxy_logs and compliance_events on
-	// Postgres, AnalyticsPartitionMonth (the default) or AnalyticsPartitionDay.
-	AnalyticsPartitionSize string
-
 	// Marketplace Configuration
 	MarketplaceEnabled      bool
 	MarketplaceIndexURL     string
@@ -1050,10 +1045,6 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	conf.AgentTracing = getAgentTracingConfig(getenv)
 	conf.SpendAnomalies = getSpendAnomaliesConfig(getenv)
 	conf.Performance = getPerformanceConfig(getenv)
-	var partitionErr error
-	if conf.AnalyticsPartitionSize, partitionErr = getAnalyticsPartitionSize(getenv); partitionErr != nil {
-		conf.ConfigErrors = append(conf.ConfigErrors, partitionErr)
-	}
 
 	// Marketplace configuration
 	conf.MarketplaceEnabled = true // Enabled by default

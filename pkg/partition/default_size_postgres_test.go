@@ -125,7 +125,7 @@ func TestCreateBudgetWithDefault_Postgres(t *testing.T) {
 }
 
 // resize replaces the maintainer, as a restart with another
-// ANALYTICS_PARTITION_SIZE does.
+// Granularity does.
 func (f *fixture) resize(g Granularity) {
 	f.t.Helper()
 	m, err := New(f.db, f.leader)
