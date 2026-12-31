@@ -229,6 +229,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"services/retention/clock.go", noReport, "newestRecord", "when the last record was stored"},
 	{"services/retention/ids.go", noReport, "var readIDs", "how ids are given out"},
 	{"services/retention/pass.go", noReport, "sealedDays", "what is left to delete"},
+	{"services/retention/preview.go", noReport, "search expiredChatRecords", "counts what a period would delete"},
 	{"services/retention/purge.go", noReport, "deleteSealedBatch countDay checkDay", "deletes what has expired"},
 	{"services/retention/seal.go", noReport, "writers firstRecord Seal whereLate addLateBatch", "makes the summaries"},
 	{"services/spendanomaly/trafficgen/db.go", noReport, "RefuseRewrite ChatRecords", "makes test traffic"},

@@ -2817,6 +2817,16 @@ TABLE retention_settings
   column `updated_at` datetime
   constraint PRIMARY KEY (`dataset`)
   autoindex origin=pk unique=1 (dataset)
+TABLE retention_status
+  column `id` integer
+  column `node` varchar(128) NOT NULL
+  column `state` varchar(16) NOT NULL
+  column `step` varchar(16) NOT NULL DEFAULT ""
+  column `dataset` varchar(32) NOT NULL DEFAULT ""
+  column `reason` text NOT NULL DEFAULT ""
+  column `waiting_until` datetime
+  column `checked_at` datetime NOT NULL
+  constraint PRIMARY KEY (`id`)
 TABLE role_bindings
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `subject_type` text

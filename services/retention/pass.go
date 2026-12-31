@@ -45,8 +45,9 @@ type Run struct {
 // after it had removed something. The error is for the pass as a whole.
 // It is ErrClock, which is already logged, when the clock can't be trusted:
 // nothing is sealed or deleted then, but late records are still added. With
-// ErrOlderReplica, nothing is sealed, moved or deleted.
-func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
+// ErrOlderReplica, nothing is sealed, moved or deleted. What came of the pass is
+// also in retention_status.
+func (s *Service) Purge(ctx context.Context, leads func() bool) (runs []Run, err error) {
 	u := s.unheld()
 	unread := u.lookAtStart(ctx) // also when nothing can be deleted yet
 	if !leads() {
@@ -55,7 +56,13 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		u.watch.mu.Unlock()
 		return nil, unread
 	}
-	runs, err := u.interrupted(ctx)
+	off, holdsLease := false, leads
+	defer func() {
+		if !off {
+			u.reportEnd(ctx, holdsLease, err)
+		}
+	}()
+	runs, err = u.interrupted(ctx)
 	if err != nil {
 		return runs, err
 	}
@@ -68,8 +75,10 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		return runs, err
 	}
 	if sealedBefore.IsZero() && !slices.ContainsFunc(settings, func(r models.RetentionSetting) bool { return r.RetentionDays != nil }) {
+		off = true
 		return runs, unread // everything is kept
 	}
+	u.reportRunning(ctx, holdsLease, "", "")
 	if err := u.olderReplicas(ctx); err != nil {
 		return runs, err
 	}
@@ -79,6 +88,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		if run, ok := s.do(ctx, leads, dataset, method, task); ok {
 			runs = append(runs, run)
 		}
+		u.reportRunning(ctx, holdsLease, "", "") // a pass can take long
 	}
 	p, clock := u.pass(ctx)
 	if clock != nil && !errors.Is(clock, ErrClock) {
@@ -242,14 +252,14 @@ func (s *Service) cutoff(ctx context.Context, dataset models.RetentionDataset) (
 	}
 	i := slices.IndexFunc(settings, func(r models.RetentionSetting) bool { return r.Dataset == dataset })
 	setting := settings[i]
-	if setting.RetentionDays == nil || *setting.RetentionDays <= 0 || dataset == models.RetentionComplianceEvents && setting.ConfirmedAt == nil {
+	if _, ok := daysInEffect(setting, 0); !ok {
 		return time.Time{}, false, nil
 	}
 	limits, err := s.Limits(ctx, dataset)
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	days := max(*setting.RetentionDays, limits.Minimum)
+	days, _ := daysInEffect(setting, limits.Minimum)
 	s.watch.mu.Lock()
 	raised := 0
 	if days > *setting.RetentionDays {
@@ -261,17 +271,24 @@ func (s *Service) cutoff(ctx context.Context, dataset models.RetentionDataset) (
 	s.watch.raised[dataset] = raised
 	s.watch.mu.Unlock()
 
+	cutoff, err = s.daysAgo(ctx, days)
+	return cutoff, err == nil, err
+}
+
+// daysAgo is the UTC midnight that many days ago, by the earlier of Studio's clock
+// and the database's.
+func (s *Service) daysAgo(ctx context.Context, days int) (time.Time, error) {
 	now := s.now()
 	if isPostgres(s.db) {
 		var database time.Time
 		if err := s.db.WithContext(ctx).Raw("SELECT now()").Scan(&database).Error; err != nil {
-			return time.Time{}, false, err
+			return time.Time{}, err
 		}
 		if database.Before(now) {
 			now = database
 		}
 	}
-	return models.UTCDay(now).AddDate(0, 0, -days), true, nil
+	return models.UTCDay(now).AddDate(0, 0, -days), nil
 }
 
 // purgeEvents deletes the expired proxy logs or compliance events. When none are
@@ -287,6 +304,7 @@ func (s *Service) purgeEvents(ctx context.Context, w *work, dataset models.Reten
 		return nil
 	}
 	w.run.Cutoff = cutoff
+	s.reportRunning(ctx, w.leads, dataset, models.RetentionDeleting)
 	err = s.deleteAll(ctx, w, cutoff, func(p *position) (int64, error) {
 		// The setting is in the statement: when it was changed, nothing more goes.
 		return s.deleteEventsBatch(ctx, dataset, cutoff, p, &w.run)
@@ -389,6 +407,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 		}
 		// While a transaction that writes chat records stays open, nothing is
 		// sealed or deleted.
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionSummarising)
 		before := s.clock().uptime
 		if settled, err = s.Settle(ctx); err != nil {
 			return err
@@ -399,6 +418,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 	// First what an earlier pass has left.
 	stop := s.purgeDays(ctx, w, cutoff, &failed)
 	for unsealed && stop == nil {
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionSummarising)
 		var sealed int
 		sealed, unsealed, err = s.sealDays(ctx, w, cutoff, settled)
 		if errors.Is(err, errStopped) || ctx.Err() != nil {
@@ -473,6 +493,9 @@ func (s *Service) purgeDays(ctx context.Context, w *work, cutoff time.Time, fail
 	days, err := s.sealedDays(ctx, cutoff)
 	if err != nil {
 		return err
+	}
+	if len(days) > 0 {
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionDeleting)
 	}
 	for _, day := range days {
 		err := s.purgeDay(ctx, w, day)
