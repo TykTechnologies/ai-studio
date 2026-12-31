@@ -25,7 +25,7 @@ func addUse(t testing.TB, db *gorm.DB, actor string, days ...int) {
 	t.Helper()
 	for _, d := range days {
 		require.NoError(t, db.Create(&models.VendorUsageDay{ConnectorID: 1, Vendor: copilot.ID, Product: copilotProduct, Day: dec1.AddDate(0, 0, d-1),
-			ActorType: models.VendorActorUser, Actor: actor, Currency: creditsCurrency, Requests: ptr[int64](1)}).Error)
+			ActorType: models.VendorActorUser, Actor: actor, Currency: Credits, Requests: ptr[int64](1)}).Error)
 	}
 }
 
@@ -187,7 +187,7 @@ func TestImportAccounts_Postgres(t *testing.T) {
 		big := "username,email\n"
 		for i := range many {
 			users = append(users, models.User{Email: fmt.Sprintf("u%d@example.com", i), Name: "u"})
-			days = append(days, models.VendorUsageDay{ConnectorID: 1, Vendor: copilot.ID, Product: copilotProduct, Day: dec1, ActorType: models.VendorActorUser, Actor: fmt.Sprintf("u%d#%d", i, 1000+i), Currency: creditsCurrency})
+			days = append(days, models.VendorUsageDay{ConnectorID: 1, Vendor: copilot.ID, Product: copilotProduct, Day: dec1, ActorType: models.VendorActorUser, Actor: fmt.Sprintf("u%d#%d", i, 1000+i), Currency: Credits})
 			big += fmt.Sprintf("u%d,u%d@example.com\n", i, i)
 		}
 		require.NoError(t, db.CreateInBatches(users, 500).Error)

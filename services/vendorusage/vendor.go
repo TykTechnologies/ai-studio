@@ -42,6 +42,17 @@ type Vendor struct {
 	// are. See identities.go.
 	NoEmail bool
 
+	// APICost: the cost is that of the vendor's API keys. A gateway's own key can be
+	// among them, whose calls are in the gateway's records too.
+	APICost bool
+
+	// SeatPrice: the vendor has seats and reports nowhere what they cost, so an
+	// administrator enters it. See seats.go.
+	SeatPrice bool
+	// SeatNote is shown where the price is entered. It is set for a vendor whose
+	// reports do not tell who uses a seat: the cost of its seats is then nobody's.
+	SeatNote string
+
 	URL string
 	// Interval is the least time between two requests.
 	Interval time.Duration
@@ -77,6 +88,9 @@ var vendors = []Vendor{anthropic, chatGPT, grok, copilot, openAIPlatform}
 
 // Vendors are the vendors that a connector can be made for.
 func Vendors() []Vendor { return slices.Clone(vendors) }
+
+// ByID returns a vendor that a connector can be made for.
+func ByID(id string) (Vendor, bool) { return vendorByID(id) }
 
 func vendorByID(id string) (Vendor, bool) {
 	i := slices.IndexFunc(vendors, func(v Vendor) bool { return v.ID == id })

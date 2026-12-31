@@ -28,7 +28,7 @@ const (
 )
 
 var grok = Vendor{
-	ID: "grok", Name: "Grok Build",
+	ID: "grok", Name: "Grok Build", SeatPrice: true,
 	KeyHelp: "A key of the team's Admin API (crsr_…), from the team's dashboard. Grok Build has this API for Enterprise teams only. A personal key does not work.",
 	Notes: []string{
 		"This connector was made from Grok Build's documentation and has not been checked with a real team.",

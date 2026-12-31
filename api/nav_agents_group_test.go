@@ -24,11 +24,11 @@ func navSetups() map[string]navInputs {
 		delete(on, "feature_chat")
 	}
 	return map[string]navInputs{
-		"enterprise, tracing on":  {features: features(allFeatures()), enterprise: true, readsUsers: true},
-		"enterprise, tracing off": {features: with(noTracing), enterprise: true, readsUsers: true},
+		"enterprise, tracing on":  {features: features(allFeatures()), enterprise: true, readsUsers: true, readsAnalytics: true},
+		"enterprise, tracing off": {features: with(noTracing), enterprise: true, readsUsers: true, readsAnalytics: true},
 		"community":               {features: with(noTracing)},
-		"portal off, chat on":     {features: with(func(on map[string]bool) { delete(on, "feature_portal") }), enterprise: true, readsUsers: true},
-		"gateway only":            {features: with(gatewayOnly), enterprise: true, readsUsers: true},
+		"portal off, chat on":     {features: with(func(on map[string]bool) { delete(on, "feature_portal") }), enterprise: true, readsUsers: true, readsAnalytics: true},
+		"gateway only":            {features: with(gatewayOnly), enterprise: true, readsUsers: true, readsAnalytics: true},
 		"community, gateway only": {features: with(func(on map[string]bool) { noTracing(on); gatewayOnly(on) })},
 	}
 }
@@ -66,7 +66,7 @@ func TestAdminNavPathsAndPermissions(t *testing.T) {
 // Everything about agents is in one group, and nowhere else.
 func TestAdminNavAgentsGroup(t *testing.T) {
 	coding := []string{"Coding sessions", "Agent types", "Agent policies"}
-	enterprise := []string{"Policy status", "Tool decisions", "Integrity alerts", "Context cost", "What-if", "Vendor usage"}
+	enterprise := []string{"Policy status", "Tool decisions", "Integrity alerts", "Context cost", "What-if", "Developer costs", "Vendor usage"}
 	want := map[string][]string{
 		"enterprise, tracing on":  slices.Concat([]string{"Agent identities", "Agent traces"}, coding, enterprise),
 		"enterprise, tracing off": slices.Concat([]string{"Agent identities"}, coding, enterprise),
