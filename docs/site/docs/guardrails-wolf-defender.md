@@ -385,9 +385,9 @@ tool calls** Block, shadow off. With the default policy, `shell`, `bash`,
 reads credentials is critical without the model.
 
 **Tool definitions:** add `tool_definition.block` to B with **Scan tool
-definitions** on and **Action on tool definitions** Remove the tool. Codex
-doesn't send the definitions of its MCP tools with every model, so they
-[can't always be scanned](./guardrails.md#mcp-tools-of-coding-agents).
+definitions** on and **Action on tool definitions** Remove the tool. With
+some models, Codex doesn't send the definitions of its MCP tools, so they
+[can't be scanned](./guardrails.md#mcp-tools-of-coding-agents).
 
 Keep the shadow filter attached alongside for the review band.
 
