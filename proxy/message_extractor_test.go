@@ -93,7 +93,6 @@ func TestExtractMessages_OpenAISameAsWholeRequest(t *testing.T) {
 		`null`, `{}`, `{"messages":null}`, `{"messages":[]}`, `{"messages":[null]}`, `{"messages":[{}]}`,
 		`{"model":"m","input":["a","b"]}`,
 		`{"model":"m","reasoning_effort":"high","max_tokens":5,` + chatHi + `}`,
-		`{"MESSAGES":[{"Role":"user","CONTENT":"hi"}]}`,
 		`{"messages":[{"role":"system","content":"s"},{"role":"developer","content":"d"},{"role":"function","name":"f","content":"r"},
 		  {"role":"assistant","content":null,"tool_calls":[{"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}]},
 		  {"role":"tool","tool_call_id":"a","content":"out \u00e9\ud83d\ude00"},{"role":"assistant"},{"role":"user","content":""}]}`,
@@ -106,6 +105,72 @@ func TestExtractMessages_OpenAISameAsWholeRequest(t *testing.T) {
 		got, err := (&OpenAIMessageExtractor{}).ExtractMessages(nil, []byte(body))
 		require.NoError(t, err, body)
 		assert.Equal(t, whole.GetMessages(), got, body)
+	}
+}
+
+// Only the spelling the vendor reads counts: a key in another letter case is
+// ignored, before or after the real one, so it can't hide the messages.
+func TestExtractMessages_OtherLetterCaseIsIgnored(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	const (
+		msg    = `{"role":"user","content":"hi"}`
+		turn   = `{"role":"user","parts":[{"text":"hi"}]}`
+		google = `"contents":[` + turn + `]`
+	)
+	hi, sys := []string{"human: hi"}, []string{"system: sys", "human: hi"}
+	// both puts the variant after and before the real member.
+	both := func(real, variant string) []string { return []string{real + "," + variant, variant + "," + real} }
+	type shape struct {
+		format, around string // around has %s where the members go
+		members        []string
+		want           []string
+	}
+	var shapes []shape
+	add := func(want []string, around, real string, variants []string, formats ...string) {
+		for _, f := range formats {
+			for _, v := range variants {
+				shapes = append(shapes, shape{f, around, both(real, v), want})
+			}
+		}
+	}
+	add(hi, `{%s}`, `"messages":[`+msg+`]`, []string{`"Messages":[]`, `"MESSAGES":null`, `"me\u017f\u017fages":[]`, `"mESSAGES":"x"`,
+		`"Messages":[{"role":"user","content":"other"}]`}, "openai", "anthropic")
+	add(hi, `{"messages":[{"role":"user",%s}]}`, `"content":"hi"`, []string{`"Content":""`, `"CONTENT":null`, `"cOntent":7`}, "openai", "anthropic")
+	add(hi, `{"messages":[{"content":"hi",%s}]}`, `"role":"user"`, []string{`"Role":"assistant"`, `"ROLE":7`}, "openai", "anthropic")
+	add(hi, `{"messages":[{"role":"user","content":[{"type":"text",%s}]}]}`, `"text":"hi"`, []string{`"Text":""`, `"TEXT":7`}, "openai", "anthropic")
+	add(hi, `{"messages":[{"role":"user","content":[{"text":"hi",%s}]}]}`, `"type":"text"`, []string{`"Type":"image_url"`, `"TYPE":7`}, "openai", "anthropic")
+	add(sys, `{%s,`+chatHi+`}`, `"system":"sys"`, []string{`"System":""`, `"SYSTEM":null`}, "anthropic")
+	add(hi, `{%s}`, google, []string{`"Contents":[]`, `"CONTENTS":null`, `"cOntents":"x"`}, "google_ai", "vertex")
+	add(hi, `{"contents":[{"role":"user",%s}]}`, `"parts":[{"text":"hi"}]`, []string{`"Parts":[]`, `"PARTS":null`}, "google_ai", "vertex")
+	add(hi, `{"contents":[{"parts":[{"text":"hi"}],%s}]}`, `"role":"user"`, []string{`"Role":"model"`, `"ROLE":7`}, "google_ai", "vertex")
+	add(hi, `{"contents":[{"role":"user","parts":[{%s}]}]}`, `"text":"hi"`, []string{`"Text":""`, `"TEXT":7`}, "google_ai", "vertex")
+	add(sys, `{%s,`+google+`}`, `"systemInstruction":{"parts":[{"text":"sys"}]}`, []string{`"SystemInstruction":{}`, `"systeminstruction":null`}, "google_ai", "vertex")
+	add(sys, `{"systemInstruction":{%s},`+google+`}`, `"parts":[{"text":"sys"}]`, []string{`"Parts":[]`, `"PARTS":null`}, "google_ai", "vertex")
+	add(sys, `{"systemInstruction":{"parts":[{%s}]},`+google+`}`, `"text":"sys"`, []string{`"Text":""`}, "google_ai", "vertex")
+	// The single-object form is decoded by other types.
+	add(hi, `{"contents":{"role":"user",%s}}`, `"parts":{"text":"hi"}`, []string{`"Parts":[]`}, "google_ai", "vertex")
+	add(hi, `{"contents":{"parts":{%s}}}`, `"text":"hi"`, []string{`"Text":""`}, "google_ai", "vertex")
+	for _, s := range shapes {
+		for _, members := range s.members {
+			body := strings.Replace(s.around, "%s", members, 1)
+			got, err := p.messageExtractorRegistry.Extract(s.format, nil, []byte(body))
+			if assert.NoError(t, err, "%s %s", s.format, body) {
+				assert.Equal(t, s.want, extractedText(got), "%s %s", s.format, body)
+			}
+		}
+	}
+
+	// With no other spelling there are no messages, to the vendor either.
+	for format, body := range map[string]string{
+		"openai":    `{"Messages":[` + msg + `]}`,
+		"anthropic": `{"Messages":[` + msg + `],"System":"sys"}`,
+		"google_ai": `{"Contents":[` + turn + `]}`,
+		"vertex":    `{"Contents":[` + turn + `]}`,
+	} {
+		got, err := p.messageExtractorRegistry.Extract(format, nil, []byte(body))
+		require.NoError(t, err, format)
+		assert.Empty(t, got, format)
 	}
 }
 
@@ -123,6 +188,13 @@ var unreadableChats = []struct{ name, format, body string }{
 	{"a part has no type", "openai", `{"messages":[{"role":"user","content":[{"text":"SECRET"}]}]}`},
 	{"a part's text is an object", "openai", `{"messages":[{"role":"user","content":[{"type":"text","text":{"value":"SECRET"}}]}]}`},
 	{"ollama", "ollama", `{"messages":[{"role":"user","content":["SECRET"]}]}`},
+	// Ollama reads any spelling, so which one it takes is not left to a guess.
+	{"ollama, Messages after", "ollama", `{` + chatHi + `,"Messages":[]}`},
+	{"ollama, Messages before", "ollama", `{"Messages":null,` + chatHi + `}`},
+	{"ollama, Messages alone", "ollama", `{"Messages":[{"role":"user","content":"SECRET"}]}`},
+	{"ollama, Content after", "ollama", `{"messages":[{"role":"user","content":"SECRET","Content":null}]}`},
+	{"ollama, Content before", "ollama", `{"messages":[{"role":"user","Content":"","content":"SECRET"}]}`},
+	{"ollama, Role", "ollama", `{"messages":[{"role":"user","Role":"system","content":"SECRET"}]}`},
 	{"anthropic messages", "anthropic", `{"messages":"SECRET"}`},
 	{"anthropic role", "anthropic", `{"messages":[{"role":["user"],"content":"SECRET"}]}`},
 	{"anthropic content", "anthropic", `{"messages":[{"role":"user","content":{"type":"text","text":"SECRET"}}]}`},

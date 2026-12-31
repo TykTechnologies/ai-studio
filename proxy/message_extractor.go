@@ -51,6 +51,26 @@ func decodeMessages[T any](body []byte) (T, error) {
 	return again, err
 }
 
+// encoding/json fills a struct field from a key in any letter case, the last
+// one in the body winning, while vendors read only the exact spelling: an added
+// "Messages": [] would hide the messages from the filters. So each struct here
+// names a field twice. A key goes to the field with exactly its spelling, or
+// else to the first one that differs only in case (encoding/json documents that
+// order in cachedTypeFields); the upper-case one comes first and takes every
+// other spelling. Its type decides what becomes of them.
+type (
+	// ignoredKey drops the value, as the vendor does.
+	ignoredKey struct{}
+	// refusedKey refuses the request, for a vendor that reads any spelling.
+	refusedKey struct{}
+)
+
+func (*ignoredKey) UnmarshalJSON([]byte) error { return nil }
+
+func (*refusedKey) UnmarshalJSON([]byte) error {
+	return fmt.Errorf("%w: a key's letter case is wrong", errUnreadableMessages)
+}
+
 // checkContent says what is wrong with an OpenAI or Anthropic content that
 // holds something the extractors would pass over without knowing what it is:
 // it must be a string or a list of typed parts, and a text part's text a
@@ -136,16 +156,26 @@ func (e *OpenAIMessageExtractor) VendorName() string {
 	return "openai"
 }
 
+// openAIRequest is the part of a chat request that holds the messages; V is
+// what becomes of a key in another letter case.
+type openAIRequest[V any] struct {
+	OtherMessages V `json:"MESSAGES"`
+	Messages      []struct {
+		OtherRole    V      `json:"ROLE"`
+		Role         string `json:"role"`
+		OtherContent V      `json:"CONTENT"`
+		Content      any    `json:"content"`
+	} `json:"messages"`
+}
+
 // ExtractMessages wraps the existing ChatCompletionRequest.GetMessages()
 // method, on a request holding only what that method reads.
 func (e *OpenAIMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
-	type request struct {
-		Messages []struct {
-			Role    string `json:"role"`
-			Content any    `json:"content"`
-		} `json:"messages"`
-	}
-	in, err := decodeMessages[request](body)
+	return openAIMessages[ignoredKey](body)
+}
+
+func openAIMessages[V any](body []byte) ([]llms.MessageContent, error) {
+	in, err := decodeMessages[openAIRequest[V]](body)
 	if err != nil {
 		return nil, fmt.Errorf("invalid OpenAI request: %w", err)
 	}
@@ -171,10 +201,14 @@ func (e *AnthropicMessageExtractor) VendorName() string {
 // ExtractMessages parses Anthropic's format (separate system field + messages array)
 func (e *AnthropicMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
 	type request struct {
-		System   interface{} `json:"system"` // string or array of content blocks
-		Messages []struct {
-			Role    string      `json:"role"`
-			Content interface{} `json:"content"` // string or array of content blocks
+		OtherSystem   ignoredKey  `json:"SYSTEM"`
+		System        interface{} `json:"system"` // string or array of content blocks
+		OtherMessages ignoredKey  `json:"MESSAGES"`
+		Messages      []struct {
+			OtherRole    ignoredKey  `json:"ROLE"`
+			Role         string      `json:"role"`
+			OtherContent ignoredKey  `json:"CONTENT"`
+			Content      interface{} `json:"content"` // string or array of content blocks
 		} `json:"messages"`
 	}
 
@@ -272,45 +306,46 @@ func (l *googleList[T]) UnmarshalJSON(b []byte) error {
 
 type (
 	googlePart struct {
-		Text string `json:"text"`
+		OtherText ignoredKey `json:"TEXT"`
+		Text      string     `json:"text"`
 	}
-	googleContent struct {
-		Role  string       `json:"role"` // "user" or "model"
-		Parts []googlePart `json:"parts"`
+	// googleContent and googleRequest take their lists as a slice or as a
+	// googleList.
+	googleContent[Parts any] struct {
+		OtherRole  ignoredKey `json:"ROLE"`
+		Role       string     `json:"role"` // "user" or "model"
+		OtherParts ignoredKey `json:"PARTS"`
+		Parts      Parts      `json:"parts"`
 	}
-	googleRequest struct {
-		SystemInstruction struct {
-			Parts []googlePart `json:"parts"`
+	googleRequest[Parts, Contents any] struct {
+		OtherSystemInstruction ignoredKey `json:"SYSTEMINSTRUCTION"`
+		SystemInstruction      struct {
+			OtherParts ignoredKey `json:"PARTS"`
+			Parts      Parts      `json:"parts"`
 		} `json:"systemInstruction"`
-		Contents []googleContent `json:"contents"`
+		OtherContents ignoredKey `json:"CONTENTS"`
+		Contents      Contents   `json:"contents"`
 	}
+	googleSlices = googleRequest[[]googlePart, []googleContent[[]googlePart]]
+	googleLists  = googleRequest[googleList[googlePart], googleList[googleContent[googleList[googlePart]]]]
 )
 
 // decodeGoogleMessages decodes a request with lists and, only if that fails,
 // with single objects in their place: googleList costs several more passes
 // over the body.
-func decodeGoogleMessages(body []byte) (googleRequest, error) {
-	req, err := decodeMessages[googleRequest](body)
+func decodeGoogleMessages(body []byte) (googleSlices, error) {
+	req, err := decodeMessages[googleSlices](body)
 	if !errors.Is(err, errUnreadableMessages) {
 		return req, err
 	}
-	type request struct {
-		SystemInstruction struct {
-			Parts googleList[googlePart] `json:"parts"`
-		} `json:"systemInstruction"`
-		Contents googleList[struct {
-			Role  string                 `json:"role"`
-			Parts googleList[googlePart] `json:"parts"`
-		}] `json:"contents"`
-	}
-	in, err := decodeMessages[request](body)
+	in, err := decodeMessages[googleLists](body)
 	if err != nil {
-		return googleRequest{}, err
+		return googleSlices{}, err
 	}
-	req = googleRequest{}
+	req = googleSlices{}
 	req.SystemInstruction.Parts = in.SystemInstruction.Parts
 	for _, c := range in.Contents {
-		req.Contents = append(req.Contents, googleContent{Role: c.Role, Parts: c.Parts})
+		req.Contents = append(req.Contents, googleContent[[]googlePart]{Role: c.Role, Parts: c.Parts})
 	}
 	return req, nil
 }
@@ -381,4 +416,10 @@ type OllamaMessageExtractor struct {
 // VendorName returns "ollama"
 func (e *OllamaMessageExtractor) VendorName() string {
 	return "ollama"
+}
+
+// ExtractMessages reads the OpenAI format. Ollama is written in Go and reads a
+// key in any letter case, so another spelling is refused, not ignored.
+func (e *OllamaMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
+	return openAIMessages[refusedKey](body)
 }
