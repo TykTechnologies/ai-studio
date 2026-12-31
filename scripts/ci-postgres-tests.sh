@@ -8,6 +8,12 @@
 # are compiled once up front, before their tests start, so parallel runs do
 # not compile the same packages side by side.
 #
+# Tests with a database each (pkg/testinfra/pgtemplate) add a template per
+# package run and a copy per test, named pgtest_*. This script's databases,
+# those copies and the templates are removed when it ends, also when it is
+# interrupted, and what a killed run left is removed at the start. One run at
+# a time per server: the names pg_t<i> are the same in each.
+#
 # Each package's output is printed whole when it finishes (failures without
 # a collapsed group), and every run's go test -json stream is kept in
 # $PG_TEST_OUT for the timings summary.
@@ -200,11 +206,10 @@ ROOT_GOWORK=$ROOT/enterprise.work
 # measurement: it takes minutes with -race, and asserts response times.
 SKIP='^TestCredentialSync_FullSyncOf50000WhileValidating$'
 
-# For one package; go test's own limit is 10 minutes. The job ends after 60,
-# and the last packages start after about 40, so a longer limit for all of them
-# would let the job end first and lose the output of a test that hangs.
-# ./models/ takes about 20 minutes with four packages sharing the server. It
-# starts first (SLOW), so it can have more.
+# For one package; go test's own limit is 10 minutes. The job ends after 60, so
+# a longer limit for the packages that start late would let the job end first
+# and lose the output of a test that hangs. ./models/ starts among the first
+# (SLOW), so it can have more.
 TIMEOUT=20m
 MODELS_TIMEOUT=30m
 
@@ -243,14 +248,124 @@ done <<<"$SUITES"
 n=${#pkgs[@]}
 echo "$n test runs, $JOBS at a time"
 
+rm -f "$OUT/disk-peak"
+
+# --- Clean up, however the script ends. --------------------------------------
+RUN_DB='^pg_t[0-9]+(_own)?$'
+COPY_DB='^pgtest_[0-9]+_t?[0-9]+$'
+
+# drop_copies drops the templates and copies of test processes that are gone.
+# A live one holds an advisory lock on its number, the second part of the
+# name, so runs of others on the server keep theirs (the rule and the lock's
+# class, 0x70677470, are pkg/testinfra/pgtemplate's: see sweep there).
+drop_copies() {
+	local db
+	for db in $(psql_admin "SELECT d.datname FROM pg_database d WHERE d.datname ~ '$COPY_DB'
+		AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted
+			AND l.classid = 1885828208::oid AND l.objid::text = split_part(d.datname, '_', 2) AND l.objsubid = 2)
+		AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)"); do
+		psql_admin "DROP DATABASE IF EXISTS $db"
+	done
+}
+
+# descendants prints the processes below $1.
+descendants() {
+	local p
+	for p in $(pgrep -P "$1"); do
+		echo "$p"
+		descendants "$p"
+	done
+}
+
+# stop_runs ends the test runs still going, test binaries included: they would
+# keep using the databases. go removes its build directory on an interrupt.
+stop_runs() {
+	local p all try
+	all=$(descendants $$)
+	for p in $all; do
+		case $(ps -o comm= -p "$p") in
+		go) kill -INT "$p" ;;
+		*) kill -TERM "$p" ;;
+		esac
+	done 2>/dev/null
+	for ((try = 0; try < 30; try++)); do
+		# shellcheck disable=SC2086 # a list of pids
+		kill -0 $all 2>/dev/null || return 0
+		sleep 0.1
+	done
+	# shellcheck disable=SC2086
+	kill -KILL $all 2>/dev/null
+}
+
+created=() # this run's databases
+cleanup() {
+	local status=$? i db
+	trap - EXIT
+	trap '' INT TERM
+	for i in "${running[@]}"; do echo "Stopped: ${labels[i]} (${pkgs[i]}), output in $OUT/run$i.log"; done
+	stop_runs
+	disk_report
+	# FORCE also ends the connection that holds a stopped test process's lock,
+	# if the server has not noticed yet, so drop_copies finds its databases.
+	for db in "${created[@]}"; do psql_admin "DROP DATABASE IF EXISTS $db WITH (FORCE)"; done
+	drop_copies
+	exit "$status"
+}
+declare -A running=()
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# --- Disk use of the databases. ----------------------------------------------
+# The largest total seen, looking every 5 seconds: the copies come and go, so
+# the size at the end says little. Copying a database also writes it to the WAL.
+# On a shared server the copies of others count too.
+sample_disk() {
+	local now peak=0 dbs wal
+	# Not forever: nothing stops it when the script is killed.
+	while kill -0 $$ 2>/dev/null; do
+		now=$(psql_admin "SELECT sum(pg_database_size(oid))::bigint / 1048576, count(*),
+			(SELECT sum(size)::bigint / 1048576 FROM pg_ls_waldir()) FROM pg_database
+			WHERE datname ~ '$RUN_DB' OR datname ~ '$COPY_DB'" 2>/dev/null)
+		IFS='|' read -r now dbs wal <<<"$now"
+		# Empty when a database went away during the query, or without the
+		# right to read the WAL's size.
+		if [ -n "$now" ] && [ $((now + wal)) -gt "$peak" ]; then
+			peak=$((now + wal))
+			echo "$now MB in $dbs databases, and $wal MB of WAL" >"$OUT/disk-peak"
+		fi
+		sleep 5
+	done
+}
+disk_report() {
+	[ ! -s "$OUT/disk-peak" ] || echo "Postgres disk use at its peak: $(cat "$OUT/disk-peak")"
+}
+
 # --- One database (or two) per run. ----------------------------------------
 db_url() { echo "$BASE/$1?sslmode=disable"; }
+# Another run's databases must not be dropped under it. The connections of a
+# run that was just killed go within seconds.
+for ((try = 0; try < 15; try++)); do
+	busy=$(psql_admin "SELECT DISTINCT datname FROM pg_stat_activity WHERE datname ~ '$RUN_DB'") || exit 1
+	[ -n "$busy" ] || break
+	sleep 1
+done
+if [ -n "$busy" ]; then
+	echo "::error::a test run still uses this server (connections to ${busy//$'\n'/, })"
+	exit 1
+fi
+for db in $(psql_admin "SELECT datname FROM pg_database WHERE datname ~ '$RUN_DB'"); do
+	psql_admin "DROP DATABASE IF EXISTS $db" || exit 1
+done
+drop_copies
+create_db() { psql_admin "CREATE DATABASE $1" && created+=("$1"); }
 for ((i = 0; i < n; i++)); do
-	psql_admin "DROP DATABASE IF EXISTS pg_t$i" && psql_admin "CREATE DATABASE pg_t$i" || exit 1
+	create_db "pg_t$i" || exit 1
 	if [[ " ${vars[i]} " == *"=own "* ]]; then
-		psql_admin "DROP DATABASE IF EXISTS pg_t${i}_own" && psql_admin "CREATE DATABASE pg_t${i}_own" || exit 1
+		create_db "pg_t${i}_own" || exit 1
 	fi
 done
+sample_disk &
 
 # --- Run them. ----------------------------------------------------------------
 run_one() {
@@ -284,22 +399,34 @@ fi
 ent_ready=$([ -z "$build_pid" ] && echo true || echo false)
 
 # The slowest packages start first, so the job does not end on one of them
-# running alone (CI timings, longest first).
+# running alone. Longest first, by the times of CI run 52850929498 (December
+# 2026). grpc and tests/cluster are placed, and proxy is left out, by an
+# estimate of their times with a template copied in their own Postgres
+# helpers, which that run did not have. Packages under 40 s are not listed.
 SLOW=(
-	midsommar/v2/models
 	microgateway/internal/services
-	midsommar/v2/services/spendanomaly
-	midsommar/v2/services/ledger
+	midsommar/v2/models
 	midsommar/v2/pkg/studio
+	microgateway/internal/fipsmigration
+	midsommar/v2/tests/fipsmigration
+	midsommar/v2/services/spendanomaly
 	midsommar/v2/services
-	microgateway/tests/cluster
-	midsommar/v2/grpc
 	ai-studio-enterprise/v2/features/agenttracing/assembler
+	microgateway/tests/ratelimite2e
+	midsommar/v2/services/ledger
 	ai-studio-enterprise/v2/features/agenttracing
+	midsommar/v2/grpc
+	midsommar/v2/analytics
+	microgateway/tests/cluster
+	midsommar/v2/services/retention
+	midsommar/v2/services/performance
 	ai-studio-enterprise/v2/features/agenttracing/correlate
+	ai-studio-enterprise/v2/features/audit
 	midsommar/v2/pkg/cluster
+	ai-studio-enterprise/v2/features/budget
+	midsommar/v2/services/spendanomaly/trafficgen
 )
-declare -A running=() started=() queued=()
+declare -A started=() queued=()
 failed=() queue=()
 for s in "${SLOW[@]}"; do
 	for ((i = 0; i < n; i++)); do
