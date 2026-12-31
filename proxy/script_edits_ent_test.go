@@ -223,3 +223,42 @@ func TestScriptEdits_ComplianceEvent(t *testing.T) {
 	assert.Equal(t, true, meta[scripting.LogOnlyKey])
 	assert.Equal(t, "block", meta[scripting.WouldBeActionKey])
 }
+
+// Characters that encoding/json escapes, or can't keep, don't hide a lost
+// edit: each route's text, and System One values that are shown as JSON.
+func TestScriptEdits_NotAppliedWhateverTheText(t *testing.T) {
+	const noUser = `output := {block: false, messages: [{role: "system", content: "i"}, {role: "system", content: "b"}]}`
+	type edit struct{ name, format, path, body, script string }
+	var edits []edit
+	for _, tc := range lostEdits {
+		edits = append(edits, edit{tc.name, tc.format, tc.path, tc.body, redactAndAdd})
+	}
+	one := func(name, body, script string) {
+		edits = append(edits, edit{"system one " + name, requestFilterFormatSystemOne, "/v1/systemone", body, script})
+	}
+	one("object instructions", `{"model":"m","state":"a","questions":{"q":{"type":"noul","instructions":{"rule": "SECRET","n":1.50}}}}`, redactAndAdd)
+	one("list instructions", `{"model":"m","state":"a","questions":{"q":{"type":"noul","instructions":["SECRET",1e400]}}}`, redactAndAdd)
+	one("object state", `{"model":"m","state":{"note": "SECRET","n":1.50},"questions":{"q":{"type":"noul","instructions":"i"}}}`, noUser)
+	one("list state", `{"model":"m","state":["SECRET"],"questions":{"q":{"type":"noul","instructions":"i"}}}`, noUser)
+	for _, tc := range edits {
+		for _, text := range []string{"&", "<", ">", "\u2028", "\u2029", "\xff", `\u0026`, `\u003c`, `\u2028`, `\ud800`, `\/`, `\"`, "\u00e9", "\x7f"} {
+			body := strings.ReplaceAll(tc.body, "SECRET", "SECRET "+text+" co")
+			_, err := runEdit(t, tc.script, "", tc.format, tc.path, body)
+			if pb := policyBlockOf(err); assert.NotNil(t, pb, "%s %q", tc.name, text) {
+				assert.Equal(t, scriptEditNotApplied, pb.Code, "%s %q", tc.name, text)
+			}
+		}
+	}
+}
+
+// What a script leaves alone in a System One request reaches the vendor as
+// the client wrote it.
+func TestScriptEdits_SystemOneKeepsWhatIsLeftAlone(t *testing.T) {
+	const body = `{"model": "m", "state":"SECRET","questions":{"a/~":{"type":"noul", "instructions":"SECRET"},"q":{"instructions":{"rule":"a & <b> ` + "\u2028" + ` \u0026","n":1.50},"type":"noul"}},"extra":"<&>"}`
+	out, err := runEdit(t, `text := import("text")
+msgs := []
+for m in input.messages { msgs = append(msgs, {role: m.role, content: text.replace(m.content, "SECRET", "[R]", -1)}) }
+output := {block: false, messages: msgs}`, "", requestFilterFormatSystemOne, "/v1/systemone", body)
+	require.NoError(t, err)
+	assert.Equal(t, strings.ReplaceAll(body, "SECRET", "[R]"), out)
+}
