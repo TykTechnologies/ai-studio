@@ -129,15 +129,15 @@ func (s *Service) expired(db *gorm.DB, dataset models.RetentionDataset, cutoff t
 func sqliteUTC(t string) string { return "strftime('%Y-%m-%d %H:%M:%f', " + t + ")" }
 
 // inSummary is the SQL condition that the record r, which has an id of the sealed
-// day s, was stored before the seal, and that the seal is older than age. After
-// reportTime no report still reads the record.
-func (s *Service) inSummary(db *gorm.DB, age time.Duration) clause.Expr {
+// day s, was stored before the seal, and that at the time now no report reads it
+// any more.
+func inSummary(db *gorm.DB, now any) clause.Expr {
 	if isPostgres(db) {
-		return clause.Expr{SQL: "r.created_at <= s.sealed_at AND s.sealed_at < clock_timestamp() - make_interval(secs => ?)", Vars: []any{age.Seconds()}}
+		return clause.Expr{SQL: "r.created_at <= s.sealed_at AND s.sealed_at < CAST(? AS timestamptz) - make_interval(secs => ?)", Vars: []any{now, reportTime.Seconds()}}
 	}
 	return clause.Expr{
 		SQL:  sqliteUTC("r.created_at") + " <= " + sqliteUTC("s.sealed_at") + " AND " + sqliteUTC("s.sealed_at") + " < " + sqliteUTC("?"),
-		Vars: []any{s.now().UTC().Add(-age)},
+		Vars: []any{now.(time.Time).UTC().Add(-reportTime)},
 	}
 }
 
@@ -156,6 +156,10 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *posit
 	if err != nil {
 		return 0, err
 	}
+	now := any(s.now())
+	if isPostgres(s.db) {
+		now = gorm.Expr("clock_timestamp()")
+	}
 	var deleted []deletedRow
 	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
 		// The time is checked again on the record that is deleted: on Postgres,
@@ -164,7 +168,7 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *posit
 			SELECT r.id FROM llm_chat_records r JOIN usage_daily_state s ON s.day = ?
 			WHERE ? AND r.id <= s.through_id AND ? AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?
 		) AND ? RETURNING deleted_at IS NULL AS counted, `+returningRow(tx),
-			day, models.TimeRange(tx, "r.time_stamp", day, next), s.inSummary(tx, reportTime),
+			day, models.TimeRange(tx, "r.time_stamp", day, next), inSummary(tx, now),
 			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), p.after(tx, "r"), deleteBatch,
 			models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
 		if err != nil {

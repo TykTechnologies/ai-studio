@@ -416,9 +416,11 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 		w.until += s.clock().uptime - before // a wait
 	}
 	var failed []error
-	var searched time.Duration // uptime
-	purge := func() error {
-		searched = s.clock().uptime
+	var searched time.Time
+	purge := func() (err error) {
+		if searched, err = s.databaseTime(s.db.WithContext(ctx)); err != nil {
+			return err
+		}
 		return s.purgeDays(ctx, w, cutoff, &failed)
 	}
 	stop := purge() // first what an earlier pass has left
@@ -442,7 +444,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 		}
 	}
 	if stop == nil && len(failed) == 0 && (w.due || w.run.RowsRemoved > 0 || !s.keptCounted(models.RetentionChatRecords, cutoff)) {
-		stop = s.checkDeleted(ctx, cutoff, s.clock().uptime-searched)
+		stop = s.checkDeleted(ctx, cutoff, searched)
 	}
 	if stop == nil {
 		stop = s.countKept(ctx, models.RetentionChatRecords, cutoff)
@@ -545,8 +547,8 @@ func (s *Service) sealedDays(ctx context.Context, cutoff time.Time) ([]time.Time
 	}
 	var texts []string
 	day := "CAST(" + models.UTCDaySQL(db) + " AS text)"
-	if isPostgres(db) { // where a cast writes it as DateStyle says
-		day = "to_char(" + models.UTCDaySQL(db) + ", 'YYYY-MM-DD')"
+	if isPostgres(db) { // where a cast writes it as DateStyle says; -infinity is NULL
+		day = "COALESCE(to_char(" + models.UTCDaySQL(db) + ", 'YYYY-MM-DD'), '')"
 	}
 	end := models.UTCDay(states[len(states)-1].Day).AddDate(0, 0, 1)
 	if err := db.Unscoped().Model(&models.LLMChatRecord{}).Where(models.TimeRange(db, "time_stamp", time.Time{}, end)).
@@ -565,8 +567,10 @@ func (s *Service) sealedDays(ctx context.Context, cutoff time.Time) ([]time.Time
 // checkDeleted fails when chat records that had to go are still there after a run
 // that got through all days. It finds them by their time, and not as the run did.
 // Late ones aren't in a summary, so they don't count, nor does a day that was
-// sealed too recently for the last search, which began the time ago.
-func (s *Service) checkDeleted(ctx context.Context, cutoff time.Time, ago time.Duration) error {
+// sealed too recently for the last search. searched is when that began, by the
+// clock that the deletion uses: the time of the count can be much later, as it can
+// wait for a lock or take long.
+func (s *Service) checkDeleted(ctx context.Context, cutoff, searched time.Time) error {
 	limits, err := s.Limits(ctx, models.RetentionChatRecords)
 	if err != nil {
 		return err
@@ -574,7 +578,7 @@ func (s *Service) checkDeleted(ctx context.Context, cutoff time.Time, ago time.D
 	db := s.db.WithContext(ctx)
 	var left int64
 	err = db.Raw(`SELECT COUNT(*) FROM llm_chat_records r JOIN usage_daily_state s ON s.through_id >= r.id AND s.day = `+stateDaySQL(db)+`
-		WHERE ? AND ? AND ?`, models.TimeRange(db, "r.time_stamp", time.Time{}, cutoff), s.inSummary(db, reportTime+ago),
+		WHERE ? AND ? AND ?`, models.TimeRange(db, "r.time_stamp", time.Time{}, cutoff), inSummary(db, searched),
 		s.expired(db, models.RetentionChatRecords, cutoff, limits.Minimum)).Scan(&left).Error
 	if err == nil && left > 0 {
 		err = fmt.Errorf("%d expired chat records were not deleted", left)

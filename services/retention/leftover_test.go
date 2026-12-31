@@ -1,6 +1,7 @@
 package retention
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -95,34 +96,72 @@ func TestPurge_LateDuringRun_Postgres(t *testing.T) {
 	})
 }
 
-// A day that was sealed too recently for the search, but not any more for the
-// check after it, is not left behind either. The next pass deletes it.
+// sealedAMinuteAgo moves the seal of a day to where, by the clock of the deletion,
+// its records can go from now on.
+func sealedAMinuteAgo(t *testing.T, s *Service, day time.Time) {
+	t.Helper()
+	now, err := s.databaseTime(s.db)
+	assert.NoError(t, err)
+	assert.NoError(t, s.db.Model(&models.UsageDailyState{}).Where("day = ?", day).Update("sealed_at", now.UTC().Add(-reportTime)).Error)
+}
+
+// A day that was sealed too recently for the last search, but not any more for the
+// check after it, is not left behind either.
 func TestPurge_SealedJustBefore_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		recent, before := ago(60), ago(50)
-		sealedBack := func(d time.Duration) {
-			require.NoError(t, db.Model(&models.UsageDailyState{}).Where("day = ?", recent).
-				Update("sealed_at", time.Now().UTC().Add(-d)).Error)
-		}
+		var s *Service
 		var c *testClock
 		passed := false
-		s, c := purger(t, db, func() {
+		s, c = purger(t, db, func() {
 			if !passed {
 				passed = true
-				c.run(40 * time.Second)
-				if isPostgres(db) { // it goes by its own clock
-					sealedBack(70 * time.Second)
-				}
+				c.run(time.Second)
+				sealedAMinuteAgo(t, s, recent)
+				c.run(time.Second)
 			}
 		})
 		old(t, db, recent, 2)
 		old(t, db, before, 3)
 		seal(t, s, recent, before)
-		sealedAgo(t, db, time.Hour)
-		sealedBack(30 * time.Second)
+		require.NoError(t, db.Model(&models.UsageDailyState{}).Where("day = ?", before).Update("sealed_at", time.Now().UTC().Add(-time.Hour)).Error)
 
 		assert.Equal(t, []result{{chats, models.RetentionBatch, 3, models.RetentionDone}}, results(purge(t, s)))
 		assert.True(t, passed)
 		assert.EqualValues(t, 2, left(t, db, recent))
 	})
+}
+
+// Also when the check has to wait for a lock.
+func TestPurge_CheckWaits_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 6)
+	s, _ := purger(t, db, nil)
+	old(t, db, ago(50), 2)
+	seal(t, s, ago(50))
+	unlocked := make(chan struct{})
+	held := false
+	require.NoError(t, db.Callback().Row().Before("*").Register("test:lock", func(tx *gorm.DB) {
+		if held || !strings.Contains(tx.Statement.SQL.String(), "s.through_id >= r.id") {
+			return
+		}
+		held = true
+		other := db.Session(&gorm.Session{NewDB: true}).Begin()
+		assert.NoError(t, other.Exec("LOCK TABLE llm_chat_records IN ACCESS EXCLUSIVE MODE").Error)
+		go func() {
+			defer close(unlocked)
+			defer other.Commit()
+			assert.Eventually(t, func() bool {
+				var waiting int64
+				err := db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").Scan(&waiting).Error
+				return err == nil && waiting > 0
+			}, 30*time.Second, 10*time.Millisecond)
+			sealedAMinuteAgo(t, s, ago(50))
+		}()
+	}))
+	for _, run := range purge(t, s) {
+		assert.Equal(t, models.RetentionDone, run.Outcome, run.Error)
+	}
+	require.True(t, held)
+	<-unlocked
+	assert.EqualValues(t, 2, count(t, db, &models.LLMChatRecord{}))
 }
