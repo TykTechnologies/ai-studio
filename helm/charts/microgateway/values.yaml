@@ -239,7 +239,9 @@ config:
   # (TRUSTED_PROXIES). Only these are believed about it. Plugins get the
   # address, such as a rate limiter. Needed if a load balancer has public
   # addresses, or if there are two proxies in a row. Empty: a proxy with a
-  # private address, such as an ingress controller, is believed.
+  # private address, such as an ingress controller, is believed. The widest
+  # ranges are /8 for IPv4 and /16 for IPv6: with fd00::/8 the gateway doesn't
+  # start.
   # "none": no proxy is. Set this if clients reach the gateway through
   # something that only passes connections on (a TCP load balancer), or a
   # Service that replaces the client's address with a node's, also if its
