@@ -13,7 +13,10 @@ import { detail, ids, spans } from "./testFixture";
 jest.mock("../../services/agentTracingService");
 jest.mock("../../context/PermissionsContext", () => ({ usePermissions: jest.fn() }));
 
-beforeEach(() => usePermissions.mockReturnValue({ can: () => false }));
+beforeEach(() => {
+  usePermissions.mockReturnValue({ can: () => false });
+  agentTracingService.spanCalls.mockResolvedValue({ data: [], total_count: 0 });
+});
 
 const renderDrawer = () =>
   render(
