@@ -88,3 +88,41 @@ func TestIntegrityAlertSessions_Limit_Postgres(t *testing.T) {
 		has(2*limit+3, limit+1)
 	})
 }
+
+// Full alerts are asked for the sessions of the batch that each one gets, and for
+// no other of theirs.
+func TestIntegrityAlertSessions_FullAlerts_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Second)
+		const versions = 20
+		var first, again []*models.LedgerCallRows
+		for v := range byte(versions) {
+			first = append(first, fileCall("s0", v+1, now, contextledger.FlagTags))
+			again = append(again, fileCall(fmt.Sprint("s", v), v+1, now.Add(time.Hour), contextledger.FlagTags), fileCall(fmt.Sprint("new", v), v+1, now, contextledger.FlagTags))
+		}
+		require.EqualValues(t, versions, i.files(now, first...))
+		var one models.IntegrityAlertSession
+		require.NoError(t, db.Take(&one).Error)
+		var rows []models.IntegrityAlertSession
+		for _, a := range i.alerts() {
+			for n := 1; n <= models.IntegrityAlertSessions; n++ {
+				s := one
+				s.AlertID, s.SessionID = a.ID, fmt.Sprint("s", n)
+				rows = append(rows, s)
+			}
+		}
+		require.NoError(t, db.CreateInBatches(rows, 500).Error)
+
+		var most int64
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("most", func(tx *gorm.DB) {
+			if tx.Statement.Table == "integrity_alert_sessions" {
+				most = max(most, tx.RowsAffected)
+			}
+		}))
+		i.files(now.Add(time.Hour), again...)
+		assert.EqualValues(t, versions, most, "one row of each alert")
+		assert.EqualValues(t, versions*(models.IntegrityAlertSessions+1), count(t, db, "integrity_alert_sessions"))
+	})
+}

@@ -99,11 +99,9 @@ func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
 	if err != nil {
 		return err
 	}
-	var admins []uint
-	if err := n.db.WithContext(ctx).Model(&models.User{}).
-		Where("is_admin = ? AND notifications_enabled = ? AND disabled = ? AND account_type <> ?", true, true, false, models.AccountTypeService).
-		Order("id").Pluck("id", &admins).Error; err != nil {
-		return fmt.Errorf("list administrators: %w", err)
+	admins, err := notifications.Administrators(n.db.WithContext(ctx))
+	if err != nil {
+		return err
 	}
 	var failed []error
 	for _, id := range admins {

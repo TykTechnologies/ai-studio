@@ -133,11 +133,9 @@ func (s *NotificationService) NotifyWithOptions(notificationID string, title str
 	// Handle notifications based on flags
 	if userFlags&models.NotifyAdmins != 0 {
 		// Send to admin users
-		var adminIDs []uint
-		if err := s.db.Model(&models.User{}).
-			Where("is_admin = ? AND notifications_enabled = ? AND disabled = ? AND account_type <> ?", true, true, false, models.AccountTypeService).
-			Pluck("id", &adminIDs).Error; err != nil {
-			return fmt.Errorf("error finding admin users: %v", err)
+		adminIDs, err := notifications.Administrators(s.db)
+		if err != nil {
+			return err
 		}
 
 		// Send to each admin

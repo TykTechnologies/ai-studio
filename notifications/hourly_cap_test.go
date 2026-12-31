@@ -75,10 +75,22 @@ func TestHourlyCap(t *testing.T) {
 		require.NoError(t, db.Model(&got[3]).Update("read", true).Error)
 		if i == 2 {
 			require.NoError(t, db.Delete(&got[3]).Error)
+			// The number is stored: no event counts the ones before it.
+			require.NoError(t, db.Unscoped().Where("notification_id = ?", fmt.Sprintf("test:over1:%d", user.ID)).Delete(&models.Notification{}).Error)
 		}
 	}
 	assert.Contains(t, inbox()[3].Content, "3 more")
 	assert.Equal(t, "after2", store("after2", at.Add(time.Hour)).Title, "the next hour has a count of its own")
+
+	// An older version counted the first events of the hour, and stored no number.
+	next := at.Add(time.Hour)
+	require.NotNil(t, store("next1", next))
+	require.NoError(t, db.Unscoped().Where("notification_id LIKE ?", "test_count:%").Delete(&models.Notification{}).Error)
+	assert.Nil(t, store("next2", next))
+	assert.Nil(t, store("next3", next))
+	var summary models.Notification
+	require.NoError(t, db.Where("notification_id = ?", fmt.Sprintf("test_summary:%d:2026123110", user.ID)).Take(&summary).Error)
+	assert.Equal(t, "3 more since 10:00", summary.Content)
 
 	require.NoError(t, db.Delete(&user).Error)
 	assert.Nil(t, store("gone", at.Add(5*time.Hour)), "the user is deleted")

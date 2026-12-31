@@ -749,38 +749,47 @@ type alertSession struct {
 	SessionID              string
 }
 
-// sessionsThere are those of rows that are in the alerts of full already.
+// sessionsThere are those of rows that are in the alerts of full already. Rows
+// often have few sessions with many alerts each, so each session is asked for with
+// its own alerts: no other row is read.
 func sessionsThere(tx *gorm.DB, rows []IntegrityAlertSession, full map[uint][2]int) (map[alertSession]bool, error) {
-	there := map[alertSession]bool{}
-	var alerts []uint
-	var keys []alertSession // of sessions, whatever the alert
+	alerts := map[alertSession][]uint{} // by session, whatever the alert
 	for _, s := range rows {
 		if _, ok := full[s.AlertID]; ok {
-			alerts = append(alerts, s.AlertID)
-			keys = append(keys, alertSession{0, s.AppID, s.UserID, s.SessionID})
+			k := alertSession{0, s.AppID, s.UserID, s.SessionID}
+			alerts[k] = append(alerts[k], s.AlertID)
 		}
 	}
-	alerts = distinct(alerts)
-	slices.SortFunc(keys, func(a, b alertSession) int {
-		return cmp.Or(cmp.Compare(a.AppID, b.AppID), cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.SessionID, b.SessionID))
-	})
-	for some := range slices.Chunk(slices.Compact(keys), integrityBatch) {
-		var apps, users []uint
-		var ids []string
-		for _, k := range some {
-			apps, users, ids = append(apps, k.AppID), append(users, k.UserID), append(ids, k.SessionID)
+	there := map[alertSession]bool{}
+	var conds []string
+	var args []any
+	asked := 0
+	read := func() error {
+		var known []alertSession
+		if err := tx.Model(&IntegrityAlertSession{}).Select("alert_id", "app_id", "user_id", "session_id").
+			Where(strings.Join(conds, " OR "), args...).Find(&known).Error; err != nil {
+			return err
 		}
-		apps, users, ids = distinct(apps), distinct(users), distinct(ids)
-		for batch := range slices.Chunk(alerts, integrityBatch) {
-			var known []alertSession
-			// All columns of the primary key, so the database reads no other session.
-			if err := tx.Model(&IntegrityAlertSession{}).Select("alert_id", "app_id", "user_id", "session_id").
-				Where("alert_id IN ? AND app_id IN ? AND user_id IN ? AND session_id IN ?", batch, apps, users, ids).Find(&known).Error; err != nil {
-				return nil, err
+		for _, s := range known {
+			there[s] = true
+		}
+		conds, args, asked = nil, nil, 0
+		return nil
+	}
+	for k, of := range alerts {
+		for some := range slices.Chunk(of, integrityBatch) {
+			conds = append(conds, "(app_id = ? AND user_id = ? AND session_id = ? AND alert_id IN ?)")
+			args = append(args, k.AppID, k.UserID, k.SessionID, some)
+			if asked += len(some); asked >= integrityBatch || len(conds) == 100 {
+				if err := read(); err != nil {
+					return nil, err
+				}
 			}
-			for _, s := range known {
-				there[s] = true
-			}
+		}
+	}
+	if len(conds) > 0 {
+		if err := read(); err != nil {
+			return nil, err
 		}
 	}
 	return there, nil

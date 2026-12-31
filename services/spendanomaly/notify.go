@@ -186,11 +186,9 @@ func (n *Notifications) notify(ctx context.Context, ev EventV1, r recipient, id 
 // scope's owners, each once.
 func (n *Notifications) recipients(ctx context.Context, ev EventV1) ([]recipient, error) {
 	db := n.db.WithContext(ctx)
-	var admins []uint
-	if err := db.Model(&models.User{}).
-		Where("is_admin = ? AND notifications_enabled = ? AND disabled = ? AND account_type <> ?", true, true, false, models.AccountTypeService).
-		Order("id").Pluck("id", &admins).Error; err != nil {
-		return nil, fmt.Errorf("list administrators: %w", err)
+	admins, err := notifications.Administrators(db)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]recipient, 0, len(admins))
 	for _, id := range admins {
