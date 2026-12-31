@@ -1,0 +1,322 @@
+package retention
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// nextDay makes s search again where it was finished, as when the cutoff changes.
+func nextDay(s *Service) {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	clear(s.watch.finished)
+}
+
+// proxyLogs stores n logs of a time.
+func proxyLogs(t *testing.T, db *gorm.DB, n int, happened, stored time.Time) {
+	t.Helper()
+	rows := slices.Repeat([]models.ProxyLog{{Model: gorm.Model{CreatedAt: stored}, TimeStamp: happened}}, n)
+	require.NoError(t, db.CreateInBatches(&rows, 200).Error)
+}
+
+// A run deletes the same rows as one that searches from the oldest each time: also
+// when more than a batch have the same time, when the newest have the lowest ids,
+// and between rows that are kept.
+func TestPurge_Position_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		keep(db, logs, ptr(40))
+		proxyLogs(t, db, 5, ago(3), ago(3))
+		proxyLogs(t, db, deleteBatch+5, ago(45), ago(45))
+		proxyLogs(t, db, 7, ago(47), ago(1)) // kept: reported late
+		proxyLogs(t, db, deleteBatch+5, ago(50), ago(50))
+		proxyLogs(t, db, 3, ago(60), ago(60))
+		proxyLogs(t, db, 2, ago(60), ago(60))
+		require.NoError(t, db.Exec("UPDATE proxy_logs SET time_stamp = NULL WHERE id > ?", 2*deleteBatch+25).Error)
+		assert.Equal(t, []result{{logs, models.RetentionBatch, 2*deleteBatch + 13, models.RetentionDone}}, results(purge(t, s)))
+		assert.EqualValues(t, 5+7+2, count(t, db, &models.ProxyLog{}))
+	})
+}
+
+// A row that is stored behind the position is deleted by the next run that searches.
+func TestPurge_StoredBehindPosition_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		stored := false
+		s, _ := purger(t, db, func() {
+			if !stored {
+				stored = true
+				proxyLogs(t, db, 1, ago(60), ago(60))
+			}
+		})
+		keep(db, logs, ptr(40))
+		proxyLogs(t, db, deleteBatch+5, ago(50), ago(50))
+		assert.Equal(t, []result{{logs, models.RetentionBatch, deleteBatch + 5, models.RetentionDone}}, results(purge(t, s)))
+		assert.EqualValues(t, 1, count(t, db, &models.ProxyLog{}))
+		nextDay(s)
+		assert.Equal(t, []result{{logs, models.RetentionBatch, 1, models.RetentionDone}}, results(purge(t, s)))
+		assert.Zero(t, count(t, db, &models.ProxyLog{}))
+	})
+}
+
+// A batch that is rolled back doesn't move the position, or its rows would be
+// passed over.
+func TestDelete_RolledBackKeepsPosition_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s, _ := purger(t, db, nil)
+		keep(db, logs, ptr(40))
+		proxyLogs(t, db, 3, ago(50), ago(50))
+		day := ago(50)
+		old(t, db, day, 3)
+		seal(t, s, day)
+		sealedAgo(t, db, time.Hour)
+		broken, fails := errors.New("no answer"), false
+		require.NoError(t, db.Callback().Create().Before("*").Register("test:run", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*models.RetentionRun); ok && fails {
+				_ = tx.AddError(broken)
+			}
+		}))
+		for name, del := range map[string]func(p *position) (int64, error){
+			"proxy logs": func(p *position) (int64, error) {
+				return s.deleteEventsBatch(ctx, logs, ago(40), p, &models.RetentionRun{Dataset: logs})
+			},
+			"chat records": func(p *position) (int64, error) {
+				return s.deleteSealedBatch(ctx, day, p, &models.RetentionRun{Dataset: chats})
+			},
+		} {
+			var p position
+			fails = true
+			_, err := del(&p)
+			require.ErrorIs(t, err, broken, name)
+			assert.Zero(t, p, name)
+			fails = false
+			n, err := del(&p)
+			require.NoError(t, err)
+			assert.EqualValues(t, 3, n, name)
+			assert.NotZero(t, p, name)
+		}
+	})
+}
+
+// SQLite compares the text of a time, and the same time can be written in several
+// ways: the position has to be the text that is stored.
+func TestPurge_PositionAsStored(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, _ := purger(t, db, nil)
+	keep(db, logs, ptr(40))
+	const each = deleteBatch/2 + 100
+	at := ago(50).Add(5 * time.Hour)
+	texts := []string{
+		at.Format("2006-01-02 15:04:05"), at.Format("2006-01-02 15:04:05-07:00"), at.Format("2006-01-02 15:04:05.000-07:00"),
+		at.Format("2006-01-02T15:04:05Z"), at.In(time.FixedZone("", 2*3600)).Format("2006-01-02 15:04:05-07:00"),
+	}
+	proxyLogs(t, db, each*len(texts), at, at)
+	for i, text := range texts {
+		require.NoError(t, db.Exec("UPDATE proxy_logs SET time_stamp = CAST(? AS text) WHERE id > ? AND id <= ?", text, i*each, (i+1)*each).Error)
+	}
+	assert.Equal(t, []result{{logs, models.RetentionBatch, int64(each * len(texts)), models.RetentionDone}}, results(purge(t, s)))
+	assert.Zero(t, count(t, db, &models.ProxyLog{}))
+}
+
+// The chat records of a day, of which more than a batch have the same time and the
+// newest the lowest ids.
+func TestPurge_PositionInDay_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		if isPostgres(db) { // read them as they are stored, whatever the planner likes
+			conns, err := db.DB()
+			require.NoError(t, err)
+			require.NoError(t, db.Exec("DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET enable_indexscan = off', current_database()); EXECUTE format('ALTER DATABASE %I SET enable_bitmapscan = off', current_database()); END $$").Error)
+			conns.SetMaxIdleConns(0) // the next ones have the settings
+		}
+		old(t, db, ago(50).Add(9*time.Hour), deleteBatch+5)
+		old(t, db, ago(50), deleteBatch+5)
+		assert.Equal(t, []result{{chats, models.RetentionBatch, 2*deleteBatch + 10, models.RetentionDone}}, results(purge(t, s)))
+		assert.Zero(t, count(t, db, &models.LLMChatRecord{}))
+	})
+}
+
+// The rows that are never deleted are counted once for each cutoff, as that reads
+// all that has expired, and again when it failed.
+func TestPurge_CountsKeptOnce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		counts, broken, fails := map[string]int{}, errors.New("no answer"), true
+		require.NoError(t, db.Callback().Query().After("*").Register("test:kept", func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "time_stamp IS NULL") {
+				if counts[tx.Statement.Table]++; fails {
+					_ = tx.AddError(broken)
+				}
+			}
+		}))
+		for _, dataset := range []models.RetentionDataset{logs, chats} {
+			keep(db, chats, nil)
+			keep(db, dataset, ptr(40))
+			fails = true
+			runs, err := s.Purge(context.Background(), always)
+			require.NoError(t, err)
+			require.Len(t, runs, 1)
+			assert.Equal(t, models.RetentionFailed, runs[0].Outcome)
+			fails = false
+			counts[string(dataset)] = 0
+			purge(t, s)
+			purge(t, s)
+			assert.Equal(t, 1, counts[string(dataset)], dataset)
+			keep(db, dataset, ptr(39))
+			purge(t, s)
+			assert.Equal(t, 2, counts[string(dataset)], "%s: another cutoff", dataset)
+		}
+	})
+}
+
+// searches counts the batches that look for expired proxy logs.
+func searches(t *testing.T, db *gorm.DB) *int {
+	t.Helper()
+	n := new(int)
+	require.NoError(t, db.Callback().Row().Before("*").Register("test:searches", func(tx *gorm.DB) {
+		if strings.HasPrefix(tx.Statement.SQL.String(), "DELETE FROM") && strings.Contains(tx.Statement.SQL.String(), "proxy_logs") {
+			*n++
+		}
+	}))
+	return n
+}
+
+// A run that has deleted all that expired isn't repeated until the cutoff changes:
+// with a reader open, each empty search reads all that was deleted.
+func TestPurge_FinishedForCutoff_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		n := searches(t, db)
+		keep(db, chats, nil)
+		keep(db, logs, ptr(40))
+		proxyLogs(t, db, 5, ago(50), ago(50))
+		require.Len(t, purge(t, s), 1)
+		require.NotZero(t, *n)
+		*n = 0
+		require.Empty(t, purge(t, s))
+		assert.Zero(t, *n)
+		keep(db, logs, ptr(39))
+		require.Empty(t, purge(t, s))
+		assert.NotZero(t, *n, "a changed period")
+		*n = 0
+		s2, _ := purger(t, db, nil)
+		require.Empty(t, purge(t, s2))
+		assert.NotZero(t, *n, "after a restart")
+	})
+}
+
+// Also when that search alone takes longer than a pass may work.
+func TestPurge_FinishedAfterSlowSearch_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, c := purger(t, db, nil)
+		n := searches(t, db)
+		keep(db, chats, nil)
+		keep(db, logs, ptr(40))
+		_, err := s.Purge(context.Background(), func() bool { // asked before each search
+			if *n > 0 {
+				c.uptime += workTime
+			}
+			return true
+		})
+		require.NoError(t, err)
+		*n = 0
+		s.watch.last = s.clock()
+		require.Empty(t, purge(t, s))
+		assert.Zero(t, *n)
+	})
+}
+
+// A run that did not get to the end is taken up by the next pass, whatever ended it.
+func TestPurge_NotFinished_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		n := searches(t, db)
+		for name, during := range map[string]func(s *Service, c *testClock, leads *bool) (undo func()){
+			"lease": func(_ *Service, _ *testClock, leads *bool) func() {
+				*leads = false
+				return func() { *leads = true }
+			},
+			"time": func(*Service, *testClock, *bool) func() { return func() {} }, // see leads
+			"older replica": func(_ *Service, _ *testClock, _ *bool) func() {
+				node(t, db, "old", nil, 0)
+				return func() { require.NoError(t, db.Delete(&models.ClusterNode{NodeID: "old"}).Error) }
+			},
+			// The statement deletes nothing then, although rows are left.
+			"period changed and back": func(*Service, *testClock, *bool) func() {
+				keep(db, logs, ptr(60))
+				return func() { keep(db, logs, ptr(40)) }
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				leads, first, undo := true, true, func() {}
+				var s *Service
+				var c *testClock
+				s, c = purger(t, db, func() {
+					if first {
+						first = false
+						undo = during(s, c, &leads)
+						if name == "older replica" {
+							c.uptime += askReplicas
+						}
+					}
+				})
+				keep(db, chats, nil)
+				keep(db, logs, ptr(40))
+				require.NoError(t, db.Exec("DELETE FROM proxy_logs").Error)
+				proxyLogs(t, db, deleteBatch+5, ago(50), ago(50))
+				_, err := s.Purge(ctx, func() bool {
+					if name == "time" && !first {
+						c.uptime += workTime // a pause doesn't count
+					}
+					return leads
+				})
+				require.NoError(t, err)
+				require.EqualValues(t, 5, count(t, db, &models.ProxyLog{}))
+				undo()
+				s.watch.last = s.clock()
+				*n = 0
+				_, err = s.Purge(ctx, func() bool { return leads })
+				require.NoError(t, err)
+				assert.NotZero(t, *n)
+				assert.Zero(t, count(t, db, &models.ProxyLog{}))
+			})
+		}
+	})
+}
+
+// Another replica, whose lease has just ended, can delete the rows that a batch has
+// picked. The batch then deletes nothing, but there are more.
+func TestPurge_EmptyBatchIsNotTheEnd_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	s, _ := purger(t, db, nil)
+	keep(db, chats, nil)
+	keep(db, logs, ptr(40))
+	proxyLogs(t, db, deleteBatch+5, ago(50), ago(50))
+	other := db.Begin()
+	defer other.Rollback()
+	require.NoError(t, other.Exec("DELETE FROM proxy_logs WHERE id IN (SELECT id FROM proxy_logs ORDER BY time_stamp, id LIMIT ?)", deleteBatch).Error)
+	done := make(chan []Run, 1)
+	go func() {
+		runs, _ := s.Purge(context.Background(), always)
+		done <- runs
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int64
+		err := db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").Scan(&waiting).Error
+		return err == nil && waiting > 0
+	}, 30*time.Second, 10*time.Millisecond)
+	require.NoError(t, other.Commit().Error)
+	assert.Equal(t, []result{{logs, models.RetentionBatch, 5, models.RetentionDone}}, results(<-done))
+	assert.Zero(t, count(t, db, &models.ProxyLog{}))
+}

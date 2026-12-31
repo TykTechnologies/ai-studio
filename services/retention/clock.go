@@ -69,13 +69,14 @@ type clockWatch struct {
 	logged        string        // the last reason that was logged
 	counted       string        // the last reason that was counted as a failure
 	// Not of the clock, but also logged only when they change.
-	older  string                            // replicas
-	raised map[models.RetentionDataset]int   // to a minimum
-	kept   map[models.RetentionDataset]int64 // records without a time
+	older    string                                // replicas
+	raised   map[models.RetentionDataset]int       // to a minimum
+	kept     map[models.RetentionDataset]int64     // records without a time
+	finished map[models.RetentionDataset]time.Time // the cutoff of the last run that got to its end
 }
 
 func newClockWatch(now reading) *clockWatch {
-	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{}}
+	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{}, finished: map[models.RetentionDataset]time.Time{}}
 }
 
 // log returns ErrClock with the reason, and logs it once.

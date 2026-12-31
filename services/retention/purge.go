@@ -50,6 +50,59 @@ func (s *Service) batch(ctx context.Context, run *models.RetentionRun, f func(tx
 	return n, nil
 }
 
+// position is the last row that a run has deleted, in the order of time_stamp and
+// id. Its next batch searches after it: from the oldest row, each would read again
+// all that Postgres can't clean up yet, as something still reads, and all that is
+// kept. A row that is stored behind it waits for the next run.
+//
+// It only leaves rows out, and every statement has all its conditions as well, so
+// a wrong one can't delete more.
+type position struct {
+	// at is time_stamp as it is stored: SQLite compares the text, and the same time
+	// can be written in several ways.
+	at string
+	id uint
+}
+
+// deletedRow is what a statement returns of each row, with returningRow.
+type deletedRow struct {
+	ID      uint
+	At      string
+	Counted bool // only of chat records
+}
+
+// returningRow is the SQL of a deletedRow. On Postgres it is in UTC, as the name of
+// another zone can be ambiguous.
+func returningRow(db *gorm.DB) string {
+	if isPostgres(db) {
+		return "id, CAST(time_stamp AT TIME ZONE 'UTC' AS text) AS at"
+	}
+	return "id, CAST(time_stamp AS text) AS at"
+}
+
+// after is the SQL condition that a row of table comes after p.
+func (p position) after(db *gorm.DB, table string) clause.Expr {
+	if p.id == 0 {
+		return clause.Expr{SQL: "1 = 1"}
+	}
+	at := "?"
+	if isPostgres(db) {
+		at = "CAST(? AS timestamp) AT TIME ZONE 'UTC'"
+	}
+	column := table + ".time_stamp"
+	return clause.Expr{SQL: column + " >= " + at + " AND (" + column + " > " + at + " OR " + table + ".id > ?)", Vars: []any{p.at, p.at, p.id}}
+}
+
+// last returns the position after a batch.
+func (p position) last(deleted []deletedRow) position {
+	for _, d := range deleted {
+		if d.At > p.at || d.At == p.at && d.ID > p.id {
+			p = position{at: d.At, id: d.ID}
+		}
+	}
+	return p
+}
+
 // expired is the SQL condition that the stored setting of a data set, and its
 // minimum period, let go of everything before cutoff, a UTC midnight. The time is
 // the earlier of Studio's and the database's.
@@ -71,14 +124,15 @@ func (s *Service) expired(db *gorm.DB, dataset models.RetentionDataset, cutoff t
 func sqliteUTC(t string) string { return "strftime('%Y-%m-%d %H:%M:%f', " + t + ")" }
 
 // deleteSealedBatch deletes up to deleteBatch chat records of a sealed day that
-// are in its summary, and counts them in usage_daily_state.purged. Only purgeDay
+// are in its summary and after p, which it moves, and counts them in
+// usage_daily_state.purged. Only purgeDay
 // may call it, as it doesn't check the day's count. A day is done when no such
 // record is left, which fewer than a batch doesn't show: another replica can have
 // deleted the same ones.
 //
 // It keeps a record with a created_at after the seal, or without one. If its id
 // was given out twice, it isn't in the summary.
-func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, run *models.RetentionRun) (int64, error) {
+func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *position, run *models.RetentionRun) (int64, error) {
 	day = models.UTCDay(day)
 	next := day.AddDate(0, 0, 1)
 	limits, err := s.Limits(ctx, models.RetentionChatRecords)
@@ -92,16 +146,16 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, run *mod
 		inSummary = sqliteUTC("r.created_at") + " <= " + sqliteUTC("s.sealed_at") + " AND " + sqliteUTC("s.sealed_at") + " < " + sqliteUTC("?")
 		since = s.now().UTC().Add(-reportTime)
 	}
-	return s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
-		var deleted []struct{ Counted bool }
+	var deleted []deletedRow
+	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
 		// The time is checked again on the record that is deleted: on Postgres,
 		// another transaction can have changed it since the inner query.
 		err := tx.Raw(`DELETE FROM llm_chat_records WHERE id IN (
 			SELECT r.id FROM llm_chat_records r JOIN usage_daily_state s ON s.day = ?
-			WHERE ? AND r.id <= s.through_id AND `+inSummary+` AND ? LIMIT ?
-		) AND ? RETURNING deleted_at IS NULL AS counted`,
+			WHERE ? AND r.id <= s.through_id AND `+inSummary+` AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?
+		) AND ? RETURNING deleted_at IS NULL AS counted, `+returningRow(tx),
 			day, models.TimeRange(tx, "r.time_stamp", day, next), since,
-			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), deleteBatch,
+			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), p.after(tx, "r"), deleteBatch,
 			models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
 		if err != nil {
 			return 0, err
@@ -117,13 +171,17 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, run *mod
 		}
 		return int64(len(deleted)), err
 	})
+	if err == nil {
+		*p = p.last(deleted)
+	}
+	return n, err
 }
 
 // deleteEventsBatch deletes up to deleteBatch proxy logs or compliance events
-// from before cutoff, a UTC midnight. Both their own time and the time they were
+// after p, which it moves, and from before cutoff, a UTC midnight. Both their own time and the time they were
 // stored must be: an edge can report one long after it happened. One without
 // either time is kept.
-func (s *Service) deleteEventsBatch(ctx context.Context, dataset models.RetentionDataset, cutoff time.Time, run *models.RetentionRun) (int64, error) {
+func (s *Service) deleteEventsBatch(ctx context.Context, dataset models.RetentionDataset, cutoff time.Time, p *position, run *models.RetentionRun) (int64, error) {
 	if dataset != models.RetentionProxyLogs && dataset != models.RetentionComplianceEvents {
 		return 0, fmt.Errorf("%w: %q has no events", ErrInvalid, dataset)
 	}
@@ -135,11 +193,16 @@ func (s *Service) deleteEventsBatch(ctx context.Context, dataset models.Retentio
 	db := s.db
 	happened, stored := models.TimeRange(db, "time_stamp", time.Time{}, cutoff), models.TimeRange(db, "created_at", time.Time{}, cutoff)
 	table := clause.Table{Name: string(dataset)}
-	return s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
-		deleted := tx.Exec("DELETE FROM ? WHERE id IN (SELECT id FROM ? WHERE ? AND ? AND ? LIMIT ?) AND ? AND ?",
-			table, table, happened, stored, s.expired(tx, dataset, cutoff, limits.Minimum), deleteBatch, happened, stored)
-		return deleted.RowsAffected, deleted.Error
+	var deleted []deletedRow
+	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
+		err := tx.Raw("DELETE FROM ? WHERE id IN (SELECT id FROM ? WHERE ? AND ? AND ? AND ? ORDER BY time_stamp, id LIMIT ?) AND ? AND ? RETURNING "+returningRow(tx),
+			table, table, happened, stored, s.expired(tx, dataset, cutoff, limits.Minimum), p.after(tx, string(dataset)), deleteBatch, happened, stored).Scan(&deleted).Error
+		return int64(len(deleted)), err
 	})
+	if err == nil {
+		*p = p.last(deleted)
+	}
+	return n, err
 }
 
 // countDay counts the chat records of a day that its summary is made from.

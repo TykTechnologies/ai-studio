@@ -141,6 +141,7 @@ func TestPurge_Again_Postgres(t *testing.T) {
 		defer s.Start(alone{}, (&auditTrail{}).service)()
 		for range 3 {
 			storeEvent(t, db, logs, ago(50), ago(50))
+			nextDay(s)
 			require.Eventually(t, func() bool {
 				var n int64
 				return db.Model(&models.ProxyLog{}).Count(&n).Error == nil && n == 0
@@ -211,6 +212,7 @@ func TestPurge_OlderReplica_Postgres(t *testing.T) {
 		old(t, db, ago(60), 1)
 		old(t, db, ago(50), 2)
 		storeEvent(t, db, logs, ago(50), ago(50))
+		nextDay(s)
 		untouched := func() {
 			t.Helper()
 			assert.EqualValues(t, 3, count(t, db, &models.LLMChatRecord{}))
@@ -451,6 +453,7 @@ func TestPurge_Audit_Postgres(t *testing.T) {
 		assert.Empty(t, trail.routes())
 
 		storeEvent(t, db, logs, ago(50), ago(50))
+		nextDay(s)
 		pass()
 		require.Len(t, trail.records, 1)
 		r := trail.records[0]
