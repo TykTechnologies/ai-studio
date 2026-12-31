@@ -149,6 +149,24 @@ func TestPurge_Again_Postgres(t *testing.T) {
 	})
 }
 
+// standby never leads.
+type standby struct{ alone }
+
+func (standby) IsLeader() bool { return false }
+
+// The loop also checks the clock while another replica leads.
+func TestStart_StandbyChecksClock_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _, _ := lookedLate(t, db, time.Hour)
+		defer s.Start(standby{}, (&auditTrail{}).service)()
+		assert.Eventually(t, func() bool {
+			s.watch.mu.Lock()
+			defer s.watch.mu.Unlock()
+			return s.watch.logged != ""
+		}, 10*time.Second, 10*time.Millisecond)
+	})
+}
+
 // stop cuts off the pass that runs, and returns when it has ended: its run is
 // stored and audited, and nothing more is deleted.
 func TestPurge_StopsMidPass_Postgres(t *testing.T) {

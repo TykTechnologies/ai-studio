@@ -3,12 +3,14 @@ package retention
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -180,6 +182,7 @@ func TestPurge_WrongClockAtStart_Postgres(t *testing.T) {
 				c.run(clockHold - time.Minute)
 				_, err = s.Purge(ctx, always)
 				require.ErrorIs(t, err, ErrClock, "it leads and has a period before the day is over")
+				require.ErrorContains(t, err, "days after the newest record")
 				assert.EqualValues(t, 2, left())
 				c.run(2 * time.Minute)
 				_, err = s.Purge(ctx, always)
@@ -215,9 +218,11 @@ func TestPurge_LooksUntilItSucceeds_Postgres(t *testing.T) {
 		fails = false
 		_, err = s.Purge(ctx, always)
 		require.ErrorIs(t, err, ErrClock)
+		require.ErrorContains(t, err, "days after the newest record") // not that the clocks differ
 		c.run(clockHold - time.Minute)
 		_, err = s.Purge(ctx, always)
 		require.ErrorIs(t, err, ErrClock)
+		require.ErrorContains(t, err, "days after the newest record") // not that the clocks differ
 		assert.EqualValues(t, 2, left())
 		c.run(time.Hour + time.Minute)
 		_, err = s.Purge(ctx, always)
@@ -246,6 +251,24 @@ func TestPass_ClocksDiffer_Postgres(t *testing.T) {
 		}
 		_, err = s.pass(ctx)
 		require.NoError(t, err, "corrected")
+	}
+}
+
+// Each time that the clocks differ counts once, also when it is for the same reason.
+func TestPass_ClocksDifferAgain_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 2)
+	h := metrics.Init()
+	s, c := startStudio(t, db, 0)
+	for i, want := range []string{"1", "2"} {
+		for _, ahead := range []time.Duration{-time.Hour, -time.Hour, 0} {
+			c.ahead = ahead
+			s.watch.last = c.read() // or the correction is a jump ahead
+			_, err := s.pass(context.Background())
+			assert.Equal(t, ahead != 0, errors.Is(err, ErrClock), "%d: %v", i, err)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+		assert.Regexp(t, `(?m)^aistudio_retention_failures_total\{dataset="all".*\} `+want+`$`, rec.Body.String())
 	}
 }
 
