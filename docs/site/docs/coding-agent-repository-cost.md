@@ -86,7 +86,7 @@ Unusable headers count in the metric `aistudio_agent_headers_invalid_total`. AI 
 
 ## See the cost by repository
 
-**Coding agents → Coding sessions** shows **Cost by repository** for the period you choose: calls, tokens and cost, with one row per repository and currency. The most expensive come first. It lists ten rows until you choose **Show all**.
+**Agents → Coding sessions** shows **Cost by repository** for the period you choose: calls, tokens and cost, with one row per repository and currency. The most expensive come first. It lists ten rows until you choose **Show all**.
 
 - **The App, user and agent filters of the page don't apply to this table.** It counts all calls that name a repository.
 - Guardrail judge calls are left out.

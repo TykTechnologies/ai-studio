@@ -278,7 +278,7 @@ Check in this order:
 
 1. The ledger is on, and you pushed the configuration afterwards.
 2. The Microgateway is Enterprise, up to date, and its analytics arrive in AI Studio.
-3. The agent sends a session ID: its calls are listed under **Coding agents → Coding sessions**.
+3. The agent sends a session ID: its calls are listed under **Agents → Coding sessions**.
 4. AI Studio's log has no `Context ledger: leaving it out of the snapshot`. If it does, the line names the cause. The usual one is that `TYK_AI_SECRET_KEY` is not the one the ledger's key was stored with.
 5. The Microgateway's log has no line that starts with `Context ledger:`. If it can't decrypt the ledger's key, its `ENCRYPTION_KEY` is not the same value as AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`.
 

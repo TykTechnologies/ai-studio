@@ -106,7 +106,7 @@ An [agent](./agent-identity.md) can be a member too. The **Members** tab lists a
 - **Remove** revokes the agent for good. Its App and history stay for reports, and the App no longer counts toward the [license](./license.md). To replace it, add a new agent.
 - Coordinators can add agents on the default allocation. Setting an allocation needs a Lead or `projects` write.
 
-Add the agent's identity bindings on its own page, under **Agents**.
+Add the agent's identity bindings on its own page, under **Agents → Agent identities**.
 
 **Agents awaiting approval.** A [token authentication](./token-authentication.md#auto-provisioning-and-approval) mapping can name a project instead of a template App. An unknown client that matches it joins the project as a pending agent. Its key is off and its tokens are refused until someone approves it. Rejecting it revokes the agent, and that client is not provisioned again.
 

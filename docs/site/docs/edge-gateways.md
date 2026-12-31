@@ -605,7 +605,7 @@ If an edge host is compromised:
 - App keys need no rotation for this: the edge holds only their hashes ([full credential sync](#full-credential-sync-enterprise)), which cannot be turned into keys;
 - in every namespace the edge served, rotate the LLM provider keys and each LLM's resource-signing secrets, tool, datasource, embedder and guardrail provider credentials, and any secrets in plugin configuration;
 - revoke the OAuth access tokens issued to MCP clients in those namespaces;
-- optionally, rotate `AGENT_TRACING_KEY` (keeping the old value as `AGENT_TRACING_KEY_PREVIOUS` until payload retention has passed) if forged links into genuine agent sessions matter to you. Fingerprints and exported `user.id` pseudonyms change at the rotation, so sessions that span it lose cross-gateway correlation.
+- optionally, rotate `AGENT_TRACING_KEY` (keeping the old value as `AGENT_TRACING_KEY_PREVIOUS` until payload retention has passed) if forged links into genuine agent traces matter to you. Fingerprints and exported `user.id` pseudonyms change at the rotation, so sessions that span it lose cross-gateway correlation.
 
 Per-namespace encryption keys, so that one namespace's edges cannot decrypt another namespace's secrets with `MICROGATEWAY_ENCRYPTION_KEY`, are planned separately.
 

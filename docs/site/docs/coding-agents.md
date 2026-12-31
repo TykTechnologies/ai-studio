@@ -34,7 +34,7 @@ An older version is still recognized, but AI Studio doesn't read its session hea
 
 - **OpenCode:** we checked the link between a sub-agent and the session that started it with 1.19.6 and 2.6.6.
 - **OpenCode 1 with Google models can retry without a visible limit.** If Google sends an error inside a stream that had already started, OpenCode 1.19.6 repeats the request at once: 41 requests in about 17 seconds in our test, until the test stopped it. The gateway is not the cause; it also happens without one. A stream that ends in unreadable data has the same effect with every model format. OpenCode 2 waits longer between retries in both cases. We ran each case once.
-- **Claude Code:** compaction and side requests have no turn, even with hint headers.
+- **Claude Code:** compaction and side requests have no turn here, even with hint headers. An [agent trace](./agent-tracing.md#turns-of-claude-code) shows them in the turn that started last before them.
 - **Goose:** the cost of a sub-agent is not included in the session that started it. Goose numbers its sessions per installation and day, so one user with two installations and one App can have two sessions shown as one.
 - **Codex:** a sub-agent's calls carry the turn of the user's prompt that led to them.
 
@@ -88,7 +88,7 @@ The headers need Claude Code 2.1.273 or later, and the one that identifies the t
 
 ## Coding sessions
 
-**Coding agents → Coding sessions** shows what coding agents cost. It needs `analytics` read.
+**Agents → Coding sessions** shows what coding agents cost. It needs `analytics` read.
 
 - **Cost by agent type** adds up all calls in the period that have an agent type.
 - **Cost by repository** adds up the calls that name a [repository](./coding-agent-repository-cost.md), for every App, user and agent.
@@ -96,7 +96,7 @@ The headers need Claude Code 2.1.273 or later, and the one that identifies the t
 
 Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**. One whose agent type its project doesn't expect is marked **Not expected by the project**, and one without an agent type **No agent type**, if the project expects certain types ([Expected agent types](./projects-admin.md#expected-agent-types)).
 
-In the Enterprise Edition, a session also shows [what its context cost, its tool calls and its screening hits](./coding-agent-context-cost.md).
+In the Enterprise Edition, each call links to its step in the [agent trace](./agent-traces-and-coding-sessions.md), if tracing is on. A session also shows [what its context cost, its tool calls and its screening hits](./coding-agent-context-cost.md).
 
 What you see depends on your permissions:
 
@@ -105,6 +105,7 @@ What you see depends on your permissions:
 | `analytics` read | The page: sessions, totals and calls, without their content |
 | `proxy-logs` read | The session ID the client sent, and the filter on it |
 | `proxy-logs` and `apps` read | **View log**, which opens the call in the App's proxy logs |
+| `traces` read (Enterprise) | **Open trace**, for the session and for each call |
 | `agent-types` read | The names of agent types instead of their IDs |
 
 ### Reading the figures
@@ -126,6 +127,7 @@ What you see depends on your permissions:
 | `GET /api/v1/analytics/coding-sessions` | Sessions, with their usage per currency |
 | `GET /api/v1/analytics/coding-sessions/{id}` | One session |
 | `GET /api/v1/analytics/coding-sessions/{id}/calls` | Its calls, without content |
+| `GET /api/v1/analytics/coding-sessions/{id}/traces` | Its [agent traces](./agent-traces-and-coding-sessions.md#api) (Enterprise; also needs `traces` read) |
 
 ```
 GET /api/v1/analytics/coding-sessions?start_date=2026-12-01&end_date=2026-12-31&agent_type_id=claude_code
@@ -153,7 +155,7 @@ You can filter by agent type, agent type source and session ID. Two more filters
 
 ## Agent types
 
-**Coding agents → Agent types** is the catalog of agent types. The `agent-types` permission has read, write and delete. It also covers the budgets of agent types.
+**Agents → Agent types** is the catalog of agent types. The `agent-types` permission has read, write and delete. It also covers the budgets of agent types.
 
 | Status | Meaning | You can change | You can delete |
 |---|---|---|---|

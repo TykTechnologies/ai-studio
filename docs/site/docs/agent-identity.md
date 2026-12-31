@@ -51,7 +51,7 @@ An agent is an App, so it has the same models, tools, data sources, budget and r
 | Status | `active`, `suspended` or `revoked`, or **Awaiting approval** until an administrator [approves](#approve-and-reject) the agent. |
 | Identity bindings | The credentials that resolve to this agent. |
 
-**Agents** in the admin menu lists them all. You can filter by status, agent type and owner, in the Enterprise Edition also by minimum assurance and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
+**Agents → Agent identities** in the admin menu lists them all. You can filter by status, agent type and owner, in the Enterprise Edition also by minimum assurance and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
 
 **Last seen** is the agent's latest model call, or its latest MCP call through a Tyk Gateway, in the last 90 days. Calls to AI Studio's tools and to data sources don't count.
 
@@ -60,7 +60,7 @@ Users see their own agents and their projects' agents under **Agents** in the po
 ### Create an agent
 
 - **In a project (Enterprise):** open the project's **Members** tab and add an agent. It gets the project's assets, and an allocation under the project's budget. See [Agent members](./projects-admin.md#agent-members).
-- **On its own:** open **Agents** and choose **Add agent**. The form is the App form, with an **Owner** (the user responsible for the agent), an **Agent type** and, in the Enterprise Edition, a **Minimum assurance**. It needs `apps` write. AI Studio then opens the agent's page, where you add its [identity bindings](#identity-bindings).
+- **On its own:** open **Agents → Agent identities** and choose **Add agent**. The form is the App form, with an **Owner** (the user responsible for the agent), an **Agent type** and, in the Enterprise Edition, a **Minimum assurance**. It needs `apps` write. AI Studio then opens the agent's page, where you add its [identity bindings](#identity-bindings).
 
 In the API, create an App with `kind` set to `agent`:
 
@@ -171,7 +171,7 @@ In the API, `GET /api/v1/apps/{id}/bindings` returns the levels in each binding'
 
 ### Approve and reject
 
-An agent registered in the portal awaits approval, and so does one an administrator creates, until its key is switched on. The gateways refuse its calls until then. The **Agents** pages, for administrators and in the portal, show it as awaiting approval. The status filter has a value of its own for it, and does not list it under `active` or `suspended`. The one exception is an agent outside a project that was suspended before its approval (see below).
+An agent registered in the portal awaits approval, and so does one an administrator creates, until its key is switched on. The gateways refuse its calls until then. **Agent identities** in the admin menu and **Agents** in the portal show it as awaiting approval. The status filter has a value of its own for it, and does not list it under `active` or `suspended`. The one exception is an agent outside a project that was suspended before its approval (see below).
 
 An administrator decides on the agent's page, which offers **Approve** and **Reject** in place of the actions below. Connected Microgateways accept an approved agent's calls within seconds, without a configuration push.
 

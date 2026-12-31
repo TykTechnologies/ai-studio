@@ -126,6 +126,8 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 |  | Data catalogues | `data-catalogues` | read, write, delete | Owned |  |
 |  | Tool catalogues | `tool-catalogues` | read, write, delete | Owned |  |
 
+**Links between coding sessions and agent traces** need both `analytics` and `traces` read. Together they can show who is behind a pseudonym in a trace, and so can `proxy-logs` and `traces` read: see [Privacy](./agent-traces-and-coding-sessions.md#privacy).
+
 Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history`, `trace-content`, `tool-decisions` and `vendor-usage`; it only reads `users`, `groups`, `metadata`, `traces`, `spend-anomalies`, `policy-packs` and `agent-integrity`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles`, `trace-content`, `tool-decisions` and `vendor-usage`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history`, `exports`, `tool-decisions` and `vendor-usage`. Owner and Administrator have everything.
 
 ## API
