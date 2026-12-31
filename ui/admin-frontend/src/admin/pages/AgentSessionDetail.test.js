@@ -150,6 +150,15 @@ describe("AgentSessionDetail", () => {
     expect(screen.getAllByTestId("timeline-lane")[0].textContent).toBe(want);
   });
 
+  it("says that only the loaded steps are verified when older ones have expired", async () => {
+    const attributes = { "tyk.identity.agent_type.id": "claude_code", "tyk.identity.agent_type.source": "token" };
+    agentTracingService.getSession.mockResolvedValue({ ...detail(), agents: [{ id: "a", name: "claude_code", declared: true }] });
+    agentTracingService.listSpans.mockResolvedValue({ data: spans.slice(1).map((s) => ({ ...s, agent_id: "a", attributes })), next_cursor: null });
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("summary-strip")).toHaveTextContent("claude_code(verified in the loaded steps)");
+  });
+
   it("does not call a coding tool verified when some steps could not be loaded", async () => {
     const attributes = { "tyk.identity.agent_type.id": "claude_code", "tyk.identity.agent_type.source": "token" };
     agentTracingService.getSession.mockResolvedValue({ ...detail(), agents: [{ id: "a", name: "claude_code", declared: true }] });

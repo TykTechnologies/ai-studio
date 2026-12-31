@@ -5,7 +5,8 @@ import { useTheme } from "@mui/material/styles";
 import AgentVerification, { useAgentVerifications } from "./AgentVerification";
 import { useSessionDetail } from "./SessionDetailContext";
 import { KIND_LABELS, durationMs, isProblem, sessionBounds, spanTimes } from "./spanModel";
-import { ZOOM_OPEN_TURNS, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, timelineRowOf, turnRules, turnWindows, viewForSpan, viewForTurn, viewShowing, visibleTimelineRows, zoomView } from "./timelineModel";
+import { laneVerification } from "./agentVerificationModel";
+import { ZOOM_OPEN_TURNS, buildLanes, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, timelineRowOf, turnRules, turnWindows, viewForSpan, viewForTurn, viewShowing, visibleTimelineRows, zoomView } from "./timelineModel";
 import { formatDuration, formatTokens } from "./sessionFilters";
 import useWindowDrag from "./useWindowDrag";
 
@@ -53,6 +54,11 @@ const TimelineView = ({ height = 520 }) => {
   const theme = useTheme();
   const { index, spans: allSpans, detail, selectedId, range, dispatch } = useSessionDetail();
   const verifications = useAgentVerifications();
+  // By all loaded steps, not only those of the selected range.
+  const laneMarks = useMemo(
+    () => new Map(buildLanes(allSpans, detail.agents).map((l) => [l.id, laneVerification(l.name, verifications.get(l.agentId), l.spans)])),
+    [allSpans, detail.agents, verifications],
+  );
   const spans = index.ordered;
   const session = useMemo(() => sessionBounds(detail.session, allSpans), [detail.session, allSpans]);
   // With a time range set on the strip, the range is the axis (Fit shows
@@ -311,7 +317,7 @@ const TimelineView = ({ height = 520 }) => {
           </Typography>
           {r.lane.declared && (
             <Box sx={{ flexShrink: 0, ml: 0.5, display: "flex" }}>
-              <AgentVerification value={verifications.get(r.lane.agentId)} />
+              <AgentVerification value={laneMarks.get(r.lane.id)} />
             </Box>
           )}
         </Box>

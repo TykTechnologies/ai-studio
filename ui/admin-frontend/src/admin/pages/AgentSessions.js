@@ -255,7 +255,7 @@ const AgentSessions = () => {
                 </Typography>
                 {/* The list does not know how a coding tool was established. */}
                 {s.agent_names.some(isToolName) ? (
-                  <Tooltip title="Open the trace to see whether the agent is verified" describeChild>
+                  <Tooltip title="Names come from the client. Open the trace to see which are verified." describeChild>
                     <Typography component="span" variant="caption" color="text.secondary" tabIndex={0}>
                       (declared)
                     </Typography>
