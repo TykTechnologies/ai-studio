@@ -390,6 +390,7 @@ func together(all []toolrule.Decision) toolrule.Decision {
 // have done is in it if that is more than what the enforced ones did.
 func (r *rules) record(e *Event, d toolrule.Decision, now time.Time) *Decision {
 	out := &Decision{ID: randomID(), DecidedAt: now.UTC().Truncate(time.Microsecond), SessionID: e.Session, ToolKind: string(e.Kind),
+		ToolCallID: fitting(e.ToolUse, toolCallPattern), TurnID: fitting(e.Turn, turnPattern),
 		PackID: r.from.PackID, PackVersion: r.from.Version, Gap: d.Gap, call: callKey(e)}
 	if e.Kind == permission.MCP && len(e.Calls) > 0 {
 		out.MCPServer, out.Tool = e.Calls[e.decided].Server, e.Calls[e.decided].Tool
