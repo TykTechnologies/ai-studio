@@ -270,15 +270,17 @@ func TestRemovedBefore_Postgres(t *testing.T) {
 		keep(db, logs, ptr(40)) // another cutoff, as a finished one isn't searched again
 
 		old(t, db, ago(50), 2)
+		old(t, db, ago(47), 1)
 		old(t, db, ago(45), 1)
 		seal(t, s, ago(50))
+		seal(t, s, ago(47))
 		seal(t, s, ago(45))
 		sealedAgo(t, db, time.Hour)
 		assert.Empty(t, removed(), "sealing removes nothing")
-		require.NoError(t, db.Exec("UPDATE usage_daily_state SET records = 2 WHERE records = 1").Error)
+		require.NoError(t, db.Exec("UPDATE usage_daily_state SET records = 2 WHERE day = ?", ago(45)).Error)
 		storeEvent(t, db, logs, ago(50), ago(50))
 		purge(t, s) // the day whose count is wrong keeps its record
-		want := map[models.RetentionDataset]string{chats: ago(49).Format(time.RFC3339), logs: ago(40).Format(time.RFC3339)}
+		want := map[models.RetentionDataset]string{chats: ago(46).Format(time.RFC3339), logs: ago(40).Format(time.RFC3339)}
 		assert.Equal(t, want, removed())
 
 		// A failure, and a longer period, don't bring anything back.

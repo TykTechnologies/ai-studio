@@ -2,6 +2,7 @@ package retention
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -174,6 +175,25 @@ func TestPreview_Limits_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, p.Records)
 		assert.True(t, ago(36).Equal(p.Cutoff))
+
+		// Too slow only for whether some can stay: then the number would say too much.
+		old(t, db, ago(50), 2)
+		seal(t, s, ago(50))
+		s.previewCount, s.previewTime = 1, 2*time.Second
+		asked := false
+		require.NoError(t, db.Callback().Row().Before("*").Register("test:slow", func(tx *gorm.DB) {
+			if slices.Equal(tx.Statement.Selects, []string{"1"}) {
+				asked = true
+				<-tx.Statement.Context.Done()
+				_ = tx.AddError(tx.Statement.Context.Err())
+			}
+		}))
+		p, err = s.Preview(ctx, chats, 36)
+		require.NoError(t, err)
+		assert.True(t, asked)
+		assert.Nil(t, p.Records)
+		assert.False(t, p.More)
+		require.NoError(t, db.Callback().Row().Remove("test:slow"))
 
 		gone, cancel := context.WithCancel(ctx)
 		cancel()
