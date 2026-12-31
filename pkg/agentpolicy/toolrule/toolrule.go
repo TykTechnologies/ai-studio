@@ -16,6 +16,7 @@ package toolrule
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
@@ -146,8 +147,10 @@ type rule struct {
 	kind permission.Kind
 	// text is the pattern of a shell rule, and server and tool of an MCP one.
 	text glob
-	// named is text with the program's name in lower case, nil if it is so already.
-	named  glob
+	// texts are text and, if the program's name in it has quotes, text without them.
+	// named are text where the case of the name doesn't matter. See anyCase.
+	texts, named []glob
+
 	server string
 	tool   glob
 	// agentServer and agentTool are the same as an agent spells them.
@@ -168,9 +171,9 @@ func NewSet(rules []Rule) (*Set, error) {
 		switch p.Kind {
 		case permission.Shell:
 			out.text = newGlob(p.Pattern)
-			name, _, _ := strings.Cut(p.Pattern, " ")
-			if lower := strings.ToLower(name); lower != name {
-				out.named = newGlob(lower + p.Pattern[len(name):])
+			out.texts, out.named = []glob{out.text}, anyCase(p.Pattern)
+			if name, rest, quoted := splitName(p.Pattern); quoted {
+				out.texts = append(out.texts, newGlob(name+rest))
 			}
 		case permission.MCP:
 			out.server, out.tool = p.Server, newGlob(p.Tool)
@@ -193,6 +196,87 @@ func NewSet(rules []Rule) (*Set, error) {
 		}
 	}
 	return s, nil
+}
+
+// executable is a path of a program with its ending, which can have blanks in it.
+var executable = regexp.MustCompile(`(?i)^[^"'*]*?[/\\][^"'*]*?\.(?:exe|cmd|bat|com|ps1)(?: |$)`)
+
+// splitName splits a pattern after the name of its program. The name is without its
+// quotes, and quoted if it has any: the line can have others, or none. One that
+// starts anywhere or can be any program stays as it is.
+func splitName(pattern string) (name, rest string, quoted bool) {
+	quote := rune(-1)
+	skip := false
+	for i, b := range pattern {
+		switch {
+		case skip:
+			name, skip = name+string(b), false
+		case b == quote:
+			quote = -1
+		case quote != -1:
+			name += string(b)
+		case b == '"' || b == '\'':
+			if strings.HasPrefix(name, "*") {
+				return "", pattern, false
+			}
+			quote, quoted = b, true
+		case (b == '\\' || b == '`') && strings.HasPrefix(pattern[i+1:], " "):
+			quoted, skip = true, true
+		case b == ' ':
+			return name, pattern[i:], quoted && strings.Trim(name, "*") != ""
+		default:
+			name += string(b)
+		}
+	}
+	return name, "", quoted && quote == -1 && strings.Trim(name, "*") != ""
+}
+
+// anyCase are the patterns for a system or shell that ignores the case of a
+// program's name: they have that name as line.names does, in lower case, and a path
+// with slashes. Windows runs a program with and without .exe, but without it a name that
+// starts anywhere could be any word. The end of a path with blanks but without quotes
+// can be in several places.
+func anyCase(pattern string) []glob {
+	var out []glob
+	add := func(name, rest string) {
+		lower := strings.ToLower(name)
+		if strings.ContainsAny(name, `/\`) {
+			lower = strings.ReplaceAll(lower, `\`, "/")
+		}
+		names := []string{lower}
+		if exe := strings.TrimRight(lower, "*"); strings.HasSuffix(exe, ".exe") && !strings.HasPrefix(exe, "*") {
+			names = append(names, strings.TrimSuffix(exe, ".exe"))
+			if exe != lower {
+				names = append(names, names[1]+" *") // not another name that starts the same
+			}
+		}
+		for _, name := range names {
+			if g := newGlob(name + rest); name+rest != pattern && !slices.ContainsFunc(out, func(o glob) bool { return slices.Equal(o, g) }) {
+				out = append(out, g)
+			}
+		}
+	}
+	if name, rest, quoted := splitName(pattern); quoted {
+		add(name, rest)
+		return out
+	}
+	name, _, _ := strings.Cut(pattern, " ")
+	add(name, pattern[len(name):])
+	if !strings.ContainsAny(name, `/\`) {
+		return out
+	}
+	if end := strings.TrimSuffix(executable.FindString(pattern), " "); end != "" {
+		add(end, pattern[len(end):])
+	}
+	for { // the words after it that have a separator
+		next, _, _ := strings.Cut(strings.TrimPrefix(pattern[len(name):], " "), " ")
+		if !strings.ContainsAny(next, `/\`) {
+			break
+		}
+		name = pattern[:len(name)+1+len(next)]
+	}
+	add(name, pattern[len(name):])
+	return out
 }
 
 // Evaluate decides about one call. Deny beats ask, and ask beats allow; of

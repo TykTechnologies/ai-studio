@@ -365,6 +365,21 @@ func TestEvaluate_CaseOfNames(t *testing.T) {
 		{"Remove-Item X*", "remove-item x", "", "windows/ windows/powershell linux/powershell linux/posix"},
 		{"Other *", `C:\a\other.exe x`, "windows/ windows/powershell", ""},
 		{"other *", `C:\a\Other.exe x`, "windows/ windows/powershell", ""},
+		// A path, also one with blanks or in quotes.
+		{`C:\Tools\Zapp.exe push*`, `c:\tools\ZAPP.EXE push x`, "windows/ windows/powershell", ""},
+		{`C:\Tools\Zapp.exe push*`, `C:\Tools\Zapp.exe push x`, "windows/ windows/powershell", ""},
+		{`C:\Tools\Zapp.exe push*`, `C:/tools/zapp.exe push x`, "windows/ windows/powershell windows/posix", ""},
+		{`C:\Tools\Zapp.exe push*`, `C:\Tools\Zapp.exe Push x`, "", "windows/ windows/powershell"},
+		{`"C:\My Files\Zapp.exe" push*`, `& "c:\my files\zapp.EXE" push x`, "windows/powershell", ""},
+		{`"C:\My Files\Zapp.exe" push*`, `"c:\my files\zapp.EXE" push x`, "windows/ windows/posix", ""},
+		{`C:\My Files\Zapp.exe push*`, `"c:\my files\zapp.EXE" push x`, "windows/ windows/posix", ""},
+		{`C:\My Files\Zapp push*`, `"c:\my files\zapp" push x`, "windows/ windows/posix", ""},
+		{`C:\Tools\Zapp.exe C:/A*`, `c:\tools\zapp.exe C:/A/b`, "windows/ windows/powershell", ""},
+		{"/usr/local/bin/Zapp x*", "/USR/local/bin/zapp x", "darwin/ darwin/posix linux/powershell", "linux/posix"},
+		// A shell in the line that ignores the case.
+		{"Remove-Item*", "pwsh -c 'remove-item x'", "linux/posix darwin/posix windows/posix", ""},
+		{"Remove-Item*", "cd a && powershell -Command remove-item x", "linux/posix windows/posix", ""},
+		{"Zapp*", `cmd /c "zapp x"`, "linux/posix windows/posix", ""},
 	} {
 		deny, allow := rules(t, "deny shell:"+tc.rule), rules(t, "allow shell:"+tc.rule)
 		for want, where := range map[Outcome]string{Deny: tc.denied, "": tc.not} {
@@ -377,6 +392,70 @@ func TestEvaluate_CaseOfNames(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The quotes around a program's path in a rule and in a line don't have to be the
+// same. See also TestEvaluate_CaseOfNames.
+func TestEvaluate_QuotedPrograms(t *testing.T) {
+	unix, windows := "linux/posix linux/ linux/powershell darwin/posix darwin/", "windows/ windows/powershell"
+	for _, tc := range []struct {
+		at          string
+		rules, line []string
+	}{
+		{unix, []string{`/opt/bin/Zapp`, `"/opt/bin/Zapp"`, `'/opt/bin/Zapp'`, `/opt/"bin"/Zapp`},
+			[]string{`/opt/bin/Zapp`, `"/opt/bin/Zapp"`, `'/opt/bin/Zapp'`, `/opt/"bin"/Zapp`, `/opt/bin/Z'app'`}},
+		{unix + " " + windows + " windows/posix", []string{`Zapp`, `"Zapp"`, `'Zapp'`, `Z"app"`}, []string{`Zapp`, `"Zapp"`, `'Zapp'`, `Z'app'`}},
+		{"linux/posix darwin/posix", []string{`/My Files/Zapp`, `"/My Files/Zapp"`, `'/My Files/Zapp'`, `/"My Files"/Zapp`, `/My\ Files/Zapp`},
+			[]string{`"/My Files/Zapp"`, `'/My Files/Zapp'`, `/"My Files"/Zapp`, `/My\ Files/Zapp`}},
+		{windows + " windows/posix", []string{`C:\Tools\Zapp.exe`, `"C:\Tools\Zapp.exe"`, `'C:\Tools\Zapp.exe'`, `C:\"Tools"\Zapp.exe`, `C:\Tools\Zapp`, `"C:\Tools\Zapp"`},
+			[]string{`"C:\Tools\Zapp.exe"`, `"C:/tools/zapp"`, `C:/Tools/"Zapp.exe"`, `C:/Tools/Zapp`}},
+		{windows, []string{`C:\Tools\Zapp.exe`, `"C:\Tools\Zapp.exe"`, `C:\Tools\Zapp`, `"C:\Tools\Zapp"`},
+			[]string{`C:\Tools\Zapp.exe`, `C:\Tools\zapp`, `C:\"Tools"\Zapp.exe`}},
+		{"windows/ windows/posix", []string{`C:\My Files\Zapp.exe`, `"C:\My Files\Zapp.exe"`, `C:\"My Files"\Zapp.exe`, `"C:\My Files\Zapp"`},
+			[]string{`"C:\My Files\Zapp.exe"`, `"C:\My Files\Zapp"`, `C:/"My Files"/zapp.exe`}},
+	} {
+		for _, rule := range tc.rules {
+			deny, allow, any := rules(t, "deny shell:"+rule+" push*"), rules(t, "allow shell:"+rule+" push*"), rules(t, "deny shell:"+rule+"*")
+			for _, name := range tc.line {
+				for _, at := range strings.Fields(tc.at) {
+					os, shell, _ := strings.Cut(at, "/")
+					line := name + " push x"
+					if shell == "powershell" {
+						line = "& " + line
+					}
+					call := Call{Kind: permission.Shell, Command: line, OS: os, Shell: Shell(shell)}
+					assert.Equal(t, Deny, deny.Evaluate(call).Outcome, "%s: %q at %s", rule, line, at)
+					assert.Equal(t, Deny, any.Evaluate(call).Outcome, "%s*: %q at %s", rule, line, at)
+					if name != rule {
+						assert.Empty(t, allow.Evaluate(call).Outcome, "an allow rule needs the line as written: %s: %q at %s", rule, line, at)
+					}
+					if at == "linux/posix" {
+						call.Command = strings.Replace(strings.Replace(line, "Z", "z", 1), "app", "APP", 1)
+						assert.Empty(t, deny.Evaluate(call).Outcome, "case counts: %s: %q", rule, call.Command)
+					}
+					call.Command = strings.Replace(line, "push", "pull", 1)
+					assert.Empty(t, deny.Evaluate(call).Outcome, "%s: %q at %s", rule, call.Command, at)
+				}
+			}
+		}
+	}
+	// Quotes elsewhere are part of the rule, and .exe is no wildcard.
+	windowsCall := func(line string) Call { return Call{Kind: permission.Shell, Command: line, OS: "windows"} }
+	assert.Equal(t, Deny, rules(t, `deny shell:"C:\Größe\Zapp.exe" *`).Evaluate(windowsCall(`C:/Größe/zapp x`)).Outcome)
+	assert.Equal(t, Deny, rules(t, `deny shell:Zapp.exe*`).Evaluate(windowsCall(`ZAPP x`)).Outcome)
+	assert.Empty(t, rules(t, `deny shell:C:\Tools\Zapp.exe*`, `deny shell:Zapp.exe*`).Evaluate(windowsCall(`C:/Tools/Zapper x`)).Outcome)
+	for _, rule := range []string{`*.exe`, `*.exe *`, `*.exe*`, `"*.exe" *`, `*-*.exe*`, `*\*.exe *`} {
+		for _, os := range []string{"windows", "darwin", "linux"} {
+			for _, line := range []string{"ls", "ls -l", "git status", "ls a/b c", "git a-b c"} {
+				assert.Empty(t, rules(t, "deny shell:"+rule).Evaluate(Call{Kind: permission.Shell, Command: line, OS: os}).Outcome, "%s: %s on %s", rule, line, os)
+			}
+		}
+	}
+	assert.Equal(t, Deny, rules(t, `deny shell:*.exe *`).Evaluate(windowsCall(`zapp.exe x`)).Outcome)
+	assert.Equal(t, Deny, rules(t, `deny shell:C:\Temp\*.exe *`).Evaluate(windowsCall(`C:/temp/zapp x`)).Outcome)
+	for rule, line := range map[string]string{`*"zapp"*`: "echo zapp", `echo "zapp"*`: "echo zapp", `"zapp`: "zapp", `"*" x`: "zapp x", `"*"*`: "zapp x", `/opt/"Zapp" *`: "/opt/zapp x"} {
+		assert.Empty(t, rules(t, "deny shell:"+rule).Evaluate(Call{Kind: permission.Shell, Command: line, OS: "linux", Shell: POSIX}).Outcome, rule)
 	}
 }
 

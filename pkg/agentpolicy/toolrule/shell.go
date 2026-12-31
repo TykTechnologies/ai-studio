@@ -25,7 +25,8 @@ type line struct {
 	foreign bool
 	// powershell: the text is read as PowerShell does.
 	powershell bool
-	// anyCase: the names of programs can be written in any case.
+	// anyCase: the names of programs can be written in any case. That is also so on
+	// Linux if the shell isn't known, since PowerShell ignores it for its own commands.
 	anyCase bool
 	// commands are the simple commands anywhere in it, as each shell reads it.
 	commands []simple
@@ -232,9 +233,9 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	if !ok || !l.left.take(0) {
 		return false, workLimit
 	}
-	texts := []glob{r.text}
-	if l.anyCase && r.named != nil {
-		texts = append(texts, r.named)
+	texts := r.texts
+	if l.anyCase {
+		texts = slices.Concat(texts, r.named)
 	}
 	matches := func(s string) bool {
 		return slices.ContainsFunc(texts, func(g glob) bool {
@@ -242,17 +243,17 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 			return match
 		})
 	}
-	commands := slices.Concat(l.commands, l.joined)
-	if slices.ContainsFunc(commands, func(c simple) bool {
-		return slices.ContainsFunc(c.forms, matches)
-	}) || slices.ContainsFunc(l.fragments, matches) {
+	matched := func(c simple) bool { return slices.ContainsFunc(c.forms, matches) }
+	if slices.ContainsFunc(l.commands, matched) || slices.ContainsFunc(l.joined, matched) || slices.ContainsFunc(l.fragments, matches) {
 		return true, 0
 	}
 	why = l.missing
-	for _, c := range commands {
-		for _, h := range c.open {
-			if l.left.take(1) && slices.ContainsFunc(texts, func(g glob) bool { return g.canStart(h.start) }) {
-				why |= h.why
+	for _, commands := range [][]simple{l.commands, l.joined} {
+		for i := range commands {
+			for _, h := range commands[i].open {
+				if l.left.take(1) && slices.ContainsFunc(texts, func(g glob) bool { return g.canStart(h.start) }) {
+					why |= h.why
+				}
 			}
 		}
 	}
@@ -304,7 +305,9 @@ func (l *line) parse(src string, depth int) {
 	l.plain = l.plain && plain(src, l.null)
 	numbers := l.evaluated.numbers
 	defer func() { l.evaluated.numbers = numbers }()
-	l.evaluated.numbers = given(src)
+	if !l.powershell { // which has other variables
+		l.evaluated.numbers = given(src)
+	}
 	var p *splitter
 	if l.powershell {
 		p = splitPowerShell(src, l.null, depth, l.left)

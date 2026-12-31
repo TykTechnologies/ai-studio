@@ -234,6 +234,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 
 // script reads a text that a shell in the line runs, as that shell does.
 func (l *line) script(shell, text string, depth int) {
+	l.anyCase = l.anyCase || shell == "cmd" || has("powershell pwsh invoke-expression", shell)
 	powershell, foreign, os, null := l.powershell, l.foreign, l.os, l.null
 	defer func() { l.powershell, l.foreign, l.os, l.null = powershell, foreign, os, null }()
 	switch {
@@ -330,13 +331,26 @@ func started(name string, args []word) string {
 
 // program is the name that the tables have for a program.
 func (l *line) program(name string) string {
-	return l.names(name)[0]
+	return l.baseNames(name)[0]
 }
 
 // names are the names of a program that rules can have: the one in the tables,
 // and as written if it is another. Both are without the directory, and in the
-// case that rules have where the system ignores it.
+// case that rules have where the system ignores it. There, a path is one more,
+// on Windows also without .exe. See anyCase.
 func (l *line) names(name string) []string {
+	out := l.baseNames(name)
+	if l.anyCase && strings.ContainsAny(name, `/\`) {
+		path := strings.ToLower(strings.ReplaceAll(name, `\`, "/"))
+		out = append(out, path)
+		if short := strings.TrimSuffix(path, ".exe"); l.os == "windows" && short != path {
+			out = append(out, short)
+		}
+	}
+	return out
+}
+
+func (l *line) baseNames(name string) []string {
 	if l.os == "windows" || l.powershell {
 		name = strings.ReplaceAll(name, `\`, "/")
 	}

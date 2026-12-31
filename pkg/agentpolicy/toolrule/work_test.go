@@ -73,6 +73,7 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 		"many parts":               {shellRules, shell(strings.Repeat("${a:b", 19_000))},
 		"many escapes":             {shellRules, shell(strings.Repeat(`\$`, 49_000))},
 		"many lines":               {shellRules, shell(strings.Repeat("a <b\n", 19_000))},
+		"many commands for cmd":    {shellRules, shell("a;b;" + strings.Repeat("&&a", 32_000))},
 		"many blanks":              {shellRules, shell(strings.Repeat("(", 300) + strings.Repeat(" ", 99_000))},
 		"many texts for cmd":       {shellRules, shell(strings.Repeat("cmd /c \"a b\"; ", 6_000))},
 		"many numbers":             {shellRules, shell(strings.Repeat("a=$a;", 9_000) + strings.Repeat("read -a1;", 5_000) + "echo " + strings.Repeat("$((a)) ", 700))},

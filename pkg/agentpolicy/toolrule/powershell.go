@@ -178,6 +178,7 @@ func (p *powershell) list(end byte) {
 			p.pos += len(merged.FindString(rest))
 			c.end = p.pos
 		case redirected.MatchString(rest):
+			joined := p.pos > 0 && p.src[p.pos-1] == '&' // &> of a POSIX shell; see psQuiet
 			p.pos += len(redirected.FindString(rest))
 			for n := p.blank(); n > 0; n = p.blank() {
 				p.pos += n
@@ -186,7 +187,7 @@ func (p *powershell) list(end byte) {
 				writes := !strings.EqualFold(w.text, "$null")
 				c.writes = c.writes || writes
 				// Without a command before it, it can empty a file.
-				p.bad = p.bad || writes && w.text != "/dev/null" && len(c.words) == 0
+				p.bad = p.bad || writes && len(c.words) == 0 && (w.text != "/dev/null" || !joined)
 			}
 			if len(c.words) > 0 {
 				c.end = p.pos

@@ -285,6 +285,9 @@ func TestEvaluate_NullDevice(t *testing.T) {
 	}
 	for os, gap := range map[string]string{"linux": "", "windows": NotUnderstood} {
 		assert.Equal(t, Decision{Gap: gap}, rules(t, "deny shell:other *").Evaluate(Call{Kind: permission.Shell, Command: "ls; >/dev/null", OS: os}), os)
+		for _, command := range []string{"ls; >/dev/null", ">/dev/null"} {
+			assert.Equal(t, Decision{Gap: gap}, rules(t, "deny shell:other *").Evaluate(Call{Kind: permission.Shell, Command: command, OS: os, Shell: PowerShell}), "%q in PowerShell on %s", command, os)
+		}
 	}
 }
 
