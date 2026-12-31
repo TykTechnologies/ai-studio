@@ -22,7 +22,7 @@ const LookupFailed = () => (
 
 const Sessions = ({ sessionId }) => {
   const catalog = useAgentTypeCatalog();
-  const [list, setList] = useState({ data: [], total_count: 0 });
+  const [list, setList] = useState({ data: [], meta: { total_count: 0 } });
   const [failed, setFailed] = useState(false);
   const [anchor, setAnchor] = useState(null);
 
@@ -38,7 +38,7 @@ const Sessions = ({ sessionId }) => {
   }, [sessionId]);
 
   if (failed) return <LookupFailed />;
-  const { data, total_count: total } = list;
+  const { data, meta } = list;
   if (data.length === 0) return null;
   if (data.length === 1) {
     return (
@@ -57,7 +57,7 @@ const Sessions = ({ sessionId }) => {
         aria-expanded={Boolean(anchor)}
         aria-controls={anchor ? MENU_ID : undefined}
       >
-        Open coding session ({total})
+        Open coding session ({meta.total_count})
       </Button>
       <Menu
         id={MENU_ID}
@@ -72,7 +72,7 @@ const Sessions = ({ sessionId }) => {
           </MenuItem>
         ))}
       </Menu>
-      {total > data.length && (
+      {meta.total_count > data.length && (
         <Typography variant="caption" color="text.secondary">
           Only the latest {data.length} are listed.
         </Typography>

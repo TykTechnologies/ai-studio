@@ -41,7 +41,7 @@ beforeEach(() => {
 
 describe("Open coding session in the trace header", () => {
   const session = (over = {}) => ({ id: 5, parent_id: null, app_id: appId, agent_type: "claude_code", started_at: "2026-12-22T10:00:00Z", calls: 3, first_call_id: 11, ...over });
-  const answer = (data, total = data.length) => agentTracingService.codingSessions.mockResolvedValue({ data, total_count: total });
+  const answer = (data, total = data.length) => agentTracingService.codingSessions.mockResolvedValue({ data, meta: { total_count: total } });
 
   it("links to the only one", async () => {
     answer([session()]);
