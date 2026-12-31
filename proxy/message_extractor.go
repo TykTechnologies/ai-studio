@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,11 +14,71 @@ import (
 
 // MessageExtractor converts vendor-specific request formats to langchaingo MessageContent
 type MessageExtractor interface {
-	// ExtractMessages parses the request body and returns normalized messages
+	// ExtractMessages parses the request body and returns normalized messages.
+	// The error is errUnreadableMessages when the body carries messages that
+	// can't be read; any other error means it is not a request of this format.
 	ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error)
 
 	// VendorName returns the vendor this extractor handles
 	VendorName() string
+}
+
+// errUnreadableMessages is the error for a request that does carry messages,
+// but in a shape its extractor can't read. Request filters must not run on
+// such a request as if it had none: a script reading input.messages would let
+// it through unseen.
+var errUnreadableMessages = errors.New("the messages can't be read")
+
+// decodeMessages decodes a JSON body into T, a struct of only the fields that
+// hold the messages, so the type of any other field does not matter. The error
+// is errUnreadableMessages when one of T's fields has an unexpected type, and
+// another error when the body is not a JSON object.
+func decodeMessages[T any](body []byte) (T, error) {
+	var v, again T
+	err := json.Unmarshal(body, &v)
+	var typeErr *json.UnmarshalTypeError
+	if !errors.As(err, &typeErr) || !bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("{")) {
+		return v, err
+	}
+	// A number no float64 holds (1e999), in a field nobody reads, is such an
+	// error too: decode again without converting numbers.
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	err = dec.Decode(&again)
+	if errors.As(err, &typeErr) {
+		return again, fmt.Errorf("%w: %s has an unexpected type", errUnreadableMessages, typeErr.Field)
+	}
+	return again, err
+}
+
+// checkContent says what is wrong with an OpenAI or Anthropic content that
+// holds something the extractors would pass over without knowing what it is:
+// it must be a string or a list of typed parts, and a text part's text a
+// string. Parts of other types are fine.
+func checkContent(content any) error {
+	switch v := content.(type) {
+	case nil, string:
+		return nil
+	case []any:
+		for i, p := range v {
+			if p == nil {
+				continue
+			}
+			part, _ := p.(map[string]any)
+			typ, ok := part["type"].(string)
+			if !ok {
+				return fmt.Errorf("[%d] is not a content part with a type", i)
+			}
+			if typ != "text" || part["text"] == nil {
+				continue
+			}
+			if _, ok := part["text"].(string); !ok {
+				return fmt.Errorf("[%d].text is not a string", i)
+			}
+		}
+		return nil
+	}
+	return errors.New(" is neither a string nor a list")
 }
 
 // MessageExtractorRegistry manages extractors for different vendors
@@ -74,11 +136,25 @@ func (e *OpenAIMessageExtractor) VendorName() string {
 	return "openai"
 }
 
-// ExtractMessages wraps the existing ChatCompletionRequest.GetMessages() method
+// ExtractMessages wraps the existing ChatCompletionRequest.GetMessages()
+// method, on a request holding only what that method reads.
 func (e *OpenAIMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
-	req := &ChatCompletionRequest{}
-	if err := json.Unmarshal(body, req); err != nil {
+	type request struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content any    `json:"content"`
+		} `json:"messages"`
+	}
+	in, err := decodeMessages[request](body)
+	if err != nil {
 		return nil, fmt.Errorf("invalid OpenAI request: %w", err)
+	}
+	req := &ChatCompletionRequest{Messages: make([]Message, len(in.Messages))}
+	for i, m := range in.Messages {
+		if err := checkContent(m.Content); err != nil {
+			return nil, fmt.Errorf("invalid OpenAI request: %w: messages[%d].content%v", errUnreadableMessages, i, err)
+		}
+		req.Messages[i] = Message{Role: m.Role, Content: m.Content}
 	}
 	// Reuse existing GetMessages() from translator_models.go
 	return req.GetMessages(), nil
@@ -94,7 +170,7 @@ func (e *AnthropicMessageExtractor) VendorName() string {
 
 // ExtractMessages parses Anthropic's format (separate system field + messages array)
 func (e *AnthropicMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
-	var req struct {
+	type request struct {
 		System   interface{} `json:"system"` // string or array of content blocks
 		Messages []struct {
 			Role    string      `json:"role"`
@@ -102,8 +178,12 @@ func (e *AnthropicMessageExtractor) ExtractMessages(r *http.Request, body []byte
 		} `json:"messages"`
 	}
 
-	if err := json.Unmarshal(body, &req); err != nil {
+	req, err := decodeMessages[request](body)
+	if err != nil {
 		return nil, fmt.Errorf("invalid Anthropic request: %w", err)
+	}
+	if err := checkContent(req.System); err != nil {
+		return nil, fmt.Errorf("invalid Anthropic request: %w: system%v", errUnreadableMessages, err)
 	}
 
 	messages := []llms.MessageContent{}
@@ -120,7 +200,10 @@ func (e *AnthropicMessageExtractor) ExtractMessages(r *http.Request, body []byte
 	}
 
 	// Convert messages array
-	for _, msg := range req.Messages {
+	for i, msg := range req.Messages {
+		if err := checkContent(msg.Content); err != nil {
+			return nil, fmt.Errorf("invalid Anthropic request: %w: messages[%d].content%v", errUnreadableMessages, i, err)
+		}
 		content := e.extractContent(msg.Content)
 		role := e.convertRole(msg.Role)
 
@@ -175,23 +258,67 @@ func (e *GoogleAIMessageExtractor) VendorName() string {
 	return "google_ai"
 }
 
+// googleList is a list in a Google request. Google also accepts a single
+// object in its place, and its own examples send one.
+type googleList[T any] []T
+
+func (l *googleList[T]) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '{' {
+		*l = make([]T, 1)
+		return json.Unmarshal(b, &(*l)[0])
+	}
+	return json.Unmarshal(b, (*[]T)(l))
+}
+
+type (
+	googlePart struct {
+		Text string `json:"text"`
+	}
+	googleContent struct {
+		Role  string       `json:"role"` // "user" or "model"
+		Parts []googlePart `json:"parts"`
+	}
+	googleRequest struct {
+		SystemInstruction struct {
+			Parts []googlePart `json:"parts"`
+		} `json:"systemInstruction"`
+		Contents []googleContent `json:"contents"`
+	}
+)
+
+// decodeGoogleMessages decodes a request with lists and, only if that fails,
+// with single objects in their place: googleList costs several more passes
+// over the body.
+func decodeGoogleMessages(body []byte) (googleRequest, error) {
+	req, err := decodeMessages[googleRequest](body)
+	if !errors.Is(err, errUnreadableMessages) {
+		return req, err
+	}
+	type request struct {
+		SystemInstruction struct {
+			Parts googleList[googlePart] `json:"parts"`
+		} `json:"systemInstruction"`
+		Contents googleList[struct {
+			Role  string                 `json:"role"`
+			Parts googleList[googlePart] `json:"parts"`
+		}] `json:"contents"`
+	}
+	in, err := decodeMessages[request](body)
+	if err != nil {
+		return googleRequest{}, err
+	}
+	req = googleRequest{}
+	req.SystemInstruction.Parts = in.SystemInstruction.Parts
+	for _, c := range in.Contents {
+		req.Contents = append(req.Contents, googleContent{Role: c.Role, Parts: c.Parts})
+	}
+	return req, nil
+}
+
 // ExtractMessages parses Google AI's contents/parts structure
 func (e *GoogleAIMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
-	var req struct {
-		SystemInstruction struct {
-			Parts []struct {
-				Text string `json:"text"`
-			} `json:"parts"`
-		} `json:"systemInstruction"`
-		Contents []struct {
-			Role  string `json:"role"` // "user" or "model"
-			Parts []struct {
-				Text string `json:"text"`
-			} `json:"parts"`
-		} `json:"contents"`
-	}
-
-	if err := json.Unmarshal(body, &req); err != nil {
+	req, err := decodeGoogleMessages(body)
+	if err != nil {
 		return nil, fmt.Errorf("invalid Google AI request: %w", err)
 	}
 
