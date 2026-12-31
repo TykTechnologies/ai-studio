@@ -136,10 +136,11 @@ func TestPass_WrongClockAtStart_Postgres(t *testing.T) {
 	})
 }
 
-// lookedLate is a Studio that starts with a clock that is 30 days ahead, so the
-// newest record looks 30 days old and one of 20 days looks 50 days old. The clocks
-// can't be moved here, so the records are. It catches up with the real time after
-// it has run for uptime, which only its last pass may delete at.
+// lookedLate stands for a Studio whose clock, and the database's, are 30 days
+// ahead. They can't be moved here, so the records are older instead: the newest is
+// 30 days old, and one of 50 days stands for one that is really 20 days old. The
+// clock of s starts behind by uptime, as run moves it: once s has run that long, it
+// agrees with the database's, which a pass on Postgres needs.
 func lookedLate(t *testing.T, db *gorm.DB, uptime time.Duration) (s *Service, c *testClock, left func() int64) {
 	t.Helper()
 	purger(t, db, nil)
