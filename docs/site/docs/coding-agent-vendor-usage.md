@@ -4,7 +4,7 @@ A coding agent that isn't pointed at AI Studio doesn't show up in its analytics.
 
 This is an Enterprise feature.
 
-**What the figures are for:** [Developer Costs](./coding-agent-developer-costs.md) shows them for each person and team, beside the calls through your gateways. The page **Vendor usage** shows only the connectors, how far each has imported and why one failed.
+**What the figures are for:** [Developer Costs](./coding-agent-developer-costs.md) shows them for each person and team, beside the calls through your gateways. On the page **Vendor usage** you manage the connectors, seat prices and the users of GitHub Copilot. It shows how far each connector has imported and why one failed, but no figures.
 
 > **It is the vendor's report, not a measurement.** AI Studio can't check it, and each vendor leaves something out. See [What each vendor reports](#what-each-vendor-reports).
 
@@ -67,13 +67,14 @@ The import starts within a minute or two, with the last 30 days. The key is stor
 
 ### GitHub Copilot
 
-> **Not yet compared with real Copilot use.** The figures follow GitHub's documentation and recorded answers. Click **Test**, and compare the first weeks with GitHub's own numbers.
+> **Not yet compared with real Copilot use.** This connector was made from GitHub's documentation and recorded answers. Click **Test**, and compare the first weeks with GitHub's own numbers.
 
 - **Key:** a personal access token that may read the organization's Copilot metrics: a fine-grained one (`github_pat_…`) or a classic one (`ghp_…`). The organization must also allow Copilot usage metrics in its policies.
 - **Imported:** requests, tokens and AI credits per user, for all of Copilot's clients together. Credits are GitHub's own unit, not money.
 - **Money only if you turn it on.** The setting **Also read what GitHub bills** needs a token with more rights. See [Developer Costs](./coding-agent-developer-costs.md#github-copilot).
 - **GitHub reports user names, not email addresses.** [Say who they are](#say-who-the-users-of-github-copilot-are), or their use belongs to no AI Studio user.
 - **Only organizations on github.com,** not on GHE.com or GitHub Enterprise Server.
+- **If GitHub's report host has an outage,** GitHub can send downloads to `*.blob.core.windows.net` instead. If you don't allow that host, the import fails, keeps what it has and tries again every hour. You can allow it, but it covers all of Azure's storage, not only GitHub's.
 
 ### Grok Build
 
