@@ -1,22 +1,29 @@
 import React from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
+import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import testTheme from "../../utils/testTheme";
 import { SessionDetailProvider } from "./SessionDetailContext";
 import SpanDrawer from "./SpanDrawer";
+import { usePermissions } from "../../context/PermissionsContext";
 import agentTracingService from "../../services/agentTracingService";
 import { detail, ids, spans } from "./testFixture";
 
 jest.mock("../../services/agentTracingService");
+jest.mock("../../context/PermissionsContext", () => ({ usePermissions: jest.fn() }));
+
+beforeEach(() => usePermissions.mockReturnValue({ can: () => false }));
 
 const renderDrawer = () =>
   render(
-    <ThemeProvider theme={testTheme}>
-      <SessionDetailProvider detail={detail()} spans={spans} resources={[]} initialState={{ drawerSpanId: ids.llm1 }}>
-        <SpanDrawer />
-      </SessionDetailProvider>
-    </ThemeProvider>,
+    <MemoryRouter>
+      <ThemeProvider theme={testTheme}>
+        <SessionDetailProvider detail={detail()} spans={spans} resources={[]} initialState={{ drawerSpanId: ids.llm1 }}>
+          <SpanDrawer />
+        </SessionDetailProvider>
+      </ThemeProvider>
+    </MemoryRouter>,
   );
 
 const rowValue = async (label) => {
@@ -71,5 +78,42 @@ describe("SpanDrawer identity rows", () => {
     expect(await screen.findByText("Kind")).toBeInTheDocument();
     expect(screen.queryByText("On behalf of")).not.toBeInTheDocument();
     expect(screen.queryByText("Acting agent")).not.toBeInTheDocument();
+  });
+});
+
+// TAS-138: a model call carries the gateway's request id, which leads to its
+// proxy log.
+describe("SpanDrawer request log row", () => {
+  const REQ = "tyai_0123456789abcdef0123456789abcdef";
+  const read = (attributes) =>
+    agentTracingService.getSpan.mockResolvedValue({ span: { ...spans[0], attributes }, events: [], resources: [] });
+
+  it("shows the request id and links to the call's log", async () => {
+    usePermissions.mockReturnValue({ can: (p) => p === "proxy-logs:read" || p === "apps:read" });
+    read({ "tyk.request.id": REQ });
+    renderDrawer();
+    const cell = await rowValue("Request log");
+    expect(cell).toHaveTextContent(REQ);
+    expect(within(cell).getByRole("link", { name: "View log" })).toHaveAttribute(
+      "href",
+      `/admin/apps/7?log_search=${REQ}&logs_from=2026-10-20T09%3A00%3A00.000Z&logs_to=2026-10-20T11%3A00%3A00.000Z`,
+    );
+  });
+
+  it.each([["proxy-logs:read"], ["apps:read"]])("shows no link to a viewer without %s", async (missing) => {
+    usePermissions.mockReturnValue({ can: (p) => p !== missing });
+    read({ "tyk.request.id": REQ });
+    renderDrawer();
+    const cell = await rowValue("Request log");
+    expect(cell).toHaveTextContent(REQ);
+    expect(within(cell).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it.each([[{}], [{ "tyk.request.id": "<b>x</b>" }]])("leaves the row out without a gateway request id (%j)", async (attributes) => {
+    read(attributes);
+    renderDrawer();
+    await waitFor(() => expect(agentTracingService.getSpan).toHaveBeenCalled());
+    expect(await screen.findByText("Kind")).toBeInTheDocument();
+    expect(screen.queryByText("Request log")).not.toBeInTheDocument();
   });
 });

@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,6 +51,19 @@ func TestRecordPolicyBlockAndDetailBound(t *testing.T) {
 		assert.Equal(t, agenttrace.StatusError, ev.Status)
 		assert.Equal(t, "policy_budget", ev.ErrorType)
 	})
+}
+
+// TAS-138: a model call refused before any upstream call carries the
+// request's id too; a refused tool call is no model call.
+func TestFinishCaptureRequestID(t *testing.T) {
+	withAgentTracing(t, true)
+	id := requestid.New()
+	for path, want := range map[string]string{"/llm/rest/primary/v1/chat/completions": id, "/tools/search": ""} {
+		ctx, rec := agenttrace.Begin(requestid.WithID(context.Background(), id, ""))
+		recordPolicyBlock(ctx, "budget", "budget")
+		finishCapture(rec, httptest.NewRequest(http.MethodPost, path, nil).WithContext(ctx), http.StatusForbidden)
+		rec.Update(func(ev *agenttrace.Event) { assert.Equal(t, want, ev.Attributes[agenttrace.AttrRequestID], path) })
+	}
 }
 
 // With tracing off a policy block allocates nothing beyond today's metric.

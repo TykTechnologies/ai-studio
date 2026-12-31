@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,6 +73,7 @@ func assertBedrockToolCapture(t *testing.T, ev *agenttrace.Event, stream bool) {
 	assert.EqualValues(t, 10, ev.Usage.InputTokens)
 	assert.EqualValues(t, 5, ev.Usage.OutputTokens)
 	assert.NotZero(t, ev.Identity.AppID)
+	assert.True(t, requestid.Valid(ev.Attributes[agenttrace.AttrRequestID]), "the gateway's request id (TAS-138)")
 	if stream {
 		assert.Positive(t, ev.TTFT, "time to first token")
 		assert.True(t, ev.Extracts.Stream)

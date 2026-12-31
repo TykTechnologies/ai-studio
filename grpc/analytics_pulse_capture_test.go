@@ -7,6 +7,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -132,6 +133,41 @@ func TestSendAnalyticsPulse_CaptureEventsStaged(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	assert.Len(t, stagedCapture(t, db), 2)
+}
+
+// TAS-138: the request id on an edge's model call is the one on the call's
+// proxy log. Edges are not trusted: a value that is not a gateway request id
+// is dropped, and the call kept.
+func TestSendAnalyticsPulse_CaptureRequestID(t *testing.T) {
+	db, server := capturePulseDB(t)
+	withHubTracing(t, true)
+
+	id := requestid.New()
+	good, bad := edgeCaptureEvent(1, 7), edgeCaptureEvent(2, 7)
+	good.Attributes = map[string]string{agenttrace.AttrRequestID: id}
+	bad.Attributes = map[string]string{agenttrace.AttrRequestID: "tyai_<script>alert(1)</script>"}
+	pulse := capturePulse(1, good, bad)
+	pulse.AnalyticsEvents = []*pb.AnalyticsEvent{{
+		RequestId: id, TraceSpanId: good.SpanID.String(), AppId: 7, LlmId: 1, UserId: 3,
+		ModelName: "gpt-4o", Vendor: "openai", StatusCode: 200, Timestamp: timestamppb.Now(),
+	}}
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), pulse)
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+
+	rows := stagedCapture(t, db)
+	require.Len(t, rows, 2)
+	got := make([]*agenttrace.Event, len(rows))
+	for i, r := range rows {
+		got[i], err = agenttrace.DecodeStaged(r.Event, r.IdempotencyKey)
+		require.NoError(t, err)
+	}
+	var log models.ProxyLog
+	require.Eventually(t, func() bool { return db.Where("trace_span_id = ?", good.SpanID.String()).First(&log).Error == nil }, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, log.RequestID, got[0].Attributes[agenttrace.AttrRequestID])
+	assert.Equal(t, bad.SpanID, got[1].SpanID)
+	assert.Equal(t, "gpt-4o", got[1].RequestModel)
+	assert.NotContains(t, got[1].Attributes, agenttrace.AttrRequestID)
 }
 
 func TestSendAnalyticsPulse_CaptureIgnoredWhenTracingOff(t *testing.T) {

@@ -42,30 +42,22 @@ func recordFilterOutcome(ctx context.Context, filter *models.Filter, out *script
 }
 
 // noteRequestID puts the gateway's request id on the capture (tkg.2), so a
-// filter outcome on the trace leads to its compliance events, which record
-// the same id as metadata.request_id. It is the id the events carry; a
-// filter that reported none falls back to the request's context. It never
-// mints one: an id nothing recorded would link to nothing.
+// filter outcome on a trace leads to its compliance events, which record the
+// same id as metadata.request_id. The request context's id wins: it is the
+// one on the call's proxy log. Without one it is the id the events carry. It
+// never mints one: an id nothing recorded would link to nothing.
 func noteRequestID(ctx context.Context, rec *agenttrace.Recorder, out *scripting.ScriptOutput) {
-	id := ""
-	for _, ce := range out.ComplianceEvents {
-		if s, _ := ce.Metadata["request_id"].(string); requestid.Valid(s) {
-			id = s
-			break
-		}
-	}
-	if id == "" {
-		id = requestid.FromContext(ctx)
-	}
+	id := requestid.FromContext(ctx)
 	if !requestid.Valid(id) {
-		return
-	}
-	rec.Update(func(ev *agenttrace.Event) {
-		if ev.Attributes == nil {
-			ev.Attributes = map[string]string{}
+		id = ""
+		for _, ce := range out.ComplianceEvents {
+			if s, _ := ce.Metadata["request_id"].(string); requestid.Valid(s) {
+				id = s
+				break
+			}
 		}
-		ev.Attributes[agenttrace.AttrRequestID] = id
-	})
+	}
+	rec.Update(func(ev *agenttrace.Event) { setRequestID(ev, id) })
 }
 
 // guardrailOutcome summarises a guardrail's run from its detection events:
