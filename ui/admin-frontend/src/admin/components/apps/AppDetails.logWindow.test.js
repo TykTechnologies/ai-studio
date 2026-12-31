@@ -5,6 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import testTheme from "../../utils/testTheme";
 import AppDetails from "./AppDetails";
+import { expectNoRemovedNotice, mockRemoved } from "../../utils/retentionTestHelpers";
 
 // A spend anomaly's request logs link (TAS-66) opens the App's proxy logs on
 // the anomaly's window: ?logs_from=&logs_to= set the days and the exact
@@ -96,6 +97,18 @@ describe("AppDetails: spend anomaly log window", () => {
       expect.objectContaining({ start_date: "2026-03-10", end_date: "2026-03-10", search: "req-1" }),
     );
     expect(screen.queryByText(/Spend anomaly window/)).not.toBeInTheDocument();
+  });
+
+  it("says that logs were removed by retention only when the days shown reach back to them", async () => {
+    const removed = { llm_chat_records: "2026-03-20T00:00:00Z", proxy_logs: "2026-03-10T00:00:00Z", compliance_events: null };
+    mockRemoved(apiClient, removed);
+    const { unmount } = renderAt("/admin/apps/7?logs_from=2026-03-09T23:00:00Z&logs_to=2026-03-10T14:00:00Z");
+    expect(await screen.findByText(/^Proxy logs from before 2026-03-10 \(UTC\) were removed by retention/)).toBeInTheDocument();
+    unmount();
+    apiClient.get.mockClear();
+    renderAt("/admin/apps/7?logs_from=2026-03-10T13:00:00Z&logs_to=2026-03-10T14:00:00Z");
+    await screen.findByText("Proxy Logs");
+    await expectNoRemovedNotice(apiClient);
   });
 
   it("sends the agent and session filters with the proxy log request", async () => {

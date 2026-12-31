@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link as RouterLink, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Box, CircularProgress, Grid, Link, Tab, Tabs, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
+import RemovedByRetention from "../components/common/RemovedByRetention";
 import Section from "../components/common/Section";
 import CallBreakdownDialog from "../components/coding-agents/CallBreakdownDialog";
 import SessionBreakdown from "../components/coding-agents/SessionBreakdown";
@@ -260,6 +261,9 @@ const CodingSessionDetail = () => {
         </Box>
       </TitleBox>
       <ContentBox>
+        <RemovedByRetention from={{ llm_chat_records: session.started_at }} sx={{ mb: 2 }}>
+          This session began before that, so its calls and totals can be incomplete.
+        </RemovedByRetention>
         <Section title="Overview">
           <Grid container spacing={2}>
             {governanceFacts(session, catalog).map(([label, content]) => (

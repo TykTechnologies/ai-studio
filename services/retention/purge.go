@@ -128,6 +128,28 @@ func (s *Service) expired(db *gorm.DB, dataset models.RetentionDataset, cutoff t
 // sqliteUTC is the SQL of a time in UTC, whatever zone it is written in.
 func sqliteUTC(t string) string { return "strftime('%Y-%m-%d %H:%M:%f', " + t + ")" }
 
+// inSummary is the SQL condition that the record r, which has an id of the sealed
+// day s, was stored before the seal, and that the seal is from before a time: with
+// that of reportsDone, no report reads the record any more.
+func inSummary(db *gorm.DB, before clause.Expr) clause.Expr {
+	if isPostgres(db) {
+		return clause.Expr{SQL: "r.created_at <= s.sealed_at AND s.sealed_at < ?", Vars: []any{before}}
+	}
+	return clause.Expr{
+		SQL:  sqliteUTC("r.created_at") + " <= " + sqliteUTC("s.sealed_at") + " AND " + sqliteUTC("s.sealed_at") + " < " + sqliteUTC("?"),
+		Vars: []any{before},
+	}
+}
+
+// reportsDone is the SQL of the time reportTime ago. On Postgres it is that of the
+// database, and goes on while the statement runs.
+func (s *Service) reportsDone(db *gorm.DB) clause.Expr {
+	if isPostgres(db) {
+		return clause.Expr{SQL: "clock_timestamp() - make_interval(secs => ?)", Vars: []any{reportTime.Seconds()}}
+	}
+	return clause.Expr{SQL: "?", Vars: []any{s.now().UTC().Add(-reportTime)}}
+}
+
 // deleteSealedBatch deletes up to deleteBatch chat records of a sealed day that
 // are in its summary and after p, which it moves, and counts them in
 // usage_daily_state.purged. Only purgeDay may call it, as it doesn't check the
@@ -143,22 +165,16 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *posit
 	if err != nil {
 		return 0, err
 	}
-	db := s.db.WithContext(ctx)
-	inSummary := "r.created_at <= s.sealed_at AND s.sealed_at < clock_timestamp() - make_interval(secs => ?)"
-	since := any(reportTime.Seconds())
-	if !isPostgres(db) {
-		inSummary = sqliteUTC("r.created_at") + " <= " + sqliteUTC("s.sealed_at") + " AND " + sqliteUTC("s.sealed_at") + " < " + sqliteUTC("?")
-		since = s.now().UTC().Add(-reportTime)
-	}
+	before := s.reportsDone(s.db)
 	var deleted []deletedRow
 	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
 		// The time is checked again on the record that is deleted: on Postgres,
 		// another transaction can have changed it since the inner query.
 		err := tx.Raw(`DELETE FROM llm_chat_records WHERE id IN (
 			SELECT r.id FROM llm_chat_records r JOIN usage_daily_state s ON s.day = ?
-			WHERE ? AND r.id <= s.through_id AND `+inSummary+` AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?
+			WHERE ? AND r.id <= s.through_id AND ? AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?
 		) AND ? RETURNING deleted_at IS NULL AS counted, `+returningRow(tx),
-			day, models.TimeRange(tx, "r.time_stamp", day, next), since,
+			day, models.TimeRange(tx, "r.time_stamp", day, next), inSummary(tx, before),
 			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), p.after(tx, "r"), deleteBatch,
 			models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
 		if err != nil {

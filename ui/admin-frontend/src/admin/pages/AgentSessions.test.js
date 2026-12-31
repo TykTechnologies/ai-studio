@@ -280,6 +280,22 @@ describe("AgentSessions", () => {
     expect(new URLSearchParams(lastLocation.search).get("session")).toBe(UUID);
   });
 
+  it("filters by user and acting agent in the body, never in the URL", async () => {
+    renderPage();
+    await screen.findByText("refund flow");
+    expect(lastBody()).not.toHaveProperty("on_behalf_of");
+    expect(lastBody()).not.toHaveProperty("acting_agent");
+    fireEvent.click(screen.getByText("More filters"));
+    fireEvent.change(screen.getByLabelText("User"), { target: { value: "bob@example.com" } });
+    fireEvent.change(screen.getByLabelText("Acting agent"), { target: { value: "bot-1" } });
+    await waitFor(() => expect(lastBody()).toMatchObject({ on_behalf_of: "bob@example.com", acting_agent: "bot-1" }));
+    expect(lastBody()).not.toHaveProperty("end_user");
+    // A change of a URL filter doesn't take them along.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Contains weak links" }));
+    await waitFor(() => expect(lastBody()).toMatchObject({ weak_links: true, on_behalf_of: "bob@example.com" }));
+    expect(lastLocation.search).toBe("?weak=1");
+  });
+
   it("pages forward and back with the cursor", async () => {
     agentTracingService.listSessions.mockImplementation((body) =>
       Promise.resolve(

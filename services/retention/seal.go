@@ -455,17 +455,21 @@ func (s *Service) addLateBatch(ctx context.Context, late []uint, run *models.Ret
 	})
 }
 
+// databaseTime is the time by the clock that the deletion uses.
+func (s *Service) databaseTime(db *gorm.DB) (now time.Time, err error) {
+	if !isPostgres(db) {
+		return s.now(), nil
+	}
+	err = db.Raw("SELECT clock_timestamp()").Scan(&now).Error
+	return now, err
+}
+
 // justSealed says whether at is within lateAfter of now, by the clock that the
 // deletion uses. A time further ahead is from a clock that was wrong, and must
 // not keep late records out for as long as that.
 func (s *Service) justSealed(db *gorm.DB, at time.Time) (bool, error) {
-	now := s.now()
-	if isPostgres(db) {
-		if err := db.Raw("SELECT clock_timestamp()").Scan(&now).Error; err != nil {
-			return false, err
-		}
-	}
-	return now.Sub(at).Abs() < s.lateAfter, nil
+	now, err := s.databaseTime(db)
+	return now.Sub(at).Abs() < s.lateAfter, err
 }
 
 // addToSummary adds an inserted summary to the one with the same day and
