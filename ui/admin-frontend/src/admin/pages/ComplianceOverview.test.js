@@ -428,28 +428,45 @@ describe("ComplianceOverview says when records were removed by retention", () =>
     cleanup();
     await open({ proxy_logs: "2025-11-10T00:00:00Z", compliance_events: "2025-11-10T00:00:00Z" }, ...days);
     await expectNoRemovedNotice(apiClient);
-    cleanup();
-    await open({ llm_chat_records: "2025-10-23T00:00:00Z" }, ...days);
-    await expectNoRemovedNotice(apiClient);
   });
 
-  describe("up to now", () => {
-    const daysAgo = (n) => `${new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)}T00:00:00Z`;
+  test("a past range: nothing for chat records removed exactly 31 days before its end, the notice for one day later", async () => {
+    const days = ["2025-11-20", "2025-11-22"]; // it ends at midnight after the 22nd
+    await open({ llm_chat_records: "2025-10-23T00:00:00Z" }, ...days);
+    await expectNoRemovedNotice(apiClient);
+    cleanup();
+    await open({ llm_chat_records: "2025-10-24T00:00:00Z" }, ...days);
+    expect(await screen.findByText(/removed by retention/)).toBeInTheDocument();
+  });
 
-    test("the default view shows nothing with the shortest period, of 36 days", async () => {
-      await open({ llm_chat_records: daysAgo(36) });
+  // With the clock at noon, 31 days back is noon of 17 February.
+  describe("up to now", () => {
+    beforeEach(() => {
+      jest.useFakeTimers("modern");
+      jest.setSystemTime(new Date("2026-03-20T12:00:00Z"));
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    test.each([
+      ["2026-02-12", "36 days ago, the shortest retention period"],
+      ["2026-02-17", "31 days ago, where the longest budget period can begin"],
+    ])("the default view shows nothing for chat records from before %s: %s", async (day) => {
+      await open({ llm_chat_records: `${day}T00:00:00Z` });
       await expectNoRemovedNotice(apiClient);
-      cleanup();
-      await open({ llm_chat_records: daysAgo(30) });
-      expect(await screen.findByText(/removed by retention/)).toBeInTheDocument();
+    });
+
+    test("the default view shows the notice for chat records from before one day later, 30 days ago", async () => {
+      await open({ llm_chat_records: "2026-02-18T00:00:00Z" });
+      expect(await screen.findByText(/removed by retention/)).toHaveTextContent("Chat records from before 2026-02-18 (UTC)");
     });
 
     // Its end alone would put the start of the budget period after these.
     test("a range that ends in the future counts from now", async () => {
-      jest.spyOn(Date, "now").mockReturnValue(Date.parse("2025-11-22T12:00:00Z"));
+      jest.setSystemTime(new Date("2025-11-22T12:00:00Z"));
       await open({ llm_chat_records: "2025-10-23T00:00:00Z" }, "2025-11-20", "2025-12-05");
       expect(await screen.findByText(/removed by retention/)).toBeInTheDocument();
-      Date.now.mockRestore();
     });
   });
 });
