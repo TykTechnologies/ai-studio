@@ -209,7 +209,7 @@ describe("IntegrityAlertDetail", () => {
   });
 
   test.each([
-    ["forbidden", /permission to read agent sessions and their content/],
+    ["forbidden", /permission to read agent traces and their content/],
     ["not_captured", /no captured request with this version/],
     ["redacted_or_cut", /redacted or shortened/],
   ])("says why there is no text: %s", async (state, text) => {

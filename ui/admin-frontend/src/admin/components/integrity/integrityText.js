@@ -48,7 +48,7 @@ export const notWatchedText = (watch) => {
 };
 
 export const NO_TEXT = {
-  forbidden: "To see the text you need permission to read agent sessions and their content.",
+  forbidden: "To see the text you need permission to read agent traces and their content.",
   not_captured:
     "There is no captured request with this version. Agent tracing did not capture its content, or it is no longer kept.",
   redacted_or_cut: "The captured request does not have this text in full: it was redacted or shortened when it was captured.",
