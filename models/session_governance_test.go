@@ -1,12 +1,14 @@
 package models_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -85,6 +87,17 @@ func TestSessionAutonomy_Postgres(t *testing.T) {
 			got, err := models.SessionAutonomy(db, sessionUnit(t, db, 1, c.user, c.session).ID)
 			require.NoError(t, err)
 			assert.Equal(t, c.want, got, "%s of user %d", c.session, c.user)
+		}
+		// The Microgateway uses agentident.KnownAutonomy for the same.
+		for i, autonomy := range []models.Autonomy{"", models.AutonomyInteractive, models.AutonomySupervised, models.AutonomyAutonomous, models.AutonomyUnknown, "made-up"} {
+			session, want := fmt.Sprint("only-", i), models.Autonomy("")
+			if agentident.KnownAutonomy(string(autonomy)) {
+				want = autonomy
+			}
+			storeCalls(t, db, call(2, session, "", autonomy, 1))
+			got, err := models.SessionAutonomy(db, sessionUnit(t, db, 1, 2, session).ID)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "%q", autonomy)
 		}
 		got, err := models.SessionAutonomy(db, 9999)
 		require.NoError(t, err)

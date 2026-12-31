@@ -7,8 +7,9 @@ type SessionCapData struct {
 	ScopeID string `json:"scope_id"`
 	// Amount is in the unit of the spend, like a budget.
 	Amount float64 `json:"amount"`
-	// AutonomyClass is the class of sessions that a cap in
-	// BudgetSyncPayload.SessionClassCaps is for, "" in any other.
+	// AutonomyClass is the class of sessions that the cap is for, "" for every
+	// session. The budget sync sends those with a class apart
+	// (BudgetSyncPayload.SessionClassCaps).
 	AutonomyClass string `json:"autonomy_class,omitempty"`
 }
 

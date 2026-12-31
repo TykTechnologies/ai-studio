@@ -336,6 +336,9 @@ func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (Co
 	if project != nil {
 		projectID = project.ID
 	}
+	if projectID == 0 && unit.AgentType == "" {
+		return out, nil // nothing a cap could be set for
+	}
 	autonomy, err := models.SessionAutonomy(db, unit.ID)
 	if err != nil {
 		return out, err

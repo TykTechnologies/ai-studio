@@ -1,6 +1,8 @@
 package services
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,5 +78,6 @@ func TestSessionCapFor_AsStudioShowsIt(t *testing.T) {
 			}
 		}
 	}
-	assert.Len(t, chosen, 7, "each cap that can be the lowest was chosen, and none: %v", chosen)
+	// Not 9: the cap for every session in that project is lower.
+	assert.ElementsMatch(t, []float64{0, 0.5, 1, 2, 3, 4, 5}, slices.Collect(maps.Keys(chosen)), "each cap that can be the lowest was chosen, and none")
 }
