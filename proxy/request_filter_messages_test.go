@@ -5,6 +5,7 @@ package proxy
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -283,4 +284,64 @@ func TestScriptFilters_GuardrailsKeepTheirMessages(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(out), `"value":"SECRET-123"`)
 	assert.NotContains(t, string(out), "mail SECRET-123")
+}
+
+// The shipped message-modifier example, which prefixes every system message,
+// changes a decision request's instructions and evidence only.
+func TestScriptFilters_MessageModifierOnDecisions(t *testing.T) {
+	t.Parallel()
+	script, err := os.ReadFile("../examples/filter-scripts/message-modifier.tengo")
+	require.NoError(t, err)
+	p := New(nil, nil, &Config{})
+	for _, tc := range []struct{ format, path, body, want string }{
+		{requestFilterFormatOpenAIDecisions, "/llm/rest/primary/v1/decisions",
+			`{"model":"m","input":"a@b","questions":[{"type":"choice","name":"q","instructions":"i","choices":[{"value":"yes","description":"d"}]},{"type":"score","name":"r","instructions":"j","levels":[{"label":"low"}]}]}`,
+			`{"model":"m","input":"a[AT]b","questions":[{"type":"choice","name":"q","instructions":"[SAFETY MODE ENABLED] i","choices":[{"value":"yes","description":"d"}]},{"type":"score","name":"r","instructions":"[SAFETY MODE ENABLED] j","levels":[{"label":"low"}]}]}`},
+		{requestFilterFormatSystemOne, "/llm/rest/primary/v1/systemone",
+			`{"model":"m","state":"a@b","questions":{"q":{"type":"choice","instructions":"i","criteria":{"yes":"d"}}}}`,
+			`{"model":"m","state":"a[AT]b","questions":{"q":{"type":"choice","instructions":"[SAFETY MODE ENABLED] i","criteria":{"yes":"d"}}}}`},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		out, err := p.runRequestFilters(&models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{scriptFilter("modifier", string(script))}}, r, []byte(tc.body), tc.format, "m")
+		require.NoError(t, err)
+		assert.JSONEq(t, tc.want, string(out))
+	}
+}
+
+// A script that returns messages and a payload: a payload that was used
+// because input.messages were empty is still used now that they are not, and
+// also when the messages change nothing.
+func TestScriptFilters_MessagesAndPayload(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	redacted := `text.replace(input.raw_input, "SECRET", "[P]", -1)`
+	same := scriptFilter("same", `text := import("text")
+output := {block: false, messages: input.messages, payload: `+redacted+`}`)
+	changed := scriptFilter("changed", `text := import("text")
+msgs := []
+for m in input.messages { msgs = append(msgs, {role: m.role, content: text.replace(m.content, "SECRET", "[M]", -1)}) }
+output := {block: false, messages: msgs, payload: `+redacted+`}`)
+	noChange := scriptFilter("no change", `output := {block: false, messages: input.messages, payload: input.raw_input}`)
+	for _, tc := range []struct {
+		name, format, body string
+		changed            string // what a script that changes both gets
+	}{
+		{"converse", "bedrock", `{"messages":[{"role":"user","content":[{"text":"SECRET"}]},{"role":"assistant","content":[{"toolUse":{"toolUseId":"c","name":"f","input":{"a":"SECRET"}}}]}]}`, "[P]"},
+		{"huggingface", "huggingface", `{"inputs":"SECRET"}`, "[P]"},
+		{"ollama generate", "ollama", `{"prompt":"SECRET"}`, "[P]"},
+		{"openai", "openai", `{"messages":[{"role":"user","content":"SECRET"}]}`, "[M]"},
+		{"anthropic", "anthropic", `{"messages":[{"role":"user","content":"SECRET"}]}`, "[M]"},
+		{"google", "google_ai", `{"contents":[{"role":"user","parts":[{"text":"SECRET"}]}]}`, "[M]"},
+		{"responses", requestFilterFormatOpenAIResponses, `{"input":"SECRET"}`, "[M]"},
+	} {
+		run := func(f *models.Filter) string {
+			r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/x", strings.NewReader(tc.body))
+			out, err := p.runRequestFilters(&models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{f}}, r, []byte(tc.body), tc.format, "m")
+			require.NoError(t, err, tc.name)
+			return string(out)
+		}
+		assert.JSONEq(t, strings.ReplaceAll(tc.body, "SECRET", "[P]"), run(same), tc.name)
+		assert.JSONEq(t, strings.ReplaceAll(tc.body, "SECRET", tc.changed), run(changed), tc.name)
+		assert.Equal(t, tc.body, run(noChange), tc.name)
+	}
 }

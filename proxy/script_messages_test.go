@@ -47,9 +47,9 @@ var scriptViews = []struct {
 		[]string{"user: "}, false},
 	// Bedrock.
 	{"converse", "bedrock", "/model/m/converse", `{"system":[{"text":"s SECRET"},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":[{"text":"a SECRET"},{"image":{"format":"png","source":{"bytes":"AA"}}},{"document":{"format":"txt","name":"d","source":{"text":"doc SECRET"}}}]},{"role":"assistant","content":[{"text":"ok"}]}]}`,
-		[]string{"system: s SECRET", "user: a SECRET", "user: d", "user: doc SECRET", "assistant: ok"}, true},
+		[]string{"system: s SECRET", "user: a SECRET", "user: d", "user: doc SECRET", "assistant: ok"}, false},
 	{"converse prompt variables", "bedrock", "/model/m/converse", `{"messages":[{"role":"user","content":[{"text":"a"}]}],"promptVariables":{"v":{"text":"SECRET"}}}`,
-		[]string{"user: a", "user: SECRET"}, true},
+		[]string{"user: a", "user: SECRET"}, false},
 	{"invoke anthropic", "bedrock", "/model/m/invoke", `{"anthropic_version":"b","system":"s","messages":[{"role":"user","content":[{"type":"text","text":"SECRET"}]}]}`,
 		[]string{"system: s", "user: SECRET"}, true},
 	{"invoke chat", "bedrock", "/model/m/invoke", `{"messages":[{"role":"user","content":"SECRET"}],"max_tokens":5}`, []string{"user: SECRET"}, true},
@@ -60,14 +60,14 @@ var scriptViews = []struct {
 	{"huggingface chat", "huggingface", "/x", `{"model":"m","messages":[{"role":"system","content":"s"},{"role":"user","content":"SECRET"}]}`, []string{"system: s", "user: SECRET"}, true},
 	// Unknown parts.
 	{"openai unknown part", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","content":[{"type":"input_text","text":"a SECRET"},{"type":"new","note":{"body":"b SECRET"}}]}]}`,
-		[]string{"user: a SECRET", "user: b SECRET"}, true},
+		[]string{"user: a SECRET", "user: b SECRET"}, false},
 	{"openai file", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","content":[{"type":"text","text":"a"},{"type":"file","file":{"file_data":"AA"}}]}]}`, []string{"user: a"}, false},
 	// Google.
 	{"google system_instruction", "google_ai", "/x", `{"system_instruction":{"parts":[{"text":"SECRET"}]},"contents":[{"parts":[{"text":"hi"}]}]}`, []string{"system: SECRET", "user: hi"}, true},
 	{"google single objects", "vertex", "/x", `{"system_instruction":{"parts":{"text":"SECRET s"}},"contents":{"role":"user","parts":{"text":"SECRET"}}}`, []string{"system: SECRET s", "user: SECRET"}, true},
 	{"google openai path", "google_ai", "/v1beta/openai/chat/completions", `{"messages":[{"role":"system","content":"s"},{"role":"user","content":"SECRET"}]}`, []string{"system: s", "user: SECRET"}, true},
 	{"google text file", "google_ai", "/x", `{"contents":[{"parts":[{"inlineData":{"mimeType":"text/plain","data":"U0VDUkVU"}}]}]}`, []string{"user: "}, false},
-	{"google embedding", "google_ai", "/x", `{"content":{"parts":[{"text":"SECRET"}]}}`, []string{"user: SECRET"}, true},
+	{"google embedding", "google_ai", "/x", `{"content":{"parts":[{"text":"SECRET"}]}}`, []string{"user: SECRET"}, false},
 	{"vertex rawPredict", "vertex", "/x:rawPredict", `{"anthropic_version":"v","system":"SECRET s","messages":[{"role":"user","content":"SECRET"}]}`, []string{"system: SECRET s", "user: SECRET"}, true},
 	// Prompts.
 	{"ollama generate", "ollama", "/api/generate", `{"model":"m","system":"s","prompt":"SECRET","suffix":"x"}`, []string{"system: s", "user: SECRET", "user: x"}, true},
@@ -79,9 +79,9 @@ var scriptViews = []struct {
 	{"system elsewhere", "openai", "/v1/chat/completions", `{"system":"x","messages":[{"role":"user","content":"hi"}]}`, []string{"user: hi"}, false},
 	// Decisions.
 	{"decision", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"model":"m","input":"a SECRET","questions":[{"type":"choice","name":"q","instructions":"SECRET?","choices":[{"value":"v","description":"SECRET d"}]},{"type":"score","name":"r","instructions":"i","levels":[{"label":"low"}]}]}`,
-		[]string{"system: SECRET?", "system: v", "system: SECRET d", "system: i", "system: low", "user: a SECRET"}, true},
+		[]string{"system: SECRET?", "system: i", "user: a SECRET"}, false},
 	{"systemone", requestFilterFormatSystemOne, "/v1/systemone", `{"model":"m","state":"a SECRET","questions":{"q/1":{"type":"choice","instructions":"i SECRET","criteria":{"a":"SECRET"}},"r":{"type":"score","instructions":"j","criteria":["low"]}}}`,
-		[]string{"system: i SECRET", `system: {"a":"SECRET"}`, "system: j", `system: ["low"]`, "user: a SECRET"}, true},
+		[]string{"system: i SECRET", "system: j", "user: a SECRET"}, false},
 	// Embeddings and Responses keep their extractors.
 	{"embeddings", requestFilterFormatOpenAIInput, "/v1/embeddings", `{"model":"m","input":["SECRET","b"]}`, []string{"user: SECRET", "user: b"}, true},
 	{"responses", requestFilterFormatOpenAIResponses, "/v1/responses", `{"instructions":"s","input":[{"role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]}]}`, []string{"system: s", "user: a\nb"}, true},
@@ -105,6 +105,40 @@ var scriptViews = []struct {
 	{"a user's name", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","name":"x","content":"a"}]}`, []string{"user: a"}, false},
 	{"text under a tool argument's id", "anthropic", "/v1/messages", `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"c","input":{"id":"x"}}]}]}`, []string{"assistant: "}, false},
 	{"text beside an image", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","note":"x","source":{"type":"base64","media_type":"image/png","data":"AA"}}]}]}`, []string{"user: "}, false},
+	// Text a script does not see, each beside a message it does see.
+	{"unknown top-level field", "openai", "/x", `{"notes":"x","messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"unknown number", "openai", "/x", `{"pin":1234,"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"tool definitions", "openai", "/x", `{"tools":[{"type":"function","function":{"name":"f","description":"d"}}],"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"no tools", "openai", "/x", `{"tools":[],"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, true},
+	{"schema with descriptions", "openai", "/x", `{"response_format":{"type":"json_schema","json_schema":{"name":"n","schema":{"description":"d"}}},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"response format", "openai", "/x", `{"response_format":{"type":"json_object"},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, true},
+	{"schema, ollama", "ollama", "/x", `{"format":{"type":"object","properties":{"a":{"description":"d"}}},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"chat_template", "openai", "/x", `{"chat_template":"t","messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"chat_template_kwargs", "openai", "/x", `{"chat_template_kwargs":{"a":"t"},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"prediction", "openai", "/x", `{"prediction":{"type":"content","content":"p"},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"cachedContent", "google_ai", "/x", `{"cachedContent":"c","contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, false},
+	{"google schema", "google_ai", "/x", `{"generationConfig":{"responseSchema":{"description":"d"}},"contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, false},
+	{"google settings", "google_ai", "/x", `{"generationConfig":{"temperature":1},"contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, true},
+	{"previous_response_id", requestFilterFormatOpenAIResponses, "/v1/responses", `{"previous_response_id":"r","input":"a"}`, []string{"user: a"}, false},
+	{"conversation", requestFilterFormatOpenAIResponses, "/v1/responses", `{"conversation":"c","input":"a"}`, []string{"user: a"}, false},
+	{"stored prompt", requestFilterFormatOpenAIResponses, "/v1/responses", `{"prompt":{"id":"p","variables":{"v":"b"}},"input":"a"}`, []string{"user: b", "user: a"}, false},
+	{"responses calls", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"user","content":"a"},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}]}`, []string{"user: a", "assistant: {}"}, false},
+	{"responses reasoning", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"user","content":"a"},{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"b"}],"encrypted_content":"e"}]}`, []string{"user: a", "assistant: b"}, false},
+	{"responses item with a content nobody reads", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"user","content":"a"},{"type":"item_reference","id":"i","content":"b"}]}`, []string{"user: a"}, false},
+	{"responses refusal with a text", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"role":"assistant","content":[{"type":"refusal","refusal":"a","text":"b"}]}]}`, []string{"assistant: a"}, false},
+	{"responses image", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_image","image_url":"data:x"}]}]}`, []string{"user: a"}, true},
+	{"moderation parts", requestFilterFormatOpenAIInput, "/v1/moderations", `{"input":[{"type":"image_url","image_url":{"url":"u"},"text":"b"},{"type":"text","text":"a"}]}`, []string{"user: a"}, false},
+	{"ollama generate context", "ollama", "/api/generate", `{"model":"m","prompt":"a","context":[1,2]}`, []string{"user: a"}, false},
+	{"ollama generate images", "ollama", "/api/generate", `{"model":"m","prompt":"a","images":["AA"]}`, []string{"user: a", "user: AA"}, true},
+	{"google video", "google_ai", "/x", `{"contents":[{"parts":[{"text":"a"},{"fileData":{"mimeType":"video/mp4","fileUri":"u"}}]}]}`, []string{"user: a"}, true},
+	{"openai audio", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"text","text":"a"},{"type":"input_audio","input_audio":{"data":"AA","format":"wav"}}]}]}`, []string{"user: a"}, true},
+	{"ollama prompt beside messages", "ollama", "/x", `{"prompt":"b","messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"token array", "ollama", "/v1/completions", `{"model":"m","prompt":[1,2]}`, nil, false},
+	{"huggingface table", "huggingface", "/x", `{"inputs":{"query":"SECRET","table":{"Stars":["1"]}}}`, []string{"user: SECRET", "user: 1"}, false},
+	{"huggingface labels", "huggingface", "/x", `{"inputs":"SECRET","parameters":{"candidate_labels":["b"]}}`, []string{"user: SECRET", "user: b"}, false},
+	{"decision question names", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"input":"SECRET","questions":[{"name":"n","instructions":"i"}]}`, []string{"system: i", "user: SECRET"}, false},
+	{"key of an unknown part", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"text","text":"a","facts":{"b":1}}]}]}`, []string{"user: a"}, false},
+	{"converse model fields", "bedrock", "/x", `{"additionalModelRequestFields":{"a":"b"},"messages":[{"role":"user","content":[{"text":"a"}]}]}`, []string{"user: a"}, false},
 	// Bodies that can't be read.
 	{"not JSON", "google_ai", "/x", `{"contents":[]} x`, nil, false},
 	{"empty", "openai", "/x", ``, nil, false},
@@ -126,7 +160,7 @@ func TestScriptMessages_EveryShape(t *testing.T) {
 			same, err := v.apply(out, []byte(tc.body))
 			require.NoError(t, err)
 			assert.Equal(t, tc.body, string(same), "unchanged messages keep the body")
-			if tc.format == requestFilterFormatOpenAIInput || tc.format == requestFilterFormatOpenAIResponses {
+			if !v.inPlace {
 				return // their reconstructors write changes
 			}
 
@@ -177,6 +211,20 @@ func TestScriptMessages_Apply(t *testing.T) {
 		assert.Equal(t, tc.want, string(got), tc.name)
 	}
 
+	// Changes inside several parts keep each part, with what it holds besides.
+	for _, tc := range [][2]string{
+		{"mail SECRET today", "call SECRET now"},
+		{"the secret is SECRET", "call SECRET now"},
+		{"mail SECRET today", "SECRET is it"},
+	} {
+		body := `{"messages":[{"role":"user","content":[{"type":"text","text":"` + tc[0] + `"},{"type":"text","text":"` + tc[1] + `","cache_control":{"type":"ephemeral"}}]}]}`
+		v, _, out := viewOf(t, p, "anthropic", "/x", body)
+		out[0]["content"] = strings.ReplaceAll(out[0]["content"].(string), "SECRET", "[X]")
+		got, err := v.apply(out, []byte(body))
+		require.NoError(t, err)
+		assert.Equal(t, strings.ReplaceAll(body, "SECRET", "[X]"), string(got))
+	}
+
 	const chat = `{"messages":[{"role":"user","content":"a"},{"role":"assistant","content":null,"tool_calls":[]}]}`
 	v, _, _ := viewOf(t, p, "openai", "/x", chat)
 	msg := func(role string, content any) map[string]interface{} {
@@ -191,13 +239,6 @@ func TestScriptMessages_Apply(t *testing.T) {
 		_, err := v.apply(out, []byte(chat))
 		assert.ErrorIs(t, err, errNotInPlace, name)
 	}
-
-	const decision = `{"model":"m","state":"s","questions":{"q":{"type":"choice","instructions":"i","criteria":{"a":"b"}}}}`
-	v, _, out := viewOf(t, p, requestFilterFormatSystemOne, "/v1/systemone", decision)
-	out[1]["content"] = "not JSON"
-	_, err := v.apply(out, []byte(decision))
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, errNotInPlace, "today's rebuild would drop the edit")
 }
 
 // Messages a script added or removed: the body is rebuilt in its own shape, or
@@ -211,18 +252,13 @@ func TestScriptMessages_Rebuild(t *testing.T) {
 		{"vertex rawPredict", "vertex", "/x", `{"anthropic_version":"v","system":"s","messages":[{"role":"user","content":"b"}]}`, `{"anthropic_version":"v","system":"s","messages":[]}`},
 		{"ollama /v1/messages", "ollama", "/v1/messages", `{"system":"s","messages":[{"role":"user","content":"b"}]}`, `{"system":"s","messages":[]}`},
 		{"google system_instruction", "google_ai", "/x", `{"system_instruction":{"parts":[{"text":"s"}]},"contents":[{"role":"user","parts":[{"text":"b"}]}]}`, `{"systemInstruction":{"parts":[{"text":"s"}]},"contents":[]}`},
-		{"decision", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"input":"e","questions":[{"instructions":"i","choices":[{"value":"a"}]}]}`, `{"input":"e","questions":[{"instructions":"i","choices":[{"value":"a"}]}]}`},
 		{"ollama generate", "ollama", "/x", `{"system":"s","prompt":"a"}`, `{"system":"s","prompt":"a"}`},
 		{"ollama responses", "ollama", "/x", `{"input":[{"role":"user","content":"a"},{"role":"user","content":"b"}]}`, `{"input":[{"role":"user","content":"a"},{"role":"user","content":"b"}]}`},
-		{"anthropic complete", "anthropic", "/x", `{"prompt":"a","stop":"b"}`, `{"prompt":"a","stop":"b"}`},
+		{"anthropic complete", "anthropic", "/x", `{"prompt":"a","suffix":"b"}`, `{"prompt":"a","suffix":"b"}`},
 	} {
 		v, _, out := viewOf(t, p, tc.format, tc.path, tc.body)
 		require.Greater(t, len(out), 1, tc.name)
 		out = out[:len(out)-1]
-		if tc.name == "decision" { // the choice and the evidence are left
-			_, _, out = viewOf(t, p, tc.format, tc.path, tc.body)
-			out = out[1:]
-		}
 		_, err := v.apply(out, []byte(tc.body))
 		require.ErrorIs(t, err, errNotInPlace, tc.name)
 		got, err := v.rebuild(p.messageReconstructorRegistry, out, []byte(tc.body))

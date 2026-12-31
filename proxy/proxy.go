@@ -3414,8 +3414,11 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 		}
 
 		// Apply modifications to the request body for next filter
-		// Prefer Messages array if provided, otherwise use Payload
-		if len(output.Messages) > 0 {
+		// Prefer Messages array if provided, otherwise use Payload. A payload
+		// also counts beside messages that change nothing, or that the format's
+		// extractor doesn't find: scripts got none there, so their payload was used.
+		newPayload := output.Payload != "" && output.Payload != scriptInput.RawInput
+		if len(output.Messages) > 0 && (filter.IsGuardrail() || !newPayload || len(scriptInput.Messages) > 0 && view.changed(output.Messages)) {
 			var reconstructed []byte
 			var err error
 			if filter.IsGuardrail() {
@@ -3432,7 +3435,7 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 			}
 			scriptInput.RawInput = string(reconstructed)
 			bodyBytes = reconstructed
-		} else if output.Payload != "" && output.Payload != scriptInput.RawInput {
+		} else if newPayload {
 			scriptInput.RawInput = output.Payload
 			bodyBytes = []byte(output.Payload)
 		} else {
