@@ -72,14 +72,26 @@ const Repositories = ({ governance: g }) => (
 );
 
 const CAP_HINT =
-  "Spent so far, and the cap that is set now. Microgateways enforce the cap by their own count, which can be lower. Studio's own gateway does not enforce it.";
+  "The cap that is set now, and what the session spent. Microgateways enforce the cap by their own count, which can be lower. Studio's own gateway does not enforce it.";
 
-const Cap = ({ usage, cap }) => (
-  <Tooltip title={CAP_HINT} describeChild>
-    <span tabIndex={0}>
-      {usageCost(usage)} of {formatMoney(cap.amount)}
-    </span>
-  </Tooltip>
+const Cap = ({ session, cap }) => (
+  <>
+    <Tooltip title={CAP_HINT} describeChild>
+      <span tabIndex={0}>
+        {!session.usage_incomplete && `${usageCost(session.usage)} of `}
+        {formatMoney(cap.amount)}
+      </span>
+    </Tooltip>
+    {session.usage_incomplete && <Line>Used: no longer known, because old calls are deleted</Line>}
+  </>
+);
+
+const PERMISSION_LABELS = { "projects:read": "projects", "agent-types:read": "agent types" };
+
+const CapNeeds = ({ needs }) => (
+  <Typography variant="body2" color="text.secondary" component="span">
+    Needs permission to read {needs.map((p) => PERMISSION_LABELS[p] || p).join(" and ")}
+  </Typography>
 );
 
 /** What to show as [label, content] about a session of codingSessionService.get. */
@@ -88,7 +100,9 @@ export const governanceFacts = (session, catalog) => {
   const facts = [["Coding agent", <Agent session={session} governance={g || {}} catalog={catalog} />]];
   if (!g) return facts;
   facts.push(["Policy", <Policies governance={g} />], ["Repository", <Repositories governance={g} />]);
-  // Without a cap, or without the right to read it, nothing is said about it.
-  if (g.session_cap) facts.push(["Session cap", <Cap usage={session.usage} cap={g.session_cap} />]);
+  // Who may not read the caps is told so, whether or not there is one. Without a
+  // cap nothing is shown.
+  if (g.session_cap) facts.push(["Session cap", <Cap session={session} cap={g.session_cap} />]);
+  else if (g.session_cap_needs?.length > 0) facts.push(["Session cap", <CapNeeds needs={g.session_cap_needs} />]);
   return facts.map(([label, content]) => [label, <Box sx={{ overflowWrap: "anywhere" }}>{content}</Box>]);
 };

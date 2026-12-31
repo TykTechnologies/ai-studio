@@ -149,7 +149,7 @@ func TestCodingSession_Governance(t *testing.T) {
 		return u
 	}
 	main := unit(user.ID, "main")
-	get := func(id uint, resources ...string) CodingSessionGovernance {
+	detail := func(id uint, resources ...string) CodingSessionDetail {
 		t.Helper()
 		perms := []authz.Permission{authz.Read("analytics")}
 		for _, r := range resources {
@@ -162,8 +162,9 @@ func TestCodingSession_Governance(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var out CodingSessionResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
-		return out.Data.Governance
+		return out.Data
 	}
+	get := func(id uint, resources ...string) CodingSessionGovernance { return detail(id, resources...).Governance }
 
 	// No policy, no repository, no cap: lists, not null.
 	assert.Equal(t, CodingSessionGovernance{
@@ -189,14 +190,33 @@ func TestCodingSession_Governance(t *testing.T) {
 	assert.Equal(t, []string{repository.URL}, got.Repositories)
 	assert.Equal(t, &SessionCap{Amount: 5}, got.SessionCap)
 
-	// The cap needs both settings it can come from, whichever has one. The rest
-	// does not.
+	// The cap needs both settings it can come from, whichever has one, and the
+	// answer is the same without a cap. The rest needs neither.
 	want := got
 	want.SessionCap = nil
-	for _, resources := range [][]string{nil, {"projects"}, {"agent-types"}} {
-		assert.Equal(t, want, get(main.ID, resources...), resources)
+	for _, name := range []string{"with a cap", "without"} {
+		for _, c := range []struct{ has, needs []string }{
+			{nil, []string{"projects:read", "agent-types:read"}}, {[]string{"projects"}, []string{"agent-types:read"}}, {[]string{"agent-types"}, []string{"projects:read"}},
+		} {
+			want.SessionCapNeeds = c.needs
+			assert.Equal(t, want, get(main.ID, c.has...), "%s %v", name, c.has)
+		}
+		nobody := get(unit(0, "main").ID)
+		assert.Nil(t, nobody.SessionCap, "nobody known is not capped")
+		assert.Empty(t, nobody.SessionCapNeeds)
+		require.NoError(t, models.DeleteSessionCaps(f.db, models.SessionCapProject, uintStr(*main.ProjectID)))
 	}
-	assert.Nil(t, get(unit(0, "main").ID, "projects", "agent-types").SessionCap, "nobody known is not capped")
+	got = get(main.ID, "projects", "agent-types")
+	assert.Nil(t, got.SessionCap)
+	assert.Empty(t, got.SessionCapNeeds)
+
+	// What was used is not known any more once calls can be deleted.
+	assert.False(t, detail(main.ID).UsageIncomplete)
+	day := models.UTCDay(main.StartedAt)
+	require.NoError(t, f.db.Create(&models.UsageDailyState{Day: day.AddDate(0, 0, -1)}).Error)
+	assert.False(t, detail(main.ID).UsageIncomplete, "older calls")
+	require.NoError(t, f.db.Create(&models.UsageDailyState{Day: day}).Error)
+	assert.True(t, detail(main.ID).UsageIncomplete)
 }
 
 func TestProxyLogFilters(t *testing.T) {

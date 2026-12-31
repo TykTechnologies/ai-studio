@@ -44,6 +44,19 @@ describe("governanceFacts", () => {
     expect(got).not.toHaveProperty("Session cap");
   });
 
+  it.each([
+    [["projects:read", "agent-types:read"], "Needs permission to read projects and agent types"],
+    [["agent-types:read"], "Needs permission to read agent types"],
+  ])("says that seeing a cap needs %j", (needs, want) => {
+    expect(texts({ session_cap: undefined, session_cap_needs: needs })["Session cap"]).toBe(want);
+  });
+
+  it("gives no amount used once calls of the session are deleted", () => {
+    for (const usage of [[], [{ currency: "USD", cost: 1 }]]) {
+      expect(texts({}, { usage, usage_incomplete: true })["Session cap"]).toBe("$5.00Used: no longer known, because old calls are deleted");
+    }
+  });
+
   it("lists what was used of the cap by currency", () => {
     const usage = [{ currency: "USD", cost: 1 }, { currency: "EUR", cost: 2 }];
     expect(texts({}, { usage })["Session cap"]).toBe("$1.00 + €2.00 of $5.00");

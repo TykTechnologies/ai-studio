@@ -123,17 +123,24 @@ type CodingSessionGovernance struct {
 	MoreRepositories bool     `json:"more_repositories"`
 	// SessionCap is the spend cap set now for such a session (Enterprise). It is
 	// not there when there is none, for a session without a known user, which is
-	// not capped, and without permission to read the settings it can come from:
-	// projects read for a session in a project, agent-types read for one with an
-	// agent type. What was used of it is the session's usage; Microgateways
-	// enforce it by their own count, which can be lower.
+	// not capped, and when SessionCapNeeds has something. What was used of it is
+	// the session's usage; Microgateways enforce it by their own count, which can
+	// be lower.
 	SessionCap *SessionCap `json:"session_cap,omitempty"`
+	// SessionCapNeeds is the permissions the caller lacks to see whether the
+	// session has a cap: projects:read for a session in a project,
+	// agent-types:read for one with an agent type. It says nothing about whether
+	// there is a cap.
+	SessionCapNeeds []string `json:"session_cap_needs,omitempty"`
 }
 
 // CodingSessionDetail is one session with the rules it ran under.
 type CodingSessionDetail struct {
 	CodingSession
-	Governance CodingSessionGovernance `json:"governance"`
+	// UsageIncomplete says that calls that could belong to the session are deleted
+	// by now, as in SessionUsageLookup: the usage can be too low, or missing.
+	UsageIncomplete bool                    `json:"usage_incomplete"`
+	Governance      CodingSessionGovernance `json:"governance"`
 }
 
 // CodingSessionResponse is one session.
@@ -253,7 +260,7 @@ func (a *API) listCodingSessions(c *gin.Context) {
 }
 
 // @Summary Get a coding-agent session
-// @Description One session with its usage, which includes the sessions it started, and the rules it ran under (governance). session_id is only there with permission to read the proxy logs, and governance.session_cap only with permission to read the settings it can come from.
+// @Description One session with its usage, which includes the sessions it started, and the rules it ran under (governance). usage_incomplete says that calls that could belong to it are deleted by now. session_id is only there with permission to read the proxy logs, and governance.session_cap only with permission to read the settings it can come from; governance.session_cap_needs names what is missing.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -279,7 +286,23 @@ func (a *API) getCodingSession(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the rules the session ran under")
 		return
 	}
-	c.JSON(http.StatusOK, CodingSessionResponse{Data: CodingSessionDetail{CodingSession: sessions[0], Governance: governance}})
+	incomplete, err := a.sessionUsageIncomplete(c, unit.ID)
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read which calls are deleted")
+		return
+	}
+	c.JSON(http.StatusOK, CodingSessionResponse{Data: CodingSessionDetail{CodingSession: sessions[0], UsageIncomplete: incomplete, Governance: governance}})
+}
+
+// sessionUsageIncomplete is the rule of getSessionUsage for one session.
+func (a *API) sessionUsageIncomplete(c *gin.Context, id uint) (bool, error) {
+	db := a.service.DB.WithContext(c.Request.Context())
+	purgedBefore, err := models.SealedBefore(db)
+	if err != nil || purgedBefore.IsZero() {
+		return false, err
+	}
+	first, err := models.SessionsStartedAt(db, []uint{id})
+	return first.Before(purgedBefore), err
 }
 
 func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (CodingSessionGovernance, error) {
@@ -297,7 +320,10 @@ func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (Co
 	for i, p := range g.Policies {
 		out.Policies[i] = CodingSessionPolicy(p)
 	}
-	if !canReadSessionCap(c, unit) {
+	if !budget.IsEnterpriseAvailable() || unit.UserID == 0 {
+		return out, nil // never capped
+	}
+	if out.SessionCapNeeds = sessionCapNeeds(c, unit); len(out.SessionCapNeeds) > 0 {
 		return out, nil
 	}
 	limit, err := models.SessionCapFor(db, unit.ProjectID, unit.AgentType)
@@ -307,14 +333,18 @@ func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (Co
 	return out, err
 }
 
-// canReadSessionCap reports whether the session can be capped, and the caller may
-// read every setting its cap can come from. It does not depend on which of them
-// has a cap: showing only one could show the higher one, or tell that there is
-// another.
-func canReadSessionCap(c *gin.Context, unit *models.WorkUnit) bool {
-	return budget.IsEnterpriseAvailable() && unit.UserID != 0 &&
-		(unit.ProjectID == nil || authz.Can(c, authz.Read("projects"))) &&
-		(unit.AgentType == "" || authz.Can(c, authz.Read("agent-types")))
+// sessionCapNeeds returns what the caller lacks to read every setting that the
+// session's cap can come from. It does not depend on which of them has a cap:
+// showing only one could show the higher one, or tell that there is another.
+func sessionCapNeeds(c *gin.Context, unit *models.WorkUnit) (missing []string) {
+	need := func(applies bool, p authz.Permission) {
+		if applies && !authz.Can(c, p) {
+			missing = append(missing, p.String())
+		}
+	}
+	need(unit.ProjectID != nil, authz.Read("projects"))
+	need(unit.AgentType != "", authz.Read("agent-types"))
+	return missing
 }
 
 // @Summary List the calls of a coding-agent session
