@@ -230,6 +230,49 @@ func TestPublish_Slow_Postgres(t *testing.T) {
 	})
 }
 
+// Two replicas have the event after a claim ran out. If one of them publishes it,
+// it is published, whichever finishes last.
+func TestPublish_TwoReplicas_Postgres(t *testing.T) {
+	published := func(t *testing.T, db *gorm.DB, at time.Time) {
+		r := rows(t, db)[0]
+		require.NotNil(t, r.PublishedAt)
+		assert.True(t, r.PublishedAt.Equal(at), r.PublishedAt)
+		assert.Nil(t, r.ClaimedUntil)
+		assert.Empty(t, r.LastError)
+	}
+	eachEngine(t, func(t *testing.T, db *gorm.DB) {
+		c := &clock{t0.Add(time.Hour)}
+		add(t, db, 1)
+		other := publisher(db, "node-2", c, func(context.Context, eventbridge.Event) error { return errors.New("node-2 failed") })
+		o := publisher(db, "node-1", c, func(ctx context.Context, _ eventbridge.Event) error {
+			c.t = c.t.Add(2 * claim)
+			_, err := other.PublishPending(ctx)
+			assert.ErrorContains(t, err, "node-2 failed")
+			assert.Equal(t, "node-2 failed", rows(t, db)[0].LastError)
+			return nil
+		})
+		n, err := o.PublishPending(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		published(t, db, c.t)
+	})
+	eachEngine(t, func(t *testing.T, db *gorm.DB) {
+		c := &clock{t0.Add(time.Hour)}
+		add(t, db, 1)
+		var at time.Time
+		// The claim of node-1 has run out, node-2 has the event, and node-1 finishes.
+		o := publisher(db, "node-2", c, func(_ context.Context, ev eventbridge.Event) error {
+			at = c.t
+			first := publisher(db, "node-1", c)
+			require.NoError(t, first.set(db, &models.GovernanceOutbox{EventID: ev.ID}, map[string]any{"published_at": at.UTC(), "claimed_until": nil, "last_error": ""}))
+			return errors.New("node-2 failed")
+		})
+		_, err := o.PublishPending(t.Context())
+		require.ErrorContains(t, err, "node-2 failed")
+		published(t, db, at)
+	})
+}
+
 func TestPrune_Postgres(t *testing.T) {
 	eachEngine(t, func(t *testing.T, db *gorm.DB) {
 		c := &clock{t0.Add(100 * 24 * time.Hour)}

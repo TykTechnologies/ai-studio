@@ -204,10 +204,13 @@ func (o *Outbox) publish(ctx context.Context, row *models.GovernanceOutbox) (boo
 	defer cancel()
 	for _, handle := range o.handlers {
 		if err := handle(handled, ev); err != nil {
-			// Another replica may have the event by now.
-			return false, errors.Join(err, o.set(db.Where("claimed_by = ?", o.node), row, map[string]any{"claimed_until": o.now().UTC().Add(retryAfter(row.Attempts)), "last_error": err.Error()}))
+			// Another replica may have the event by now, or this one had lost it to
+			// one that has published it.
+			return false, errors.Join(err, o.set(db.Where("claimed_by = ? AND published_at IS NULL", o.node), row, map[string]any{"claimed_until": o.now().UTC().Add(retryAfter(row.Attempts)), "last_error": err.Error()}))
 		}
 	}
+	// Whoever has the claim by now: every handler has had the event, and nobody has
+	// to try it again.
 	return true, o.set(db, row, map[string]any{"published_at": o.now().UTC(), "claimed_until": nil, "last_error": ""})
 }
 

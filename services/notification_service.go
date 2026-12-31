@@ -215,8 +215,8 @@ var (
 )
 
 // PlainText is a name from outside for a notification's title or content that
-// does not go through SendOne or NotifyWithOptions: without tags and links, but
-// with every other character that it has.
+// does not go through SendOne or NotifyWithOptions: without what stripMarkup takes
+// for tags and links, but with every other character that it has.
 func PlainText(name string) string {
 	return stripMarkup(EscapeMarkdown(name))
 }
