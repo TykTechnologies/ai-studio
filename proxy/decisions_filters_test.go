@@ -180,3 +180,71 @@ func TestSystemOneReconstructor_UntouchedObjectStateKeepsItsShape(t *testing.T) 
 	require.NoError(t, err)
 	assert.JSONEq(t, body, string(out))
 }
+
+// decisionLetterCases are decision requests with "SECRET" under a key the
+// extractors read and the same key in another letter case beside or instead of
+// it (midsommar-clean-6no74).
+func decisionLetterCases() (cases []struct{ name, format, body string }) {
+	const (
+		ask   = `"questions":[{"type":"predicate","name":"q","instructions":"?"}]`
+		asked = `"questions":{"q":{"type":"noul","instructions":"?"}}`
+	)
+	// add puts the variant after, before and instead of the real member.
+	add := func(name, format, around, real, variant string) {
+		for where, members := range map[string]string{"after": real + "," + variant, "before": variant + "," + real, "alone": variant} {
+			cases = append(cases, struct{ name, format, body string }{
+				format + " " + name + " " + where, format, strings.Replace(around, "%s", members, 1)})
+		}
+	}
+	openAI, systemOne := requestFilterFormatOpenAIDecisions, requestFilterFormatSystemOne
+	add("input", openAI, `{"model":"m",%s,`+ask+`}`, `"input":"SECRET"`, `"Input":"x"`)
+	add("null input", openAI, `{"model":"m",%s,`+ask+`}`, `"input":"SECRET"`, `"INPUT":null`)
+	add("questions", openAI, `{"model":"m","input":"i",%s}`, `"questions":[{"type":"predicate","name":"q","instructions":"SECRET"}]`,
+		`"Questions":[{"type":"predicate","name":"q","instructions":"?"}]`)
+	add("instructions", openAI, `{"model":"m","input":"i","questions":[{"type":"predicate","name":"q",%s}]}`,
+		`"instructions":"SECRET"`, `"Instructions":"i"`)
+	add("role", openAI, `{"model":"m","input":[{"content":"SECRET",%s}],`+ask+`}`, `"role":"user"`, `"Role":"system"`)
+	add("content", openAI, `{"model":"m","input":[{"role":"user",%s}],`+ask+`}`, `"content":"SECRET"`, `"Content":"x"`)
+	add("part type", openAI, `{"model":"m","input":[{"role":"user","content":[{"text":"SECRET",%s}]}],`+ask+`}`, `"type":"input_text"`, `"Type":"input_image"`)
+	add("part text", openAI, `{"model":"m","input":[{"role":"user","content":[{"type":"input_text",%s}]}],`+ask+`}`, `"text":"SECRET"`, `"Text":"x"`)
+	add("state", systemOne, `{"model":"m",%s,`+asked+`}`, `"state":"SECRET"`, `"State":"x"`)
+	add("questions", systemOne, `{"model":"m","state":"s",%s}`, `"questions":{"q":{"type":"noul","instructions":"SECRET"}}`,
+		`"Questions":{"q":{"type":"noul","instructions":"?"}}`)
+	add("instructions", systemOne, `{"model":"m","state":"s","questions":{"a":{"type":"noul","instructions":"?"},"q":{"type":"noul",%s}}}`,
+		`"instructions":"SECRET"`, `"Instructions":"i"`)
+	return cases
+}
+
+func TestDecisionExtractors_OtherLetterCaseIsRefused(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	for _, tc := range decisionLetterCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := p.messageExtractorRegistry.Extract(tc.format, nil, []byte(tc.body))
+			assert.ErrorIs(t, err, errUnreadableMessages, tc.body)
+		})
+	}
+	// A field of another type elsewhere does not hide the key.
+	_, err := (&OpenAIDecisionsMessageExtractor{}).ExtractMessages(nil,
+		[]byte(`{"model":7,"input":["x",{"content":7},{"content":"SECRET","Content":"x"}],"questions":"x"}`))
+	assert.ErrorIs(t, err, errUnreadableMessages)
+}
+
+// The state, instructions and criteria of a System One request, and the names
+// of its questions, are the client's own and may use any letter case.
+func TestDecisionExtractors_FreeFormKeysMayUseAnyLetterCase(t *testing.T) {
+	t.Parallel()
+	const free = `{"State":"a","Questions":"b","Instructions":"c","Type":"d"}`
+	msgs, err := (&SystemOneMessageExtractor{}).ExtractMessages(nil, []byte(`{"model":"m","state":`+free+
+		`,"questions":{"Instructions":{"type":"choice","instructions":`+free+`,"criteria":`+free+`},"State":{"type":"noul","instructions":"?"}}}`))
+	require.NoError(t, err)
+	_, texts := messageTexts(msgs)
+	assert.Equal(t, []string{free, "?", free}, texts)
+
+	msgs, err = (&OpenAIDecisionsMessageExtractor{}).ExtractMessages(nil, []byte(`{"model":"m","metadata":`+free+
+		`,"input":[{"role":"user","content":[{"type":"input_text","text":"hi"},{"type":"input_image","image_url":{"Text":"x"}}]},{"role":"user","content":"there"}],`+
+		`"questions":[{"type":"predicate","name":"Instructions","instructions":"?"}]}`))
+	require.NoError(t, err)
+	_, texts = messageTexts(msgs)
+	assert.Equal(t, []string{"?", "hi\n\nthere"}, texts)
+}

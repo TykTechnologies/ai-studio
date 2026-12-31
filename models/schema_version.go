@@ -517,7 +517,10 @@ const (
 	// 106: usage_daily_state.records and purged (defaulted 0;
 	//     midsommar-clean-7hvz.3, TAS-108): the check before sealed chat
 	//     records are deleted. Additive: no older code writes the table.
-	SchemaVersion          = 106
+	// 107: apps.guardrails_changed_at (nullable; midsommar-clean-ksqzy, TAS-78):
+	//     when a change to an App last changed what a push says about its
+	//     guardrails, for the pending changes list. Additive.
+	SchemaVersion          = 107
 	MinReaderSchemaVersion = 94
 )
 

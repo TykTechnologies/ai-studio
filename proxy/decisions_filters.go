@@ -11,6 +11,7 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -67,6 +68,50 @@ func decisionMessages(req *decisions.Request) ([]llms.MessageContent, error) {
 	return out, nil
 }
 
+type (
+	// openAIDecisionKeys and systemOneKeys are the keys the extractors read
+	// text from, for checkDecisionKeys. A System One state and instructions
+	// may be any JSON, so nothing inside them is named.
+	openAIDecisionKeys struct {
+		OtherInput refusedKey `json:"INPUT"`
+		Input      []struct {
+			OtherRole    refusedKey `json:"ROLE"`
+			Role         any        `json:"role"`
+			OtherContent refusedKey `json:"CONTENT"`
+			Content      []struct {
+				OtherType refusedKey `json:"TYPE"`
+				Type      any        `json:"type"`
+				OtherText refusedKey `json:"TEXT"`
+				Text      any        `json:"text"`
+			} `json:"content"`
+		} `json:"input"`
+		OtherQuestions refusedKey             `json:"QUESTIONS"`
+		Questions      []decisionQuestionKeys `json:"questions"`
+	}
+	systemOneKeys struct {
+		OtherState     refusedKey                      `json:"STATE"`
+		State          json.RawMessage                 `json:"state"`
+		OtherQuestions refusedKey                      `json:"QUESTIONS"`
+		Questions      map[string]decisionQuestionKeys `json:"questions"`
+	}
+	decisionQuestionKeys struct {
+		OtherInstructions refusedKey      `json:"INSTRUCTIONS"`
+		Instructions      json.RawMessage `json:"instructions"`
+	}
+)
+
+// checkDecisionKeys refuses a decision request that spells one of T's keys in
+// another letter case (see refusedKey). Anything else wrong with the body is
+// left to decisions.ParseRequest: a value of another type, such as an input
+// that is a string, does not stop encoding/json from decoding the rest.
+func checkDecisionKeys[T any](body []byte) error {
+	var keys T
+	if err := json.Unmarshal(body, &keys); errors.Is(err, errUnreadableMessages) {
+		return fmt.Errorf("invalid decision request: %w", err)
+	}
+	return nil
+}
+
 // OpenAIDecisionsMessageExtractor reads OpenAI Decisions requests.
 type OpenAIDecisionsMessageExtractor struct{}
 
@@ -75,6 +120,9 @@ func (e *OpenAIDecisionsMessageExtractor) VendorName() string {
 }
 
 func (e *OpenAIDecisionsMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
+	if err := checkDecisionKeys[openAIDecisionKeys](body); err != nil {
+		return nil, err
+	}
 	req, err := decisions.ParseRequest(body, decisions.FormatOpenAI)
 	if err != nil {
 		return nil, fmt.Errorf("invalid decision request: %w", err)
@@ -90,6 +138,9 @@ func (e *SystemOneMessageExtractor) VendorName() string {
 }
 
 func (e *SystemOneMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
+	if err := checkDecisionKeys[systemOneKeys](body); err != nil {
+		return nil, err
+	}
 	req, err := decisions.ParseRequest(body, decisions.FormatSystemOne)
 	if err != nil {
 		return nil, fmt.Errorf("invalid decision request: %w", err)

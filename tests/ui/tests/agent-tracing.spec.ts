@@ -49,7 +49,7 @@ function watchExfil(page: Page): string[] {
     return hits;
 }
 
-test.describe('Agent sessions', () => {
+test.describe('Agent traces', () => {
     test('list, filters and the transcript of a tool-using turn', async ({ page }) => {
         const appId = await loginAsAdmin(page);
         const ok = conversationSession({ appId });
@@ -255,7 +255,7 @@ test.describe('Agent sessions', () => {
     });
 });
 
-test.describe('Agent sessions: content permission', () => {
+test.describe('Agent traces: content permission', () => {
     for (const role of ['Viewer', 'Auditor']) {
         test(`${role} sees metadata only, an admin sees content and is audited`, async ({ page }) => {
             const appId = await loginAsAdmin(page);
@@ -326,7 +326,7 @@ const stripExportTime = (md: string) =>
  * When Studio runs in a container, TEST_MOCK_UPSTREAM_HOST names this
  * machine as the container sees it (host.docker.internal in CI).
  */
-test.describe('Agent sessions: live capture', () => {
+test.describe('Agent traces: live capture', () => {
     test.skip(!process.env.TEST_PROXY_URL, 'set TEST_PROXY_URL to the embedded gateway (PROXY_PORT)');
 
     test('redacted content mode strips secrets and personal data', async ({ page }) => {

@@ -30,6 +30,8 @@ func TestSyncPendingChanges_RouteAndReloadAll(t *testing.T) {
 	edge := &models.EdgeInstance{EdgeID: "edge-dev", Namespace: "default", Status: models.EdgeStatusConnected}
 	require.NoError(t, db.Create(edge).Error)
 	require.NoError(t, db.Create(&models.LLM{Name: "Mock GPT", Namespace: ""}).Error)
+	require.NoError(t, db.Create(&models.Filter{Name: "Guard", Namespace: "default"}).Error)
+	// An App reaches edges without a push, so it is not listed.
 	require.NoError(t, db.Create(&models.App{Name: "Portal App", Namespace: "default"}).Error)
 
 	get := func(query string) pendingChangesResponse {
@@ -47,7 +49,7 @@ func TestSyncPendingChanges_RouteAndReloadAll(t *testing.T) {
 	for _, c := range resp.Data.Changes {
 		names[c.Type+":"+c.Name] = c.Change
 	}
-	assert.Equal(t, map[string]string{"llm:Mock GPT": "created", "app:Portal App": "created"}, names)
+	assert.Equal(t, map[string]string{"llm:Mock GPT": "created", "filter:Guard": "created"}, names)
 
 	// Non-admins may not read edges.
 	w := apitest.PerformAuthRequest(f.router, "GET", "/api/v1/sync/pending-changes?namespace=default", nil, f.member.APIKey)

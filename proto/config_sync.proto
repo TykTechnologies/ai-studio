@@ -1074,11 +1074,14 @@ message CaptureDeclaredContextProto {
   string client_info = 18;
   map<string, string> baggage = 19;
   // Coding-harness declarations (bead jyx.52): the turn id a harness
-  // declares (Codex CLI), its sub-agent instance id (Claude Code) and the
-  // harness name (claude_code, codex_cli, opencode).
+  // declares (Codex CLI, Claude Code), its sub-agent instance id (Claude Code)
+  // and the harness name (claude_code, codex_cli, opencode).
   string turn_id = 20;
   string sub_agent_id = 21;
   string harness = 22;
+  // What the harness says the request is for (Claude Code): main, subagent,
+  // compaction or auxiliary. The hub ignores any other value.
+  string request_class = 23;
 }
 
 message CaptureToolCallProto {

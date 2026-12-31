@@ -87,8 +87,14 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 		}
 	}
 
-	if err := s.EntitlementsService().GuardAppCreate(s.DB, userID, o.selfService, func(tx *gorm.DB) error { return app.Create(tx) }); err != nil {
+	if err := s.EntitlementsService().GuardAppCreate(s.DB, userID, o.selfService, func(tx *gorm.DB) error {
+		// One transaction: a refused App leaves no credential behind.
+		return tx.Transaction(func(tx *gorm.DB) error { return app.Create(tx) })
+	}); err != nil {
 		return nil, err
+	}
+	if o.created != nil {
+		o.created.id = app.ID
 	}
 	s.auditNewSubjectAssertion(app, o.agent)
 
@@ -180,6 +186,9 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 	// Emit system event
 	if s.SystemEvents != nil {
 		s.SystemEvents.EmitAppCreated(finalApp, finalApp.ID, userID)
+	}
+	if o.created != nil {
+		o.created.announced = true
 	}
 
 	return finalApp, nil
@@ -854,6 +863,9 @@ func (s *Service) deleteAppIf(ctx context.Context, id uint, emit, projectHost bo
 		if err := clearAppGrants(tx, app); err != nil {
 			return err
 		}
+		if err := models.MarkAppGuardrails(tx, id); err != nil {
+			return err
+		}
 		return app.Delete(tx)
 	}); err != nil {
 		return false, err
@@ -1097,7 +1109,7 @@ func (s *Service) AddLLMToApp(appID, llmID uint) error {
 	if err := s.refuseMemberAppChange(appID, appOptions{}); err != nil {
 		return err
 	}
-	return app.AddLLM(s.DB, llm)
+	return s.changeAppLLMs(appID, func(tx *gorm.DB) error { return app.AddLLM(tx, llm) })
 }
 
 // RemoveLLMFromApp removes an LLM from an app
@@ -1115,7 +1127,33 @@ func (s *Service) RemoveLLMFromApp(appID, llmID uint) error {
 	if err := s.refuseMemberAppChange(appID, appOptions{}); err != nil {
 		return err
 	}
-	return app.RemoveLLM(s.DB, llm)
+	return s.changeAppLLMs(appID, func(tx *gorm.DB) error { return app.RemoveLLM(tx, llm) })
+}
+
+// changeAppLLMs runs change, a change to the App's LLMs, in a transaction with
+// the App's row locked, and moves its updated_at if they changed.
+func (s *Service) changeAppLLMs(appID uint, change func(tx *gorm.DB) error) error {
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockApp(tx, appID); err != nil {
+			return err
+		}
+		held := func() (ids []uint, err error) {
+			err = tx.Table("app_llms").Where("app_id = ?", appID).Order("llm_id").Pluck("llm_id", &ids).Error
+			return ids, err
+		}
+		before, err := held()
+		if err != nil {
+			return err
+		}
+		if err := change(tx); err != nil {
+			return err
+		}
+		after, err := held()
+		if err != nil || slices.Equal(before, after) {
+			return err
+		}
+		return models.TouchApps(tx, appID)
+	})
 }
 
 // GetAppLLMs retrieves all LLMs associated with an app
@@ -1476,7 +1514,7 @@ func (s *Service) CreateAppWithResources(
 		if err != nil {
 			return nil, fmt.Errorf("unknown resource type %s: %w", pr.ResourceTypeSlug, err)
 		}
-		if err := s.SetAppPluginResources(app.ID, prt.ID, pr.InstanceIDs); err != nil {
+		if err := s.SetAppPluginResources(app.ID, prt.ID, pr.InstanceIDs, opts...); err != nil {
 			return nil, fmt.Errorf("failed to set plugin resources for type %s: %w", pr.ResourceTypeSlug, err)
 		}
 	}

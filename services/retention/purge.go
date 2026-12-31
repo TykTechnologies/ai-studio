@@ -24,7 +24,8 @@ const (
 )
 
 // batch runs f, which deletes n records, in a transaction that also counts them in
-// run, if there is one. The first that deletes any creates the run's row.
+// run, if there is one. The first that deletes any creates the run's row, so a run
+// that removed something always has its own: store never adds it to an older one.
 func (s *Service) batch(ctx context.Context, run *models.RetentionRun, f func(tx *gorm.DB) (n int64, err error)) (n int64, err error) {
 	var next models.RetentionRun
 	if run != nil {

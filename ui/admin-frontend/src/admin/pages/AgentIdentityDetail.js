@@ -232,7 +232,7 @@ const AgentIdentityDetail = () => {
               );
             })}
           <SecondaryLinkButton startIcon={<ArrowBackIcon />} onClick={() => navigate("/admin/agent-identities")}>
-            Back to agents
+            Back to agent identities
           </SecondaryLinkButton>
         </Box>
       </TitleBox>

@@ -90,3 +90,32 @@ func TestEdgeTraceIdentityValidation(t *testing.T) {
 	assert.Equal(t, "", edgeRequestID(strings.Repeat("r", 65)))
 	assert.Equal(t, "", edgeRequestID("req\x00"))
 }
+
+// A call an edge reported is linked to its trace as one of Studio's own is.
+func TestSendAnalyticsPulse_CallLinkedToItsTrace(t *testing.T) {
+	db := setupPulseTestDB(t)
+	require.NoError(t, db.AutoMigrate(models.AgentTraceModels()...))
+	server := setupControlServer(t, db)
+	require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte{0, 0xf0, 0x67, 0xaa, 0x0b, 0xa9, 0x02, 0xb7}, TraceID: make([]byte, 16),
+		SessionID: "trace", Kind: "llm", Name: "chat", StartTime: time.Now().UTC(), Status: "ok", ContentState: "off"}).Error)
+
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{
+		EdgeId: "edge-1", EdgeNamespace: "test", SequenceNumber: 1, TotalRecords: 1,
+		AnalyticsEvents: []*pb.AnalyticsEvent{{RequestId: "req_edge_1", TraceSpanId: "00F067AA0BA902B7", AppId: 1, LlmId: 1, UserId: 3,
+			RequestTokens: 3, ResponseTokens: 4, TotalTokens: 7,
+			ModelName: "gpt-4o", Vendor: "openai", StatusCode: 200, Timestamp: timestamppb.New(time.Now())}},
+	})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+
+	var rec models.LLMChatRecord
+	require.Eventually(t, func() bool {
+		var logs int64
+		db.Model(&models.ProxyLog{}).Count(&logs)
+		return logs == 1 && db.Limit(1).Find(&rec).RowsAffected == 1
+	}, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, models.RecordSourceEdge, rec.Source)
+	traces, err := models.CallTraces(db, models.AgentTraceAppScope{AllApps: true}, []uint{rec.ID})
+	require.NoError(t, err)
+	assert.Equal(t, models.CallTrace{SessionID: "trace", SpanID: "00f067aa0ba902b7"}, traces[rec.ID])
+}

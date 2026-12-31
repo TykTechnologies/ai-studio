@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -123,6 +124,12 @@ type CodingSessionCall struct {
 	// RequestID finds the call in the proxy logs. Only with permission to read
 	// those.
 	RequestID string `json:"request_id,omitempty"`
+	// TraceSessionID and TraceSpanID are the call's step in agent tracing, or
+	// TraceMissingReason says why there is none. Only while tracing is on, and
+	// with permission to read traces.
+	TraceSessionID     string                          `json:"trace_session_id,omitempty"`
+	TraceSpanID        string                          `json:"trace_span_id,omitempty"`
+	TraceMissingReason agenttracing.TraceMissingReason `json:"trace_missing_reason,omitempty" swaggertype:"string" enums:"not_traced,expired,unavailable"`
 }
 
 // CodingSessionCallList is a page of calls.
@@ -221,7 +228,7 @@ func (a *API) getCodingSession(c *gin.Context) {
 }
 
 // @Summary List the calls of a coding-agent session
-// @Description The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those.
+// @Description The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those. With permission to read traces, and while agent tracing is on (Enterprise), each call also has trace_session_id and trace_span_id, or trace_missing_reason.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -268,17 +275,23 @@ func (a *API) listCodingSessionCalls(c *gin.Context) {
 			out[i].RequestID = r.RequestID
 		}
 	}
+	a.addCallTraces(c, out)
 	c.JSON(http.StatusOK, CodingSessionCallList{Data: out, Meta: CodingSessionPageMeta{TotalCount: total, Page: page, PageSize: size}})
 }
 
 // codingSessionPage reads page and page_size.
 func codingSessionPage(c *gin.Context) (page, size int, ok bool) {
+	return codingSessionPageOf(c, 25)
+}
+
+// codingSessionPageOf is codingSessionPage with another default size.
+func codingSessionPageOf(c *gin.Context, defaultSize int) (page, size int, ok bool) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if err != nil || page < 1 || page > 1_000_000 {
 		analyticsBadRequest(c, "Invalid page")
 		return 0, 0, false
 	}
-	size, err = strconv.Atoi(c.DefaultQuery("page_size", "25"))
+	size, err = strconv.Atoi(c.DefaultQuery("page_size", strconv.Itoa(defaultSize)))
 	if err != nil || size < 1 || size > maxCodingSessionPage {
 		analyticsBadRequest(c, "page_size must be 1 to 100")
 		return 0, 0, false

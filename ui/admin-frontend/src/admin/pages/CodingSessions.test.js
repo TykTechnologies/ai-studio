@@ -312,6 +312,100 @@ describe("CodingSessionDetail", () => {
   });
 });
 
+describe("CodingSessionDetail with agent traces", () => {
+  const TRACE = "0192a4c8-7f00-7000-8000-000000000001";
+  const SPAN = "00f067aa0ba902b7";
+  const trace = (over = {}) => ({ trace_session_id: TRACE, app_id: 7, started_at: "2026-12-22T10:00:00Z", calls: 3, first_span_id: SPAN, ...over });
+  const linked = (over = {}) => call({ trace_session_id: TRACE, trace_span_id: SPAN, ...over });
+  let traces;
+
+  beforeEach(() => {
+    mockEnterprise = true;
+    traces = () => Promise.resolve({ data: { data: [trace()], meta: { total_count: 1 } } });
+    const answer = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) => (url === `${LIST}/5/traces` ? traces() : answer(url)));
+  });
+
+  it("links the session to its only trace", async () => {
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByRole("link", { name: "Open trace" })).toHaveAttribute("href", `/admin/agent-sessions/${TRACE}?span=${SPAN}`);
+  });
+
+  it("lists several traces with their start and calls", async () => {
+    const other = trace({ trace_session_id: "0192a4c8-7f00-7000-8000-000000000002", first_span_id: "00f067aa0ba902b8", started_at: "2026-12-22T09:00:00Z", calls: 1 });
+    traces = () => Promise.resolve({ data: { data: [trace(), other], meta: { total_count: 120 } } });
+    renderAt("/admin/coding-sessions/5");
+    fireEvent.click(await screen.findByRole("button", { name: "Open trace (120)" }));
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringMatching(/ · 3 calls$/), expect.stringMatching(/ · 1 call$/)]);
+    expect(screen.getByText("Only the latest 2 are listed.")).toBeInTheDocument();
+    fireEvent.click(items[1]);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/admin/agent-sessions/${other.trace_session_id}?span=${other.first_span_id}`);
+  });
+
+  it.each([
+    ["tracing_off", /^Agent tracing is off/],
+    ["not_traced", /^This session was not traced/],
+    ["expired", /older than traces are kept/],
+    ["unavailable", /^No trace found for this session\. A recent call can take a minute/],
+    ["a_newer_reason", /^No trace found for this session/],
+  ])("says why the session has no trace: %s", async (reason, text) => {
+    traces = () => Promise.resolve({ data: { data: [], meta: { total_count: 0 }, missing_reason: reason } });
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it("keeps the rest of the page when the trace cannot be looked up", async () => {
+    traces = () => Promise.reject(new Error("down"));
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText("Could not look up the trace.")).toBeInTheDocument();
+    expect(await screen.findByText("claude-sonnet-5-6")).toBeInTheDocument();
+  });
+
+  it("opens the trace at a call's step", async () => {
+    calls = [linked(), linked({ id: 2, trace_span_id: "00f067aa0ba902b9" })];
+    renderAt("/admin/coding-sessions/5");
+    const table = await screen.findByRole("table", { name: "Calls" });
+    const links = await within(table).findAllByRole("link", { name: "Open trace" });
+    expect(within(table).getAllByRole("link", { name: "View log" })).toHaveLength(2);
+    fireEvent.click(links[1]);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/admin/agent-sessions/${TRACE}?span=00f067aa0ba902b9`);
+  });
+
+  it("says why calls have no trace, each reason once", async () => {
+    calls = ["not_traced", "expired", "unavailable", "unavailable"].map((r, i) => call({ id: i + 1, trace_missing_reason: r }));
+    renderAt("/admin/coding-sessions/5");
+    const table = await screen.findByRole("table", { name: "Calls" });
+    expect(await within(table).findAllByText("Not found")).toHaveLength(2);
+    expect(within(table).getByText("Not traced")).toBeInTheDocument();
+    expect(within(table).getByText("No longer kept")).toBeInTheDocument();
+    expect(screen.getByText(/^Not traced: /)).toBeInTheDocument();
+    expect(screen.getByText(/^No longer kept: /)).toBeInTheDocument();
+    expect(screen.getByText(/^Not found: .* A recent call can take a minute to appear\.$/)).toBeInTheDocument();
+  });
+
+  it("has no trace column while tracing is off", async () => {
+    traces = () => Promise.resolve({ data: { data: [], meta: { total_count: 0 }, missing_reason: "tracing_off" } });
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText("claude-sonnet-5-6")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Trace" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["without the right to read traces", true, (p) => p !== "traces:read"],
+    ["in the Community Edition", false, () => true],
+  ])("shows nothing about traces %s", async (_, enterprise, granted) => {
+    mockEnterprise = enterprise;
+    mockGranted = granted;
+    mockGrantedAnywhere = () => true;
+    calls = [linked()];
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText("claude-sonnet-5-6")).toBeInTheDocument();
+    expect(screen.queryByText(/trace/i)).not.toBeInTheDocument();
+    expect(requests(`${LIST}/5/traces`)).toHaveLength(0);
+  });
+});
+
 describe("CodingSessionDetail with the context ledger", () => {
   const part = (over = {}) => ({
     category_id: 41,

@@ -157,6 +157,18 @@ config:
   # CLUSTER_NODE_LABEL: names this release's replicas on the cluster status,
   # e.g. site-a and site-b for two releases in two clusters (default "studio").
   clusterNodeLabel: ""
+  # TRUSTED_PROXIES: the addresses or CIDR ranges, with commas between them, of
+  # all proxies in front of Studio that add the client's address to
+  # X-Forwarded-For. Studio believes only these about it. Needed if a load
+  # balancer has public addresses, or if there are two proxies in a row;
+  # otherwise everyone behind them counts as one address. Empty: a proxy with a
+  # private address, such as an ingress controller, is believed. The widest
+  # ranges are /8 for IPv4 and /16 for IPv6: with fd00::/8 Studio doesn't start.
+  # "none": no proxy is. Set this if clients reach Studio through something
+  # that only passes connections on (a TCP load balancer), or a Service that
+  # replaces the client's address with a node's, also if its address is
+  # private. Everyone behind it then counts as one address.
+  trustedProxies: ""
   # CSRF_KEY (sensitive — stored in Secret). Required with replicaCount > 1:
   # every replica must share it. Generate with: openssl rand -hex 32
   csrfKey: ""

@@ -4,6 +4,7 @@ import { Box, Button, Chip, Menu, MenuItem, Stack, Tooltip, Typography } from "@
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
+import { OpenCodingSession } from "./CodingSessionLinks";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
 import Unverified from "../common/Unverified";
@@ -99,6 +100,7 @@ export const SessionHeader = ({ onNotify }) => {
           </Button>
         )}
         <Box sx={{ flexGrow: 1 }} />
+        <OpenCodingSession sessionId={s.id} />
         <Button
           variant="outlined"
           endIcon={<ArrowDropDownIcon />}

@@ -22,9 +22,10 @@ const maxPendingChanges = 200
 
 // PendingChange is one object that changed since the last push.
 type PendingChange struct {
-	Type string `json:"type"` // llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price
+	Type string `json:"type"` // llm, app_guardrails, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price
 	// ID and Name are left out (Hidden set) for an object the caller cannot
-	// see: an App or router in a Workspace their read does not cover.
+	// see: a router, or an App's guardrails, in a Workspace their read does not
+	// cover.
 	ID     uint      `json:"id,omitempty"`   // object id
 	Name   string    `json:"name,omitempty"` // display name at the time of the query
 	Change string    `json:"change"`         // created | updated | deleted
@@ -101,15 +102,27 @@ type pendingChangeSource struct {
 	nameExpr   string
 	namespaced bool
 	stamped    bool
+	// changedAt, when set, is the column with the time of the last change of
+	// this type: a part of the table's objects, whose other changes are not
+	// listed. It is set too when an object's creation or deletion counts.
+	changedAt string
 }
 
 // pendingChangeSources mirrors what grpc.ControlServer.getConfigurationSnapshot
-// puts on the wire, plus LLMs (apps reference them). Keep the two in step.
-// OAuth clients and access tokens are left out: an edge gets them on demand
-// (ValidateAccessToken), so they never wait for a push.
+// puts on the wire. Keep the two in step.
+// Apps are left out: an edge fetches a new one on first use and brings one it
+// holds up to date within minutes, so they never wait for a push. So are OAuth
+// clients and access tokens, which an edge gets on demand
+// (ValidateAccessToken).
+// What does wait is an App's guardrail policy: its capability, its approved
+// guardrail exceptions and its approved prompt templates. app_guardrails lists
+// a change of the capability, and an App that takes any of them in or out of
+// the snapshot (models.MarkAppGuardrails). A change to an exception or a
+// template itself is not listed.
 var pendingChangeSources = []pendingChangeSource{
 	{typ: "llm", model: &models.LLM{}, nameExpr: "name", namespaced: true, stamped: true},
-	{typ: "app", model: &models.App{}, nameExpr: "name", namespaced: true, stamped: true},
+	{typ: "app_guardrails", model: &models.App{}, nameExpr: "name", namespaced: true, stamped: true,
+		changedAt: "guardrails_changed_at"},
 	{typ: "filter", model: &models.Filter{}, nameExpr: "name", namespaced: true, stamped: true},
 	{typ: "tool", model: &models.Tool{}, nameExpr: "name", namespaced: true, stamped: true},
 	{typ: "datasource", model: &models.Datasource{}, nameExpr: "name", namespaced: true, stamped: true},
@@ -452,7 +465,9 @@ func (s *SyncStatusService) pendingTotals(namespace string, since *time.Time, de
 // compare their deletion against. The time filter uses updated_at and
 // deleted_at only: GORM stamps updated_at alongside created_at on insert,
 // so a row created after the push is also updated after it, and a soft
-// delete leaves updated_at alone.
+// delete leaves updated_at alone. A source with a changedAt column filters on
+// that one instead, and its rows carry it as updated_at, with no creation time:
+// they are updates, or deletions.
 func (s *SyncStatusService) pendingUnion(namespace string, since *time.Time, defaultWorkspaceID uint, exact bool) (string, []interface{}, error) {
 	return s.pendingUnionOf(namespace, since, defaultWorkspaceID, exact, 0)
 }
@@ -485,9 +500,19 @@ func (s *SyncStatusService) pendingUnionOf(namespace string, since *time.Time, d
 			where = append(where, "(namespace = '' OR namespace = ?)")
 			args = append(args, models.CanonicalNamespace(namespace))
 		}
-		if since == nil {
+		times := "created_at, updated_at, deleted_at"
+		switch {
+		case src.changedAt != "":
+			times = fmt.Sprintf("CAST(NULL AS TIMESTAMP) AS created_at, %s AS updated_at, deleted_at", src.changedAt)
+			if since == nil {
+				where = append(where, "deleted_at IS NULL", src.changedAt+" IS NOT NULL")
+			} else {
+				where = append(where, src.changedAt+" > ?")
+				args = append(args, *since)
+			}
+		case since == nil:
 			where = append(where, "deleted_at IS NULL")
-		} else {
+		default:
 			where = append(where, "(updated_at > ? OR deleted_at > ?)")
 			args = append(args, *since, *since)
 			if exact {
@@ -497,8 +522,8 @@ func (s *SyncStatusService) pendingUnionOf(namespace string, since *time.Time, d
 		}
 
 		branch := fmt.Sprintf(
-			"SELECT ? AS typ, %s AS name, id, %s AS ws, created_at, updated_at, deleted_at FROM %s WHERE %s",
-			src.nameExpr, ws, table, strings.Join(where, " AND "))
+			"SELECT ? AS typ, %s AS name, id, %s AS ws, %s FROM %s WHERE %s",
+			src.nameExpr, ws, times, table, strings.Join(where, " AND "))
 		if branchLimit > 0 {
 			branch = fmt.Sprintf("SELECT * FROM (%s ORDER BY updated_at DESC LIMIT ?) AS b%d", branch, len(branches))
 			args = append(args, branchLimit)
@@ -571,7 +596,8 @@ func tableOf(db *gorm.DB, model interface{}) (string, error) {
 // EnsurePendingChangeIndexes creates the index each source table needs for
 // the since-last-push filter: (namespace, updated_at) where the query also
 // narrows by namespace, plain (updated_at) on global tables (gorm.Model
-// indexes deleted_at already). Idempotent; run once at start-up after the
+// indexes deleted_at already), and with the changedAt column instead of
+// updated_at for a source that has one. Idempotent; run once at start-up after the
 // tables exist.
 func EnsurePendingChangeIndexes(db *gorm.DB) error {
 	if db == nil {
@@ -582,7 +608,7 @@ func EnsurePendingChangeIndexes(db *gorm.DB) error {
 		if err != nil {
 			return err
 		}
-		name, columns := pendingChangeIndex(table, src.namespaced)
+		name, columns := pendingChangeIndex(table, src)
 		sql := fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s %s", name, table, columns)
 		if err := db.Exec(sql).Error; err != nil {
 			return fmt.Errorf("pending changes: index %s: %w", name, err)
@@ -593,11 +619,15 @@ func EnsurePendingChangeIndexes(db *gorm.DB) error {
 
 // pendingChangeIndex names the index EnsurePendingChangeIndexes creates for
 // a table and lists its columns.
-func pendingChangeIndex(table string, namespaced bool) (name, columns string) {
-	if namespaced {
-		return fmt.Sprintf("idx_%s_ns_updated_at", table), "(namespace, updated_at)"
+func pendingChangeIndex(table string, src pendingChangeSource) (name, columns string) {
+	at := "updated_at"
+	if src.changedAt != "" {
+		at = src.changedAt
 	}
-	return fmt.Sprintf("idx_%s_updated_at", table), "(updated_at)"
+	if src.namespaced {
+		return fmt.Sprintf("idx_%s_ns_%s", table, at), "(namespace, " + at + ")"
+	}
+	return fmt.Sprintf("idx_%s_%s", table, at), "(" + at + ")"
 }
 
 type pendingChangeKind struct {
@@ -613,6 +643,9 @@ func classifyPendingChange(row pendingChangeRow, since *time.Time) (pendingChang
 	if since == nil {
 		if row.DeletedAt.Valid {
 			return pendingChangeKind{}, false
+		}
+		if !row.CreatedAt.Valid { // a changedAt source
+			return pendingChangeKind{kind: PendingChangeUpdated, at: row.UpdatedAt.Time}, true
 		}
 		return pendingChangeKind{kind: PendingChangeCreated, at: row.CreatedAt.Time}, true
 	}

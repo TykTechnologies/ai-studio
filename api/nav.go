@@ -133,18 +133,24 @@ func adminNav(in navInputs) []NavItem {
 			when(f("feature_chat"), page("catalog-tools", "Tool catalogs", "/admin/catalogs/tools", r("tool-catalogues"))),
 		))
 	}
-	// Agent Call Tracing (Enterprise): only while it runs, never in CE. It
-	// follows Access and Catalogs, which stay adjacent, and leads the things
-	// being governed: what agents did with them.
-	out = append(out, when(f("feature_agent_tracing"), NavItem{ID: "agent-sessions", Text: "Agent sessions",
-		Icon: "account-tree", Path: "/admin/agent-sessions", Permission: string(r("traces"))})...)
-	// Coding agents (TAS-83), in both editions: their sessions come from the
-	// chat records, not from Agent Call Tracing.
-	out = append(out, group("coding-agents", "Coding agents", "terminal", []NavItem{
-		page("coding-sessions", "Coding sessions", "/admin/coding-sessions", r("analytics")),
-		page("agent-types", "Agent types", "/admin/agent-types", r("agent-types")),
-		page("agent-policies", "Agent policies", "/admin/agent-policies", r("policy-packs")),
-	},
+	// Everything about agents (TAS-156). The group follows Access and
+	// Catalogs, which stay adjacent, and leads the things being governed: who
+	// the agents are, then what they did. Its ID is from when it only held
+	// the coding agents' pages (TAS-83).
+	out = append(out, group("coding-agents", "Agents", "terminal",
+		// Agent identities are Apps, so they need the portal, or gateway-only
+		// mode (no portal, no chat).
+		when(f("feature_portal") || (f("feature_gateway") && !f("feature_chat")),
+			page("agent-identities", "Agent identities", "/admin/agent-identities", r("apps"))),
+		// Agent Call Tracing (Enterprise): only while it runs, never in CE.
+		when(f("feature_agent_tracing"), page("agent-sessions", "Agent traces", "/admin/agent-sessions", r("traces"))),
+		// Coding agents, in both editions: their sessions come from the chat
+		// records, not from Agent Call Tracing.
+		[]NavItem{
+			page("coding-sessions", "Coding sessions", "/admin/coding-sessions", r("analytics")),
+			page("agent-types", "Agent types", "/admin/agent-types", r("agent-types")),
+			page("agent-policies", "Agent policies", "/admin/agent-policies", r("policy-packs")),
+		},
 		// Which policy version each sign-in was served (TAS-102).
 		when(in.enterprise && in.readsUsers, page("policy-status", "Policy status", "/admin/policy-status", r("policy-packs"))),
 		// What the tool rules decided (TAS-109).
@@ -177,17 +183,13 @@ func adminNav(in navInputs) []NavItem {
 	// under "Apps & credentials" in gateway-only mode (no portal, no chat).
 	if f("feature_gateway") && !f("feature_portal") && !f("feature_chat") {
 		out = append(out, group("apps-credentials", "Apps & credentials", "grid-2-plus",
-			[]NavItem{
-				page("apps", "Apps", "/admin/apps", r("apps")),
-				page("agent-identities", "Agents", "/admin/agent-identities", r("apps")),
-			}))
+			[]NavItem{page("apps", "Apps", "/admin/apps", r("apps"))}))
 	}
 	if f("feature_portal") {
 		out = append(out,
 			group("ai-portal", "Portal administration", "display",
 				[]NavItem{
 					page("portal-apps", "Apps", "/admin/apps", r("apps")),
-					page("agent-identities", "Agents", "/admin/agent-identities", r("apps")),
 					page("edge-gateways", "Edge Gateways", "/admin/edge-gateways", r("edges")),
 				},
 				when(f("feature_tyk_mcp"), page("mcp-credentials", "MCP credentials", "/admin/mcp-credentials", r("mcp-credentials"))),

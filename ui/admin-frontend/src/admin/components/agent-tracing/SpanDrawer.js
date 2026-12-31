@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -24,6 +25,7 @@ import {
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import { useSessionDetail } from "./SessionDetailContext";
+import { OpenCodingCall } from "./CodingSessionLinks";
 import {
   INPUT_PARTS,
   KIND_LABELS,
@@ -43,6 +45,10 @@ import {
 import { formatCost, formatDuration } from "./sessionFilters";
 import Unverified from "../common/Unverified";
 import agentTracingService from "../../services/agentTracingService";
+import { usePermissions } from "../../context/PermissionsContext";
+import { P } from "../../rbac/permissions";
+import { requestLogPath } from "../../utils/requestLogLink";
+import { RequestIdText, spanRequestId } from "./ComplianceEventLink";
 
 // The span detail drawer (spec §6.2): right-anchored and resizable, with
 // Overview, Input, Output, Attributes and Links tabs. The span's links and
@@ -237,7 +243,28 @@ const Row = ({ label, children }) =>
     </TableRow>
   );
 
+// The request ID of a model call, with the way to its log for those who may
+// open it: the log is a dialog on the App's page (as in CodingSessionDetail).
+const RequestLog = ({ id, span }) => {
+  const { appId } = useSessionDetail();
+  const { can, canAnywhere = can } = usePermissions();
+  return (
+    <>
+      <RequestIdText id={id} />
+      {Boolean(appId) && can(P.PROXY_LOGS_READ) && canAnywhere(P.APPS_READ) && (
+        <>
+          {" "}
+          <Link component={RouterLink} to={requestLogPath(appId, id, span.start_time)}>
+            View log
+          </Link>
+        </>
+      )}
+    </>
+  );
+};
+
 const Overview = ({ span, events, resources }) => {
+  const requestId = spanRequestId(span);
   const u = span.usage || {};
   const candidates = (span.links || []).filter((l) => l.type === "candidate");
   return (
@@ -276,7 +303,7 @@ const Overview = ({ span, events, resources }) => {
           <Row label="Catalogue match">{catalogueMatchText(span) || undefined}</Row>
           <Row label="Tools offered">{attrNames(attrsOf(span)["tyk.tools.offered"]).join(", ") || undefined}</Row>
           <Row label="Calls not offered">{attrNames(attrsOf(span)["tyk.tool_calls.not_offered"]).join(", ") || undefined}</Row>
-          <Row label="Request log">{span.analytics_ref}</Row>
+          <Row label="Request log">{requestId ? <RequestLog id={requestId} span={span} /> : undefined}</Row>
         </TableBody>
       </Table>
       {candidates.length > 0 && (
@@ -405,6 +432,9 @@ const SpanDrawer = () => {
                 {KIND_LABELS[span.kind] || span.kind}
                 {span.inferred ? " · inferred" : ""}
               </Typography>
+              <Box>
+                <OpenCodingCall span={span} appId={appId} />
+              </Box>
             </Box>
             <IconButton aria-label="Close span details" onClick={() => dispatch({ type: "close" })}>
               <CloseIcon />

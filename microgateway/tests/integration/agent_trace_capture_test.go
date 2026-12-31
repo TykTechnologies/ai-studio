@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -210,6 +211,41 @@ func TestAgentTraceCapture_EdgeLLMCallsReachThePulse(t *testing.T) {
 	assert.Equal(t, outer.TraceID, attempt.TraceID, "both hops share the trace")
 	assert.Equal(t, appID, outer.Identity.AppID)
 	assertEdgeLLMEvent(t, attempt, appID)
+}
+
+// TAS-138: an edge's model calls carry the request id the client was answered
+// with, streamed or not, with no guardrail or filter involved.
+func TestAgentTraceCapture_EdgeRequestID(t *testing.T) {
+	baseURL, hub, _ := setupCaptureGateway(t)
+	seen := 0
+	for _, tc := range []struct {
+		path, extra string
+		events      int // an /ai/ call is its outer event and one attempt
+	}{
+		{"/llm/rest/mock-openai/v1/chat/completions", "", 1},
+		{"/llm/stream/mock-openai/v1/chat/completions", `"stream":true,`, 1},
+		{"/ai/mock-openai/v1/chat/completions", "", 2},
+	} {
+		body := `{` + tc.extra + `"model":"gpt-4","messages":[{"role":"user","content":"hello"}]}`
+		req, err := http.NewRequest(http.MethodPost, baseURL+tc.path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+trafficTestToken)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode, tc.path)
+		id := resp.Header.Get(requestid.Header)
+		require.True(t, requestid.Valid(id), tc.path)
+
+		var evs []*agenttrace.Event
+		require.Eventually(t, func() bool { evs = hub.llmEvents(); return len(evs) >= seen+tc.events }, 10*time.Second, 25*time.Millisecond, tc.path)
+		for _, ev := range evs[seen:] {
+			assert.Equal(t, id, ev.Attributes[agenttrace.AttrRequestID], tc.path)
+		}
+		seen = len(evs)
+	}
 }
 
 // An App the hub switched tracing off for is not captured on the edge: the

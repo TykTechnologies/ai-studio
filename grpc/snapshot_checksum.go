@@ -110,12 +110,16 @@ func computeSnapshotChecksum(snapshot *pb.ConfigurationSnapshot, normalize func(
 	for _, tool := range checksumSnapshot.Tools {
 		tool.CreatedAt = nil
 		tool.UpdatedAt = nil
+		// Which Apps hold the tool belongs to the Apps, excluded above. An
+		// edge goes by each App's own list, which reaches it without a push.
+		tool.AppIds = nil
 	}
 
 	// Clear volatile fields from nested DatasourceConfig messages
 	for _, ds := range checksumSnapshot.Datasources {
 		ds.CreatedAt = nil
 		ds.UpdatedAt = nil
+		ds.AppIds = nil // as for tools
 	}
 
 	// Use deterministic marshaling to ensure consistent byte order for maps and repeated fields

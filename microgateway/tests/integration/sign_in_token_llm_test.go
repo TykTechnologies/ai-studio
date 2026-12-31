@@ -14,9 +14,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -202,6 +204,19 @@ func TestEdge_ClaudeCodeSignInPath(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, "%s", got)
 	assert.Contains(t, string(got), `"id":"claude-opus-5-5"`)
 	assert.NotContains(t, string(got), "gpt-secret")
+
+	// GitHub Copilot CLI sends the token as an Anthropic API key, to the
+	// LLM's own endpoint.
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/llm/rest/mock-openai/v1/messages", strings.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("X-Api-Key", signInToken)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	got, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", got)
+	assert.Contains(t, string(got), "pong")
 
 	status, got = gatewayPost(t, gw+"/v1/messages", signInToken, `{"model":"claude-haiku-4-5","messages":[]}`)
 	assert.Equal(t, http.StatusForbidden, status, "a model no LLM of the App allows: %s", got)

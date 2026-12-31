@@ -24,9 +24,19 @@ type capabilityHub struct {
 	tool   models.Tool
 }
 
-func newCapabilityHub(t *testing.T) *capabilityHub {
+// callbackServer is setupTestServer for a test that registers gorm callbacks:
+// the budget sync is stopped, since it queries the same DB, and registering a
+// callback while a query runs is a data race.
+func callbackServer(t *testing.T) (*ControlServer, *gorm.DB) {
 	t.Helper()
 	server, db := setupTestServer(t, nil)
+	server.budgetSyncService.Stop()
+	return server, db
+}
+
+func newCapabilityHub(t *testing.T) *capabilityHub {
+	t.Helper()
+	server, db := callbackServer(t)
 	cred := &models.Credential{KeyID: "key", Secret: "secret-of-app", Active: true}
 	require.NoError(t, cred.Create(db))
 	h := &capabilityHub{server: server, db: db,
@@ -204,12 +214,13 @@ func TestCurrentGuardrailCapability_ComesWithAnAccessToken(t *testing.T) {
 	require.True(t, ran())
 	require.Len(t, r.App.ToolIds, 1)
 	assert.Equal(t, "acting", r.App.CurrentGuardrailCapability)
+	assert.True(t, r.App.SettingsComplete)
 }
 
 // A page of the credential sync reads the capabilities of its Apps at once,
 // and only those attested below acting.
 func TestCredentialSync_OneCapabilityReadPerPage(t *testing.T) {
-	server, db := setupTestServer(t, nil)
+	server, db := callbackServer(t)
 	want := map[string]string{}
 	for i, c := range []string{"read_only", "read_tools", "read_only", "acting", ""} {
 		cred := &models.Credential{KeyID: "key-" + string(rune('a'+i)), Secret: "secret-" + string(rune('a'+i)), Active: true}
@@ -252,4 +263,45 @@ func TestSnapshotChecksum_LeavesOutTheCurrentCapability(t *testing.T) {
 	after, err = computeSnapshotChecksum(snap, nil)
 	require.NoError(t, err)
 	assert.NotEqual(t, before, after)
+}
+
+// Every App sent for a credential has its plugin resources, says that it does,
+// and has the capability read after them. One whose plugin resources cannot be
+// read is not sent: it would lose them on the edge.
+func TestAppSettings_ComeWithEveryAppSentOnDemand(t *testing.T) {
+	for _, name := range deliveryNames[:3] { // the snapshot says nothing: it always has them
+		t.Run(name, func(t *testing.T) {
+			h := newCapabilityHub(t)
+			h.server.budgetSyncService.Stop() // its queries race with registering a callback
+			got := h.deliveries(t)[name]()
+			assert.True(t, got.SettingsComplete, "with none too")
+			assert.Empty(t, got.PluginResources)
+
+			prt := &models.PluginResourceType{PluginID: 1, Slug: "kb", Name: "KB", AccessGrantedViaApp: true}
+			require.NoError(t, h.db.Create(prt).Error)
+			ran := h.beforeQueryOf(t, "app_plugin_resources", func() {
+				require.NoError(t, h.db.Exec("INSERT INTO app_plugin_resources (app_id, plugin_resource_type_id, instance_id) VALUES (?, ?, 'kb-1')", h.app.ID, prt.ID).Error)
+				h.setCapability(t, "")
+			})
+			got = h.deliveries(t)[name]()
+			require.True(t, ran())
+			assert.True(t, got.SettingsComplete)
+			require.Len(t, got.PluginResources, 1)
+			assert.Equal(t, []string{"kb-1"}, got.PluginResources[0].InstanceIds)
+			assert.Equal(t, "acting", got.CurrentGuardrailCapability)
+		})
+	}
+	h := newCapabilityHub(t)
+	h.server.budgetSyncService.Stop()
+	require.NoError(t, h.db.Callback().Query().Before("gorm:query").Register("test:fail_resources", func(tx *gorm.DB) {
+		if tx.Statement.Table == "app_plugin_resources" {
+			_ = tx.AddError(errors.New("injected read failure"))
+		}
+	}))
+	_, err := h.server.ValidateToken(tokenCtx(h.server, "edge"), &pb.TokenValidationRequest{Token: "secret-of-app", EdgeId: "edge-001", EdgeNamespace: "edge"})
+	assert.Error(t, err)
+	_, err = h.server.readyApp(uint32(h.app.ID))
+	assert.Error(t, err)
+	_, err = h.server.CredentialSyncRows(context.Background(), 0, 100, nil)
+	assert.Error(t, err)
 }

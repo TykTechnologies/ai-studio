@@ -106,6 +106,7 @@ func fullEvent() *Event {
 			Harness:         "codex_cli",
 			TurnID:          "01a158d5-cbec-7402-855c-dc25520c80b0",
 			SubAgentID:      "a42171bcd11f9f20c",
+			RequestClass:    "subagent",
 		},
 		Extracts: Extracts{
 			ToolCalls:          []ToolCallRequest{{ID: "call_1", Name: "search", ArgsFP: f.Fingerprint([]byte(`{}`)), ArgsUnavailable: true}},

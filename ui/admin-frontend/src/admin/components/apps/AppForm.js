@@ -714,7 +714,7 @@ const AppForm = ({ kind = "app" }) => {
           to={listPath}
           color="inherit"
         >
-          {!id && isAgent ? "Back to agents" : "Back to apps"}
+          {!id && isAgent ? "Back to agent identities" : "Back to apps"}
         </SecondaryLinkButton>
       </TitleBox>
       <Box sx={{ p: 3 }}>

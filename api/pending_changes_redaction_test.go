@@ -27,5 +27,5 @@ func TestPendingTypeResourceCoversEveryStampedType(t *testing.T) {
 			hidden = append(hidden, typ)
 		}
 	}
-	assert.ElementsMatch(t, []string{"app", "model_router", "semantic_router"}, hidden)
+	assert.ElementsMatch(t, []string{"app_guardrails", "model_router", "semantic_router"}, hidden)
 }

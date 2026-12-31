@@ -12,9 +12,10 @@ import (
 // route gate uses). TestPendingTypeResourceCoversEveryStampedType keeps the
 // map complete.
 var pendingTypeResource = map[string]string{
-	"llm":             "llms",
-	"app":             "apps",
-	"filter":          "filters",
+	"llm":    "llms",
+	"filter": "filters",
+	// Part of an App.
+	"app_guardrails":  "apps",
 	"tool":            "tools",
 	"datasource":      "datasources",
 	"model_router":    "model-routers",

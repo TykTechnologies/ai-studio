@@ -50,6 +50,17 @@ func TestControlServer_SnapshotSkipsNonAppGrantedPluginResources(t *testing.T) {
 	}
 	assert.True(t, found, "app present in snapshot")
 
+	// The App sent on demand has the same, and says so, empty included.
+	for id, want := range map[uint]int{app.ID: 1, apps[1].ID: 0} {
+		resp, err := server.readyApp(uint32(id))
+		require.NoError(t, err)
+		assert.True(t, resp.App.SettingsComplete, "App %d", id)
+		require.Len(t, resp.App.PluginResources, want, "App %d", id)
+		if want > 0 {
+			assert.Equal(t, []string{"srv-1"}, resp.App.PluginResources[0].InstanceIds)
+		}
+	}
+
 	// The binding itself is untouched.
 	var count int64
 	require.NoError(t, db.Model(&models.AppPluginResource{}).Where("app_id = ?", app.ID).Count(&count).Error)

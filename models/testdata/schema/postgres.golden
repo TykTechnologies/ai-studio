@@ -481,6 +481,7 @@ TABLE apps
   column guardrail_capability character varying(varchar) nullable=YES len=16 default=''::character varying
   column guardrail_capability_reset_by bigint(int8) nullable=YES precision=64 scale=0
   column guardrail_capability_reset_at timestamp with time zone(timestamptz) nullable=YES
+  column guardrails_changed_at timestamp with time zone(timestamptz) nullable=YES
 TABLE attestation_templates
   constraint attestation_templates_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX attestation_templates_pkey ON attestation_templates USING btree (id)
