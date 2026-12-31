@@ -715,6 +715,56 @@ func TestEvaluate_NamesByShell(t *testing.T) {
 	}
 }
 
+// What can stand before the name of a program in cmd.exe: redirections, and characters
+// that it skips. This follows from its rules.
+func TestEvaluate_CommandPromptBeforeName(t *testing.T) {
+	deny := rules(t, "deny shell:zapp *")
+	all := []Shell{"", PowerShell, POSIX}
+	at := func(os string, shell Shell, line string) Decision {
+		return deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: shell})
+	}
+	check := func(text string) {
+		t.Helper()
+		for _, line := range []string{"cmd /c '" + text + "'", "cmd.exe /d /s /c '" + text + "'"} {
+			for _, shell := range all {
+				assert.Equal(t, Deny, at("windows", shell, line).Outcome, "%q for %q", line, shell)
+			}
+			assert.Equal(t, Deny, at("linux", "", line).Outcome, "%q", line)
+		}
+		assert.Equal(t, Deny, at("windows", "", text).Outcome, "%q", text)
+	}
+	programs := []string{"zapp x", "ZAPP.EXE x", `"zapp" x`, "call zapp x", "zapp x & b", "zapp x >h"}
+	for _, front := range []string{"a ", "a", "dir ", "echo a ", `a "b" `, "a >g ", "a & b ", "call a "} {
+		for _, before := range []string{
+			"&>f ", "&>nul ", "&> f ", "&>>f ", `&> "f g" `, `&>C:\t\f `, "&>f 2>&1 ", "&>f >g ", "&>f &>g ", "&&>f ", "|>f ", "& >f ", "&2>f ", "&<f ",
+			"&>f,", "& >f=", "& >f;", "&>f ,", "&>f @", "& @", "&@", "&& @ ", "| @", "& ,", "& =", "&@@", "&@>f ", "& ,>f ",
+		} {
+			for _, program := range programs {
+				check(front + before + program)
+			}
+		}
+	}
+	for _, before := range []string{"@", "@ ", ",", "=", "@,", ">f ", ">f,", "@>f ", ">f @", "&>f ", "(@", "(,", "(>f ",
+		"dir >f\n@", "dir >f\r\n@", "dir >f\r\n,", "dir >nul\n\n@", "dir\n@", "2>&1 @", "2>&1 , ", "2>&1,,", "dir 2>&1 & @", "dir >f 2>&1\n@"} {
+		end := ""
+		if before[0] == '(' {
+			end = ")"
+		}
+		for _, program := range programs {
+			check(before + program + end)
+		}
+	}
+	for _, line := range []string{"npm test &>/dev/null", "npm test &> /dev/null", "ls a &> /dev/null; ls b", "npm test > f 2>&1", "npm test >f 2>&1", "npm test 2>&1 @zapp x", "echo a >x,zapp", `echo "a @zapp x"`, "npm i @zapp/x", "a b=zapp x"} {
+		for _, os := range []string{"windows", "linux", "darwin"} {
+			for _, shell := range all {
+				assert.Empty(t, at(os, shell, line).Outcome, "%s/%s: %q", os, shell, line)
+				assert.Empty(t, at(os, shell, "cmd /c '"+line+"'").Outcome, "%s/%s: in cmd: %q", os, shell, line)
+			}
+		}
+	}
+	assert.Equal(t, Decision{}, at("windows", "", "npm test &>/dev/null"))
+}
+
 // The words after the text that cmd.exe gets can be for it too.
 func TestEvaluate_NamesAfterShell(t *testing.T) {
 	for _, os := range []string{"linux", "darwin"} {

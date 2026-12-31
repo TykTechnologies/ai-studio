@@ -206,7 +206,18 @@ func (l *line) dash(src string) (string, bool) {
 	if l.os == "windows" || !both.MatchString(src) {
 		return "", false
 	}
-	return both.ReplaceAllString(src, "& $1>"), true
+	return apartAnd(src), true
+}
+
+// apartAnd is the text with a blank between & and >, for the shells where these are two.
+func apartAnd(src string) string { return both.ReplaceAllString(src, "& $1>") }
+
+// also reads a text only to find more commands: what is not understood of it, isn't of
+// the line.
+func (l *line) also(read func()) {
+	missing, plain := l.missing, l.plain
+	read()
+	l.missing, l.plain = missing|l.missing&workLimit, plain
 }
 
 // reading reads the line as one more shell does.
@@ -258,6 +269,13 @@ func (l *line) cmd(command string) {
 	allowable, plain := len(l.commands), l.plain
 	for _, text := range cmdJoins(split) {
 		l.reading(text)
+	}
+	last := ""
+	for _, text := range []string{apart, split} {
+		if starts := cmdStarts(text); starts != text && starts != last {
+			l.also(func() { l.reading(starts) })
+			last = starts
+		}
 	}
 	for i := range l.commands[allowable:] {
 		// The options after a semicolon are rarely ones of the command before it.

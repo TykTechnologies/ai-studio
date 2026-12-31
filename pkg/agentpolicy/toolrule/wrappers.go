@@ -258,6 +258,10 @@ func (l *line) script(shell, text string, depth int) {
 		apart := cmdApart(other)
 		l.parse(apart, depth)
 		l.parse(text, depth)
+		first := cmdStarts(apart)
+		if first != apart {
+			l.also(func() { l.parse(first, depth) })
+		}
 		split, ok := cmdSplit(other)
 		if !ok {
 			l.missing |= notUnderstood
@@ -265,6 +269,9 @@ func (l *line) script(shell, text string, depth int) {
 		for _, text := range append(cmdJoins(split), split) {
 			if text != apart {
 				l.parse(text, depth)
+			}
+			if starts := cmdStarts(text); starts != text && starts != first {
+				l.also(func() { l.parse(starts, depth) })
 			}
 		}
 	case has("powershell pwsh invoke-expression", shell):

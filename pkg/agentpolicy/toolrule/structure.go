@@ -230,6 +230,18 @@ func cmdJoins(text string) []string {
 	return []string{part.String(), blank.String()}
 }
 
+// cmdBefore is what cmd.exe skips before the name of a program, and cmdRedirect a
+// redirection with what ends its file. The name can be after both.
+var (
+	cmdBefore   = regexp.MustCompile(`(^|[&|()\n])[\s@,;=]+`)
+	cmdRedirect = regexp.MustCompile(`((?:>>?|<)(?:&[0-9]|[ \t\v\f,;=]*(?:[^\s&|<>()"^,;=]+|"[^"\n]*")))[ \t\v\f,;=@]+`)
+)
+
+// cmdStarts is the text with only a blank there, to find the programs that it starts.
+func cmdStarts(text string) string {
+	return cmdBefore.ReplaceAllString(cmdRedirect.ReplaceAllString(apartAnd(text), "$1 "), "$1 ")
+}
+
 // cmdPlain reports whether a text that cmd.exe gets as an argument is one that it
 // reads as it looks.
 func cmdPlain(text string) bool {
