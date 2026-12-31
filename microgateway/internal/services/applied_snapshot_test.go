@@ -34,7 +34,7 @@ func persistingSync(t *testing.T, db *gorm.DB, namespace string) *EdgeSyncServic
 		snapshotSealers.Delete(dbKey(db))
 		// What the test snapshots installed in memory.
 		installPromptTemplates(nil)
-		installGuardrailExceptions(nil)
+		installGuardrailExceptions(nil, nil)
 	})
 	return NewEdgeSyncService(db, namespace)
 }

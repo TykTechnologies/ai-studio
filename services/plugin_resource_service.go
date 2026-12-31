@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/plugin_sdk"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/xeipuuv/gojsonschema"
 )
 
@@ -310,25 +311,30 @@ func (s *Service) SetAppPluginResourcesReportingReset(appID, resourceTypeID uint
 	}, instanceIDs); err != nil {
 		return false, err
 	}
-	return s.guardCapabilityDrift(appID, o, func() error {
-		return s.setAppPluginResources(appID, resourceTypeID, instanceIDs)
+
+	// Build a map of instance details from plugin RPC (best-effort), before
+	// the transaction: a plugin may take its time, or call Studio back.
+	// Removing every instance needs none, nor the type to still exist.
+	var instanceDetails map[string]instanceDetail
+	if len(instanceIDs) > 0 {
+		// Look up the resource type to get plugin ID for instance detail lookup
+		prt, err := s.GetPluginResourceTypeByID(resourceTypeID)
+		if err != nil {
+			return false, fmt.Errorf("failed to get resource type %d: %w", resourceTypeID, err)
+		}
+		instanceDetails = s.fetchInstanceDetails(prt.PluginID, prt.Slug, instanceIDs)
+	}
+
+	return s.guardCapabilityDrift(appID, o, func(tx *gorm.DB) error {
+		return setAppPluginResources(tx, appID, resourceTypeID, instanceIDs, instanceDetails)
 	})
 }
 
-func (s *Service) setAppPluginResources(appID, resourceTypeID uint, instanceIDs []string) error {
+func setAppPluginResources(tx *gorm.DB, appID, resourceTypeID uint, instanceIDs []string, instanceDetails map[string]instanceDetail) error {
 	// Delete existing associations for this app+type
-	if err := models.DeleteAppPluginResourcesByType(s.DB, appID, resourceTypeID); err != nil {
+	if err := models.DeleteAppPluginResourcesByType(tx, appID, resourceTypeID); err != nil {
 		return fmt.Errorf("failed to clear app plugin resources: %w", err)
 	}
-
-	// Look up the resource type to get plugin ID for instance detail lookup
-	prt, err := s.GetPluginResourceTypeByID(resourceTypeID)
-	if err != nil {
-		return fmt.Errorf("failed to get resource type %d: %w", resourceTypeID, err)
-	}
-
-	// Build a map of instance details from plugin RPC (best-effort)
-	instanceDetails := s.fetchInstanceDetails(prt.PluginID, prt.Slug, instanceIDs)
 
 	// Insert new associations with cached instance details
 	for _, instanceID := range instanceIDs {
@@ -342,7 +348,7 @@ func (s *Service) setAppPluginResources(appID, resourceTypeID uint, instanceIDs 
 			apr.InstancePrivacyScore = detail.PrivacyScore
 			apr.InstanceMetadata = detail.Metadata
 		}
-		if err := s.DB.Create(apr).Error; err != nil {
+		if err := tx.Create(apr).Error; err != nil {
 			return fmt.Errorf("failed to create app plugin resource association: %w", err)
 		}
 	}

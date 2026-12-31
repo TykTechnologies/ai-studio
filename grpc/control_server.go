@@ -2357,6 +2357,14 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 		}
 	}
 
+	// Every grant is loaded: from here on each App's guardrail capability is
+	// one that is safe to send with them.
+	settle := make([]*models.App, len(apps))
+	for i := range apps {
+		settle[i] = &apps[i]
+	}
+	models.SettleAppGuardrailCapabilities(s.db, settle...)
+
 	// Convert Apps to protobuf with LLM associations
 	for _, app := range apps {
 		// Get associated LLM IDs
@@ -2442,6 +2450,8 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			GuardrailCapability: app.GuardrailCapability,
 			CreatedAt:           timestamppb.New(app.CreatedAt),
 			UpdatedAt:           timestamppb.New(app.UpdatedAt),
+
+			CurrentGuardrailCapability: currentGuardrailCapability(&app),
 		}
 
 		// Add plugin resource associations (from batch query above)
@@ -3981,14 +3991,25 @@ func appSemanticRouterIDs(app *models.App) []uint32 {
 	return ids
 }
 
+// currentGuardrailCapability is AppConfig.current_guardrail_capability: never
+// empty, which would say that this control plane does not know it.
+func currentGuardrailCapability(app *models.App) string {
+	return string(guardrails.Capability(app.GuardrailCapability).Effective())
+}
+
 // convertAppToProto converts a models.App to a pb.AppConfig for pull-on-miss sync.
 // Note: CurrentPeriodUsage is set to 0 - the edge tracks budget locally via analytics.
 // It fails if the App has a budget and the caller has not read its mode
-// (models.ReadAppBudgetModes).
+// (models.ReadAppBudgetModes). The App's grants must be loaded: its guardrail
+// capability is read again after them here, unless the caller did so
+// (models.SettleAppGuardrailCapabilities).
 func (s *ControlServer) convertAppToProto(app *models.App) (*pb.AppConfig, error) {
 	monthlyBudget, err := configuredApp(app)
 	if err != nil {
 		return nil, err
+	}
+	if !app.GuardrailCapabilitySettled {
+		models.SettleAppGuardrailCapabilities(s.db, app)
 	}
 
 	// Get associated LLM IDs
@@ -4053,6 +4074,8 @@ func (s *ControlServer) convertAppToProto(app *models.App) (*pb.AppConfig, error
 		UpdatedAt:          timestamppb.New(app.UpdatedAt),
 		// Its bindings come with the token binding table.
 		Agent: agentAppConfig(app),
+
+		CurrentGuardrailCapability: currentGuardrailCapability(app),
 	}
 	s.setAppProject(out, app)
 	return out, nil

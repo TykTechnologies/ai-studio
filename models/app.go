@@ -101,6 +101,9 @@ type App struct {
 	// GuardrailCapabilityReset is not stored: the service sets it on the App
 	// it returns when that call reset the capability visibly.
 	GuardrailCapabilityReset bool `json:"-" gorm:"-"`
+	// GuardrailCapabilitySettled is not stored: SettleAppGuardrailCapabilities
+	// has made GuardrailCapability safe to send with the grants loaded here.
+	GuardrailCapabilitySettled bool `json:"-" gorm:"-"`
 
 	// BudgetLogOnly is not stored: whether the App's own budget is in log-only
 	// mode. nil until ReadAppBudgetModes has read it.
@@ -233,6 +236,11 @@ func (a *App) RemoveLLM(db *gorm.DB, llm *LLM) error {
 
 // AddTool adds a tool to the app
 func (a *App) AddTool(db *gorm.DB, tool *Tool) error {
+	// Without the Apps Tool.Get loaded: Append would save those too, and so
+	// wait for the edit of any other App that holds the tool.
+	apps := tool.Apps
+	tool.Apps = nil
+	defer func() { tool.Apps = apps }()
 	return db.Model(a).Association("Tools").Append(tool)
 }
 

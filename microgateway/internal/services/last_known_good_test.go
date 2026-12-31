@@ -39,7 +39,7 @@ func lkgSnapshot(at time.Time, checksum string) *pb.ConfigurationSnapshot {
 func clearInstalled(t *testing.T) {
 	t.Helper()
 	installPromptTemplates(nil)
-	installGuardrailExceptions(nil)
+	installGuardrailExceptions(nil, nil)
 }
 
 func setContact(t *testing.T, db *gorm.DB, at time.Time) {

@@ -773,12 +773,16 @@ func appFingerprint(app *pb.AppConfig) (string, error) {
 
 // appStoreFormat names the columns and grants storeApps writes. Change it
 // whenever one is added.
-const appStoreFormat = "apps+kind+grants\n"
+const appStoreFormat = "apps+kind+grants+capability\n"
 
 // keepUnknownKind stores the kind the control plane sent. An older one sends
 // none, which leaves the stored kind as it is.
 var keepUnknownKind = clause.Assignment{Column: clause.Column{Name: "kind"},
 	Value: gorm.Expr("CASE WHEN excluded.kind = '' THEN apps.kind ELSE excluded.kind END")}
+
+// keepUnknownCapability is the same for the current guardrail capability.
+var keepUnknownCapability = clause.Assignment{Column: clause.Column{Name: "current_guardrail_capability"},
+	Value: gorm.Expr("CASE WHEN excluded.current_guardrail_capability = '' THEN apps.current_guardrail_capability ELSE excluded.current_guardrail_capability END")}
 
 // storeApps upserts the Apps of a page, and their grants, in tx, as
 // pull-on-miss stores an App (the same columns), with is_active written
@@ -865,6 +869,8 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 
 			"expected_agent_types":       database.JSONList(app.ExpectedAgentTypes),
 			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
+
+			"current_guardrail_capability": app.CurrentGuardrailCapability,
 		}
 		if app.BudgetStartDate != "" {
 			if start, err := time.Parse(time.RFC3339, app.BudgetStartDate); err == nil {
@@ -901,7 +907,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			DoUpdates: append(clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
 				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata",
 				"project_id", "project_code", "project_archived", "managed_by_project",
-				"expected_agent_types", "agent_type_mismatch_action"}), keepUnknownKind),
+				"expected_agent_types", "agent_type_mismatch_action"}), keepUnknownKind, keepUnknownCapability),
 		}).Create(rows[i:min(i+appBatch, len(rows))]).Error; err != nil {
 			return fmt.Errorf("store apps: %w", err)
 		}
@@ -953,7 +959,7 @@ func storeAgentFlagsOf(tx *gorm.DB, apps []*pb.AppConfig) error {
 	return nil
 }
 
-// appBatch is how many Apps one statement of storeApps carries (16 columns
+// appBatch is how many Apps one statement of storeApps carries (23 columns
 // each): well under SQLite's limit on bound parameters.
 const appBatch = 100
 

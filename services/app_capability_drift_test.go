@@ -3,9 +3,11 @@ package services
 import (
 	"errors"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -230,15 +232,17 @@ func TestSuggestAppCapability_PluginResourcesAreActing(t *testing.T) {
 	assert.Contains(t, sug.Reasons[0], `"Knowledge base" of plugin 7`)
 }
 
-// .48: when the reset cannot be written the call fails, rather than leave
-// the attestation over the changed resources and answer as if all went well.
+// .48: when the reset cannot be written the call fails and the change is not
+// saved either: the attestation never stands over changed resources.
 func TestCapabilityDrift_ResetFailureFailsClosed(t *testing.T) {
 	f := newDriftFixture(t, true)
-	attempts := 0
+	bus := eventbridge.NewBus()
+	f.svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	var updated atomic.Int32
+	bus.Subscribe(TopicAppUpdated, func(eventbridge.Event) { updated.Add(1) })
 	require.NoError(t, f.db.Callback().Update().Before("gorm:update").Register("test:fail_capability_reset", func(tx *gorm.DB) {
 		if m, ok := tx.Statement.Dest.(map[string]any); ok {
 			if v, ok := m["guardrail_capability"]; ok && v == "" {
-				attempts++
 				tx.AddError(errors.New("injected reset failure"))
 			}
 		}
@@ -246,21 +250,88 @@ func TestCapabilityDrift_ResetFailureFailsClosed(t *testing.T) {
 	_, err := f.svc.AddToolToApp(f.app.ID, f.tool2.ID, WithCapabilityActor(f.writer.ID, false))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrGuardrailCapabilityReset)
-	assert.Equal(t, 2, attempts, "retried once")
+	got := f.stored(t)
+	assert.Len(t, got.Tools, 1, "the tool was not added")
+	assert.Equal(t, "read_only", got.GuardrailCapability)
+	assert.Empty(t, f.resetNotifications(t), "nothing was cleared")
+	assert.Zero(t, updated.Load(), "nor is an edge told so")
 
 	require.NoError(t, f.db.Callback().Update().Remove("test:fail_capability_reset"))
-	// A failure on the first try only is retried and succeeds.
-	failOnce := true
-	require.NoError(t, f.db.Callback().Update().Before("gorm:update").Register("test:fail_once", func(tx *gorm.DB) {
-		if m, ok := tx.Statement.Dest.(map[string]any); ok {
-			if v, ok := m["guardrail_capability"]; ok && v == "" && failOnce {
-				failOnce = false
-				tx.AddError(errors.New("injected reset failure"))
-			}
+	reset, err := f.svc.RemoveToolFromAppReportingReset(f.app.ID, f.tool.ID, WithCapabilityActor(f.writer.ID, false))
+	require.NoError(t, err)
+	assert.True(t, reset)
+	assert.Equal(t, "", f.stored(t).GuardrailCapability)
+	assert.Positive(t, updated.Load())
+}
+
+// midsommar-clean-5xchy: the change and the reset are saved together, so an
+// edge that reads the App in between gets neither.
+func TestCapabilityDrift_ChangeAndResetAreOneTransaction(t *testing.T) {
+	writer := func(f *driftFixture) AppOption { return WithCapabilityActor(f.writer.ID, false) }
+	for name, change := range map[string]func(t *testing.T, f *driftFixture) error{
+		"AddToolToApp": func(_ *testing.T, f *driftFixture) error {
+			_, err := f.svc.AddToolToApp(f.app.ID, f.tool2.ID, writer(f))
+			return err
+		},
+		"RemoveToolFromApp": func(_ *testing.T, f *driftFixture) error {
+			return f.svc.RemoveToolFromApp(f.app.ID, f.tool.ID, writer(f))
+		},
+		"AddDatasourceToApp": func(_ *testing.T, f *driftFixture) error {
+			return f.svc.AddDatasourceToApp(f.app.ID, f.ds.ID, writer(f))
+		},
+		"UpdateApp": func(_ *testing.T, f *driftFixture) error {
+			_, err := f.svc.UpdateApp(f.app.ID, "Visor", "", f.writer.ID, nil, []uint{f.llm.ID}, []uint{f.tool.ID, f.tool2.ID}, nil, nil, nil, writer(f))
+			return err
+		},
+		"SetAppMCPServers": func(t *testing.T, f *driftFixture) error {
+			srv := &models.MCPServer{Name: "Jira", Slug: "jira"}
+			require.NoError(t, f.db.Create(srv).Error)
+			_, err := f.svc.SetAppMCPServers(f.app.ID, []uint{srv.ID}, writer(f))
+			return err
+		},
+		"SetAppPluginResources": func(t *testing.T, f *driftFixture) error {
+			prt := &models.PluginResourceType{PluginID: 1, Slug: "kb", Name: "Knowledge base"}
+			require.NoError(t, f.db.Create(prt).Error)
+			return f.svc.SetAppPluginResources(f.app.ID, prt.ID, []string{"kb-1"}, writer(f))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDriftFixture(t, true)
+			before, err := appCapabilityResources(f.db, f.app.ID)
+			require.NoError(t, err)
+			cleared := false
+			require.NoError(t, f.db.Callback().Update().Before("gorm:update").Register("test:reset_in_tx", func(tx *gorm.DB) {
+				if m, ok := tx.Statement.Dest.(map[string]any); ok && m["guardrail_capability"] == "" {
+					cleared = true
+					_, inTx := tx.Statement.ConnPool.(gorm.TxCommitter)
+					assert.True(t, inTx)
+					tx.AddError(errors.New("injected reset failure"))
+				}
+			}))
+			require.ErrorIs(t, change(t, f), ErrGuardrailCapabilityReset)
+			assert.True(t, cleared)
+			after, err := appCapabilityResources(f.db, f.app.ID)
+			require.NoError(t, err)
+			assert.Equal(t, before, after, "the change is rolled back with it")
+		})
+	}
+}
+
+// A change that fails half way saves nothing, so nothing is cleared.
+func TestCapabilityDrift_FailedChangeKeeps(t *testing.T) {
+	f := newDriftFixture(t, true)
+	require.NoError(t, f.db.Callback().Create().Before("gorm:create").Register("test:fail_app_tools", func(tx *gorm.DB) {
+		if tx.Statement.Table == "app_tools" {
+			tx.AddError(errors.New("injected failure"))
 		}
 	}))
-	app, err := f.svc.RemoveToolFromAppReportingReset(f.app.ID, f.tool.ID, WithCapabilityActor(f.writer.ID, false))
-	require.NoError(t, err)
-	assert.True(t, app)
-	assert.Equal(t, "", f.stored(t).GuardrailCapability)
+	// The datasources are written before the tools.
+	_, err := f.svc.UpdateApp(f.app.ID, "Renamed", "", f.writer.ID, []uint{f.ds.ID}, []uint{f.llm.ID}, []uint{f.tool2.ID}, nil, nil, nil, WithCapabilityActor(f.writer.ID, false))
+	require.ErrorContains(t, err, "injected failure")
+	got := f.stored(t)
+	assert.Empty(t, got.Datasources)
+	require.Len(t, got.Tools, 1)
+	assert.Equal(t, f.tool.ID, got.Tools[0].ID)
+	assert.Equal(t, "read_only", got.GuardrailCapability)
+	assert.Empty(t, f.resetNotifications(t))
 }

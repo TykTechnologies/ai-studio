@@ -224,8 +224,8 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installAgentTracingContent(config.AgentTracingContentPolicy, s.db)
 	installContextLedger(config.ContextLedger)
 	installPromptTemplates(config.PromptTemplates)
-	installGuardrailExceptions(config.GuardrailExceptions)
-	installGuardrailCapabilities(config.GuardrailCapabilities)
+	installGuardrailExceptions(s.db, config.GuardrailExceptions)
+	installGuardrailCapabilities(s.db, config.GuardrailCapabilities)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings, config.SpiffeTrustDomains...)
 	installProjectSettings(config.ProjectSettings)
@@ -738,6 +738,9 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
 			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 			Kind:                    pbApp.Kind,
+			// Empty (an older control plane) included: the snapshot brings the
+			// pushed capability too, and an older value must not outlive it.
+			CurrentGuardrailCapability: pbApp.CurrentGuardrailCapability,
 		}
 
 		// Handle JSON fields with proper conversion

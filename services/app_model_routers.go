@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // Model Routers as App assets.
@@ -228,14 +229,14 @@ func (s *Service) routerProvidersFor(o appOptions, existing *models.App) ([]priv
 
 // setAppRouterGrants applies the router grants the change sets. On a create
 // an empty list is a no-op; on an update it clears the grants.
-func (s *Service) setAppRouterGrants(app *models.App, o appOptions, create bool) error {
+func setAppRouterGrants(db *gorm.DB, app *models.App, o appOptions, create bool) error {
 	if o.modelRouterIDs != nil && (!create || len(*o.modelRouterIDs) > 0) {
-		if err := s.setAppModelRouters(app, *o.modelRouterIDs); err != nil {
+		if err := setAppModelRouters(db, app, *o.modelRouterIDs); err != nil {
 			return err
 		}
 	}
 	if o.semanticRouterIDs != nil && (!create || len(*o.semanticRouterIDs) > 0) {
-		if err := s.setAppSemanticRouters(app, *o.semanticRouterIDs); err != nil {
+		if err := setAppSemanticRouters(db, app, *o.semanticRouterIDs); err != nil {
 			return err
 		}
 	}
@@ -243,14 +244,14 @@ func (s *Service) setAppRouterGrants(app *models.App, o appOptions, create bool)
 }
 
 // setAppModelRouters replaces the App's router grants.
-func (s *Service) setAppModelRouters(app *models.App, ids []uint) error {
+func setAppModelRouters(db *gorm.DB, app *models.App, ids []uint) error {
 	var routers []models.ModelRouter
 	if len(ids) > 0 {
-		if err := s.DB.Where("id IN ?", ids).Find(&routers).Error; err != nil {
+		if err := db.Where("id IN ?", ids).Find(&routers).Error; err != nil {
 			return err
 		}
 	}
-	if err := s.DB.Model(app).Association("ModelRouters").Replace(routers); err != nil {
+	if err := db.Model(app).Association("ModelRouters").Replace(routers); err != nil {
 		return fmt.Errorf("failed to set app model routers: %w", err)
 	}
 	return nil

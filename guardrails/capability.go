@@ -43,3 +43,16 @@ func (c Capability) Effective() Capability {
 	}
 	return CapabilityActing
 }
+
+// Stricter is the one of two capabilities whose floors allow less, as
+// Effective gives it: an unattested or unknown value is acting.
+func Stricter(a, b Capability) Capability {
+	a, b = a.Effective(), b.Effective()
+	switch {
+	case a == CapabilityActing || b == CapabilityActing:
+		return CapabilityActing
+	case a == CapabilityReadTools || b == CapabilityReadTools:
+		return CapabilityReadTools
+	}
+	return CapabilityReadOnly
+}
