@@ -44,8 +44,9 @@ type ScriptInput struct {
 	Format string `json:"format,omitempty"`
 
 	// MessagesComplete reports, on a proxy request, that Messages leave out no
-	// text of the prompt or conversation. False wherever nobody has checked,
-	// so a script that relies on it is safe by default.
+	// text of the prompt or conversation in this request; a stored conversation
+	// or prompt it names makes it false. False wherever nobody has checked, so
+	// a script that relies on it is safe by default.
 	MessagesComplete bool `json:"messages_complete"`
 
 	// MessageTools names, for each entry of Messages that is a tool result,
