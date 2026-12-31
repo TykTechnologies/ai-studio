@@ -120,7 +120,7 @@ Before a change is saved, AI Studio shows its impact: how many member Apps it ch
 
 A project can hold a tool that is for chat only (its REST and MCP access are both off), but member Apps do not get it. The tab and the impact preview say so, and the project assets API marks the tool with `left_out: "chat_only"`. If the tool's access is switched off later, member Apps lose it. If it is switched on, they gain it, provided the project's assets still pass the checks a new member gets, for example on the tool's privacy score.
 
-You don't need to push the change. Edge gateways on 2.4 or later get it as they get any App edit: within 5 minutes by default. The project can only use what you have pushed, though: if you add a model or tool that is not on the edge gateways yet, push that model or tool. A change that resets an App's [guardrail capability](./edge-gateways.md#guardrail-exceptions) needs a push for the reset. See [Why changes wait for a push](./edge-gateways.md#why-changes-wait-for-a-push).
+You don't need to push the change. Edge gateways on 2.4 or later get it as they get any App edit: within 5 minutes by default. The project can only use what you have pushed, though: if you add a model or tool that is not on the edge gateways yet, push that model or tool. If the change resets an App's [guardrail capability](./edge-gateways.md#guardrail-exceptions), the reset arrives with it. The edges then show **Pending** until you push, because the pushed capability is now out of date. See [Why changes wait for a push](./edge-gateways.md#why-changes-wait-for-a-push).
 
 ### Older edge gateways
 

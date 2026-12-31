@@ -212,14 +212,14 @@ Configuration reaches edges by **push** (`POST /edges/:edge_id/reload`, `/namesp
 ### Pending changes (C1, .14)
 
 `GET /api/v1/sync/pending-changes?namespace=` (global `edges:read`) lists what changed since the namespace's last push.
-- **Per change:** `workspace_id` and `workspace_name`, for stamped types (LLM, an App's guardrail capability, filter, tool, datasource, model and semantic router, embedder; a stored 0 reads as the Default). Plugins and model prices report none. Apps, OAuth clients and access tokens are not listed: edges get them without a push.
+- **Per change:** `workspace_id` and `workspace_name`, for stamped types (LLM, an App's guardrails (`app_guardrails`), filter, tool, datasource, model and semantic router, embedder; a stored 0 reads as the Default). Plugins and model prices report none. Apps, OAuth clients and access tokens are not listed: edges get them without a push.
 - **Per response:** `by_workspace` (`{workspace_id, name, total}` over every pending change, not only the listed ones) and `unattributed_total`.
 - **With `?workspace_id=W`:** `outside_total` counts the changes foreign to W and `stained` says whether there are any, i.e. whether a push limited to W would carry changes from outside it.
 
 **Foreign** (`services.PendingChangeIsForeign`):
 - A change on a stamped type is foreign to W when another Workspace owns it.
 - Unstamped types (plugins, model prices) are foreign to every W, since they're global configuration.
-- Apps, OAuth clients and access tokens never stain: they are never pending. A change to an App's guardrail capability does (`apps.guardrail_capability_changed_at`).
+- Apps, OAuth clients and access tokens never stain: they are never pending. A change to an App's guardrails does: type `app_guardrails`, by `apps.guardrails_changed_at` (see [GuardrailExceptions.md](GuardrailExceptions.md#edge-gateways)).
 - An unknown type stains (fail closed).
 
 **Moves** bump `updated_at` and are attributed to their **destination**. So a move stains every Workspace-limited push except the destination's (an App's move alone is not pending), and no record of the source is kept. Deleting a Workspace moves its objects to the Default (§5), so those count as moves to the Default.
@@ -227,7 +227,7 @@ Configuration reaches edges by **push** (`POST /edges/:edge_id/reload`, `/namesp
 **Namespaces:** objects in the global namespace ship to every namespace, so a pending change to one of them is pending in, and can stain, every namespace's push.
 
 **Redaction** (.44, `api/pending_changes_redaction.go`), for a Workspace-scoped caller:
-- The id and name of a change on a read-scoped type (Apps' guardrail capabilities, routers) in a Workspace their read does not cover are left out (`hidden: true`); its type, kind, time and Workspace id remain.
+- The id and name of a change on a read-scoped type (`app_guardrails`, routers) in a Workspace their read does not cover are left out (`hidden: true`); its type, kind, time and Workspace id remain.
 - Workspace names show only where the caller holds a binding, or for a caller whose access covers every Workspace (global `workspaces:read`, full admin, or a global read on a Workspace object type: `mayNameWorkspace`).
 - Read-global and unstamped types keep their names (D4).
 - Counts are always shown, an accepted exception (§10).

@@ -168,7 +168,7 @@ An edge set to `EDGE_CREDENTIAL_SYNC=full` asks AI Studio for the App keys of it
 What AI Studio does:
 
 - **First, after a reconnect to another control plane, and at least every 15 minutes:** a full list, in pages of 500 keys. The edge drops whatever the list does not contain.
-- **In between:** only what changed since the last answer (a new key, a deactivated or re-activated one, a regenerated secret, a deleted key or App, a deactivated App).
+- **In between:** only what changed since the last answer (a new key, a deactivated or re-activated one, a regenerated secret, a deleted key or App, a deactivated App, or any change to an App's settings or access).
 - **Only for the edge's registered namespace**, plus global Apps, and only if the namespace is licensed. An edge that has not registered gets nothing until it does.
 
 How long a revoked or deactivated key can still be accepted by an edge in this mode:
@@ -244,14 +244,16 @@ Two kinds of change don't wait, because a push would get in the way:
 
 **Apps can only use what you have pushed.** If you give an App access to a new model, the App's edit arrives without a push, but edges refuse the model until you push it.
 
-**The 5 minutes** is `EDGE_TOKEN_CACHE_TTL` on the Microgateway. It is the same however the client signs in: with the App's key, or with a token from an identity provider, a [workload authorization grant](./workload-authorization-grants.md) or [MCP OAuth](./mcp-oauth.md). With [full credential sync](#full-credential-sync-enterprise), App edits arrive with the next sync instead, usually within a heartbeat (30 seconds).
+**The 5 minutes** is `EDGE_TOKEN_CACHE_TTL` on the Microgateway. It is the same however the client signs in: with the App's key, or with a token from an identity provider, a [workload authorization grant](./workload-authorization-grants.md) or [MCP OAuth](./mcp-oauth.md). With [full credential sync](#full-credential-sync-enterprise), App edits arrive with the next sync instead, usually within a heartbeat (30 seconds). Every change of an App's access, including a removed tool or a deleted router, arrives that way.
 
-**Loosening an App's guardrails does wait for a push:** [guardrail exceptions, a more relaxed guardrail capability](#guardrail-exceptions) and [trusted prompt templates](#trusted-prompt-templates). They decide what a filter lets through, so they are staged with the rest of your guardrail policy. A stricter capability arrives with the App, like any other edit. Withdrawing an exception or a template also waits for a push.
+**Some App settings do wait for a push:** approved [guardrail exceptions](#guardrail-exceptions), approved [prompt templates](#trusted-prompt-templates) and a more relaxed [guardrail capability](#guardrail-exceptions). They decide what a filter lets through, so they are staged with the rest of your guardrail policy. A stricter capability arrives with the App, like any other edit. Withdrawing an exception or a template also waits for a push.
 
 **An edge that restarts or reconnects takes the latest saved configuration**, pushed or not. Don't save a change that must not go live yet if an edge could restart in the meantime.
 
 ::: warning AI Studio or Microgateways older than 2.4
 Both need 2.4 for this. Before 2.4, only clients that use the App's key get an App's edits without a push, and with full credential sync only the App's models and its own settings follow, not its tools, data sources and routers. An App's plugin resources and tracing settings always wait for a push. AI Studio 2.4 does not show an older Microgateway as **Pending** for any of this, so push after you edit an App.
+
+Changes to an App's guardrails made before the upgrade, or by an AI Studio replica that is not upgraded yet, are not listed in the push dialog and do not stop a push limited to one [Workspace](./workspaces.md).
 :::
 
 ### Push Configuration Modal
@@ -261,9 +263,9 @@ Click the **Push Configuration** button to open the push modal. You can choose t
 1. **Push to All Namespaces:** Sends configuration to all connected edge gateways
 2. **Push to Specific Namespace:** Sends configuration only to edges in a selected namespace (Enterprise)
 
-Before you confirm, the modal lists **what will be pushed** for the chosen scope: every object that was created, updated or deleted since the namespace's last push, grouped by type (such as Model providers, Tools, Data sources, Filters, Model routers, Plugins and Guardrail capabilities), each with a link to its admin page where one exists. Apps are not listed, because they [don't wait for a push](#why-changes-wait-for-a-push). A summary line reads "12 changes since the last push at 13:12"; when nothing has changed the button becomes **Push anyway**, since a push can still be useful after an edge has been re-registered. With "All Namespaces" selected, each namespace gets its own collapsible block.
+Before you confirm, the modal lists **what will be pushed** for the chosen scope: every object that was created, updated or deleted since the namespace's last push, grouped by type (such as Model providers, Tools, Data sources, Filters, Model routers, Plugins and App guardrails), each with a link to its admin page where one exists. Other App changes are not listed, because they [don't wait for a push](#why-changes-wait-for-a-push). A summary line reads "12 changes since the last push at 13:12"; when nothing has changed the button becomes **Push anyway**, since a push can still be useful after an edge has been re-registered. With "All Namespaces" selected, each namespace gets its own collapsible block.
 
-**Guardrail capabilities** lists the Apps whose guardrail capability was attested, cleared or reset since the last push. An edge can show **Pending** without a line in the list when a guardrail exception or trusted prompt template changed. Push in that case too.
+**App guardrails** lists an App when its [guardrail capability](./guardrails.md#app-guardrail-capability) changes, and when an App with a capability, an approved exception or an approved prompt template is switched off, switched on or deleted. Approving, changing or retiring an exception or template shows edges as **Pending** but is not listed. Push in that case too.
 
 With [Workspaces](./workspaces.md) (Enterprise), each change also shows the Workspace it belongs to, and a line under the summary counts the changes per Workspace ("By Workspace: Default 3 · Payments 2 · 1 global"; *global* counts plugins, model prices and other objects that belong to no Workspace). A Workspace whose name you may not see shows by its id, and an object you cannot see is listed without its name or link.
 
@@ -394,16 +396,17 @@ Returns what has changed in a namespace since its last push, as shown in the pus
     "since": "2024-01-15T10:30:00Z",
     "last_push_at": "2024-01-15T10:30:00Z",
     "baseline": "push",
-    "total": 2,
+    "total": 3,
     "changes": [
       { "type": "llm", "id": 3, "name": "OpenAI", "change": "updated", "at": "2024-01-15T11:02:00Z" },
+      { "type": "app_guardrails", "id": 12, "name": "Review bot", "change": "updated", "at": "2024-01-15T10:52:00Z" },
       { "type": "tool", "id": 9, "name": "Ticket search", "change": "created", "at": "2024-01-15T10:45:00Z" }
     ]
   }
 }
 ```
 
-With Workspaces (Enterprise), each change carries `workspace_id` and `workspace_name` (null for objects that belong to no Workspace), and the response adds `by_workspace` (`[{workspace_id, name, total}]`) and `unattributed_total`, counting every change, not just the first 200. Adding `&workspace_id=<id>` adds `outside_total` (how many changes come from outside that Workspace) and `stained` (whether there are any). The endpoint needs `edges:read` globally. A change to an object you cannot see (a router, or an App's guardrail capability, outside your Workspaces) is listed with `hidden: true` and no `id` or `name`; a Workspace's name is shown only to a caller who holds `workspaces:read` or a read permission on Workspace objects globally, or a role in that Workspace. Counts are never reduced.
+With Workspaces (Enterprise), each change carries `workspace_id` and `workspace_name` (null for objects that belong to no Workspace), and the response adds `by_workspace` (`[{workspace_id, name, total}]`) and `unattributed_total`, counting every change, not just the first 200. Adding `&workspace_id=<id>` adds `outside_total` (how many changes come from outside that Workspace) and `stained` (whether there are any). The endpoint needs `edges:read` globally. A change to an object you cannot see (a router, or an App's guardrails, outside your Workspaces) is listed with `hidden: true` and no `id` or `name`; a Workspace's name is shown only to a caller who holds `workspaces:read` or a read permission on Workspace objects globally, or a role in that Workspace. Counts are never reduced.
 
 `changes` is capped at 200 entries; `total` is the real count. `baseline` says what `since` was taken from: `push` (the recorded last push), `edge_ack` (no push was ever recorded, for example on a database upgraded from before pushes were stamped, or when the edges only got their configuration when they registered: the latest time an edge confirmed it was in sync is used, whether or not that edge is connected now, and the UI says "since the last sync") or `none` (no edge ever confirmed; every object is listed as created).
 
