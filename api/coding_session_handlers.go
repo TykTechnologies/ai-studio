@@ -280,12 +280,17 @@ func (a *API) listCodingSessionCalls(c *gin.Context) {
 
 // codingSessionPage reads page and page_size.
 func codingSessionPage(c *gin.Context) (page, size int, ok bool) {
+	return codingSessionPageOf(c, 25)
+}
+
+// codingSessionPageOf is codingSessionPage with another default size.
+func codingSessionPageOf(c *gin.Context, defaultSize int) (page, size int, ok bool) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if err != nil || page < 1 || page > 1_000_000 {
 		analyticsBadRequest(c, "Invalid page")
 		return 0, 0, false
 	}
-	size, err = strconv.Atoi(c.DefaultQuery("page_size", "25"))
+	size, err = strconv.Atoi(c.DefaultQuery("page_size", strconv.Itoa(defaultSize)))
 	if err != nil || size < 1 || size > maxCodingSessionPage {
 		analyticsBadRequest(c, "page_size must be 1 to 100")
 		return 0, 0, false

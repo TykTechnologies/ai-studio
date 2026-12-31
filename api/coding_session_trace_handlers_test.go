@@ -111,6 +111,7 @@ func TestTraceLinks(t *testing.T) {
 	traces := f.traces()
 	require.Len(t, traces.Data, 1)
 	assert.EqualValues(t, 1, traces.TotalCount)
+	assert.Equal(t, [2]int{1, 100}, [2]int{traces.Page, traces.PageSize})
 	assert.Empty(t, traces.MissingReason)
 	assert.Equal(t, testSessionID, traces.Data[0].SessionID)
 	assert.EqualValues(t, 2, traces.Data[0].Calls)
@@ -146,6 +147,20 @@ func TestTraceLinks(t *testing.T) {
 	assert.False(t, span.Data[0].Last)
 	assert.Equal(t, again.ID, span.Data[1].ID)
 	assert.True(t, span.Data[1].Last)
+	assert.EqualValues(t, 2, span.TotalCount)
+
+	// More than one answer has: the latest 100 of 102.
+	more := make([]models.LLMChatRecord, 100)
+	for i := range more {
+		more[i] = again
+		more[i].ID, more[i].TimeStamp = 0, again.TimeStamp.Add(time.Duration(i+1)*time.Second)
+	}
+	require.NoError(t, f.db.Create(&more).Error)
+	_, _ = f.get(f.api.listAgentSpanCalls, f.both, params, "app_id="+uintStr(f.app.ID), &span)
+	require.Len(t, span.Data, 100)
+	assert.EqualValues(t, 102, span.TotalCount)
+	assert.Equal(t, more[0].ID, span.Data[0].ID)
+	assert.Equal(t, more[99].ID, span.Data[99].ID)
 
 	for query, want := range map[string]int{"app_id=9999": http.StatusNotFound, "": http.StatusBadRequest} {
 		code, _ = f.get(f.api.listAgentSpanCalls, f.both, params, query, nil)
@@ -155,6 +170,52 @@ func TestTraceLinks(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, code)
 	code, _ = f.get(f.api.listCodingSessionTraces, f.both, f.id(9999), "", nil)
 	assert.Equal(t, http.StatusNotFound, code)
+}
+
+func TestTraceLinks_Pages(t *testing.T) {
+	f := newTraceLinkFixture(t)
+	f.trace(1, 2, 3)
+	// The second call is in another trace, a newer one.
+	const newer = "0192a4c8-7f00-7000-8000-00000000dddd"
+	var sess models.AgentTraceSession
+	require.NoError(t, f.db.Where("id = ?", testSessionID).Take(&sess).Error)
+	sess.ID, sess.StartedAt = newer, sess.StartedAt.Add(time.Minute)
+	require.NoError(t, f.db.Create(&sess).Error)
+	require.NoError(t, f.db.Exec("UPDATE agent_trace_spans SET session_id = ? WHERE span_id = ?", newer, []byte{0, 0, 0, 0, 0, 0, 0, 2}).Error)
+	for page, want := range map[int]string{1: newer, 2: testSessionID, 3: ""} {
+		var out CodingSessionTraceList
+		code, body := f.get(f.api.listCodingSessionTraces, f.both, f.id(f.main.ID), fmt.Sprintf("page=%d&page_size=1", page), &out)
+		require.Equal(t, http.StatusOK, code, body)
+		assert.EqualValues(t, 2, out.TotalCount)
+		assert.Equal(t, [2]int{page, 1}, [2]int{out.Page, out.PageSize})
+		assert.Empty(t, out.MissingReason, "it has traces, also after the last page")
+		if want == "" {
+			assert.Equal(t, []CodingSessionTrace{}, out.Data)
+		} else if assert.Len(t, out.Data, 1) {
+			assert.Equal(t, want, out.Data[0].SessionID)
+		}
+	}
+
+	session := gin.Params{{Key: "session_id", Value: testSessionID}}
+	for page, want := range map[int]uint{1: f.sub.ID, 2: f.main.ID, 3: 0} {
+		var out AgentTraceCodingSessionList
+		code, body := f.get(f.api.listAgentTraceCodingSessions, f.both, session, fmt.Sprintf("page=%d&page_size=1", page), &out)
+		require.Equal(t, http.StatusOK, code, body)
+		assert.EqualValues(t, 2, out.TotalCount)
+		assert.Equal(t, [2]int{page, 1}, [2]int{out.Page, out.PageSize})
+		if want == 0 {
+			assert.Equal(t, []AgentTraceCodingSession{}, out.Data)
+		} else if assert.Len(t, out.Data, 1) {
+			assert.Equal(t, want, out.Data[0].ID)
+		}
+	}
+
+	for _, query := range []string{"page=0", "page=x", "page_size=0", "page_size=101"} {
+		code, _ := f.get(f.api.listCodingSessionTraces, f.both, f.id(f.main.ID), query, nil)
+		assert.Equal(t, http.StatusBadRequest, code, query)
+		code, _ = f.get(f.api.listAgentTraceCodingSessions, f.both, session, query, nil)
+		assert.Equal(t, http.StatusBadRequest, code, query)
+	}
 }
 
 func TestTraceLinks_MissingReasons(t *testing.T) {
@@ -246,7 +307,7 @@ func TestTraceLinks_TracingOffAndCommunity(t *testing.T) {
 		code, _ := f.get(f.api.listCodingSessionTraces, f.both, f.id(f.main.ID), "", &list)
 		assert.Equal(t, traces, code, name)
 		if code == http.StatusOK {
-			assert.Equal(t, CodingSessionTraceList{Data: []CodingSessionTrace{}, MissingReason: TraceOff}, list, name)
+			assert.Equal(t, CodingSessionTraceList{Data: []CodingSessionTrace{}, Page: 1, PageSize: 100, MissingReason: TraceOff}, list, name)
 		}
 		code, _ = f.get(f.api.listAgentTraceCodingSessions, f.both, session, "", nil)
 		assert.Equal(t, others, code, name)
@@ -264,10 +325,14 @@ func TestTraceLinks_TracingOffAndCommunity(t *testing.T) {
 // The list of calls does not need the traces.
 func TestTraceLinks_CallsWithoutReadableTraces(t *testing.T) {
 	f := newTraceLinkFixture(t)
-	_, want := f.callList(f.only)
+	want, _ := f.callList(f.only)
+	require.Len(t, want, 3)
 	require.NoError(t, f.db.Exec("DROP TABLE agent_trace_spans").Error)
-	_, got := f.callList(f.both)
-	assert.JSONEq(t, want, got)
+	got, _ := f.callList(f.both)
+	for i := range want {
+		want[i].TraceMissingReason = TraceUnavailable
+	}
+	assert.Equal(t, want, got)
 }
 
 func TestTraceLinks_QueriesDoNotGrowWithTheCalls(t *testing.T) {

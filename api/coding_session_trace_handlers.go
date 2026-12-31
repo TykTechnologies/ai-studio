@@ -20,8 +20,9 @@ import (
 // read both analytics and traces. They connect a trace, which shows a
 // pseudonym, to a session, which shows a name; nothing here adds either.
 
-// maxTraceLinks is the most sessions or calls in one answer.
-const maxTraceLinks = 100
+// maxTraceLinks is the most calls of a span in one answer, and the sessions on a
+// page when the caller does not say.
+const maxTraceLinks = maxCodingSessionPage
 
 // TraceMissingReason says why a call or session has no link to a trace.
 type TraceMissingReason string
@@ -46,9 +47,11 @@ type CodingSessionTrace struct {
 // CodingSessionTraceList is the traces of a coding session.
 type CodingSessionTraceList struct {
 	Data []CodingSessionTrace `json:"data"`
-	// TotalCount can be more than Data has.
+	// TotalCount is of all pages.
 	TotalCount int64 `json:"total_count"`
-	// MissingReason is only there when Data is empty.
+	Page       int   `json:"page"`
+	PageSize   int   `json:"page_size"`
+	// MissingReason is only there when the session has no traces.
 	MissingReason TraceMissingReason `json:"missing_reason,omitempty" swaggertype:"string" enums:"tracing_off,not_traced,expired,unavailable"`
 }
 
@@ -67,8 +70,10 @@ type AgentTraceCodingSession struct {
 // AgentTraceCodingSessionList is the coding sessions of a trace session.
 type AgentTraceCodingSessionList struct {
 	Data []AgentTraceCodingSession `json:"data"`
-	// TotalCount can be more than Data has.
+	// TotalCount is of all pages.
 	TotalCount int64 `json:"total_count"`
+	Page       int   `json:"page"`
+	PageSize   int   `json:"page_size"`
 }
 
 // AgentSpanCall is a usage record of one model call of a trace.
@@ -87,6 +92,8 @@ type AgentSpanCall struct {
 // AgentSpanCallList is the usage records of a span.
 type AgentSpanCallList struct {
 	Data []AgentSpanCall `json:"data"`
+	// TotalCount can be more than Data has.
+	TotalCount int64 `json:"total_count"`
 }
 
 // traceScope is the Apps whose traces the caller may see.
@@ -117,7 +124,7 @@ func (a *API) traceExpired(at time.Time) bool {
 
 // addCallTraces adds the trace of each call, or why it has none, when the
 // caller may read traces and tracing is on. The list does not depend on it: if
-// the traces cannot be read, the calls go without.
+// the traces cannot be read, their reason is TraceUnavailable.
 func (a *API) addCallTraces(c *gin.Context, calls []CodingSessionCall) {
 	if !a.agentTracing().Running() || !authz.Can(c, authz.Read("traces")) {
 		return
@@ -129,6 +136,9 @@ func (a *API) addCallTraces(c *gin.Context, calls []CodingSessionCall) {
 	traces, err := models.CallTraces(a.service.DB.WithContext(c.Request.Context()), traceScope(c), ids)
 	if err != nil {
 		log.Error().Err(err).Msg("the traces of a coding session's calls could not be read")
+		for i := range calls {
+			calls[i].TraceMissingReason = TraceUnavailable
+		}
 		return
 	}
 	for i := range calls {
@@ -147,10 +157,12 @@ func (a *API) addCallTraces(c *gin.Context, calls []CodingSessionCall) {
 }
 
 // @Summary List the agent traces of a coding-agent session (Enterprise)
-// @Description The agent trace sessions with calls of the session or of the sessions it started, newest first, at most 100. missing_reason says why there are none: tracing_off (now), not_traced, expired, or unavailable when that is not known. Needs permission to read traces as well as analytics.
+// @Description The agent trace sessions with calls of the session or of the sessions it started, newest first. missing_reason says why there are none: tracing_off (now), not_traced, expired, or unavailable when that is not known. Needs permission to read traces as well as analytics.
 // @Tags Analytics
 // @Produce json
 // @Param id path int true "Session ID (id, not session_id)"
+// @Param page query int false "Page number (default 1)"
+// @Param page_size query int false "Traces per page (default and at most 100)"
 // @Success 200 {object} CodingSessionTraceList
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 402 {object} models.ErrorResponse
@@ -163,27 +175,31 @@ func (a *API) listCodingSessionTraces(c *gin.Context) {
 	if !a.mayFollowTraceLinks(c, authz.Read("traces")) {
 		return
 	}
+	page, size, ok := codingSessionPageOf(c, maxTraceLinks)
+	if !ok {
+		return
+	}
 	unit, ok := a.codingSessionUnit(c)
 	if !ok {
 		return
 	}
-	out := CodingSessionTraceList{Data: []CodingSessionTrace{}}
+	out := CodingSessionTraceList{Data: []CodingSessionTrace{}, Page: page, PageSize: size}
 	if !a.agentTracing().Running() {
 		out.MissingReason = TraceOff
 		c.JSON(http.StatusOK, out)
 		return
 	}
 	db := a.service.DB.WithContext(c.Request.Context())
-	rows, err := models.SessionTraces(db, traceScope(c), unit.ID, maxTraceLinks)
-	if err == nil && len(rows) == 0 {
+	rows, total, err := models.SessionTraces(db, traceScope(c), unit.ID, (page-1)*size, size)
+	if err == nil && total == 0 {
 		out.MissingReason, err = a.sessionTraceMissing(db, unit.ID)
 	}
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list the session's traces")
 		return
 	}
+	out.TotalCount = total
 	for _, r := range rows {
-		out.TotalCount = r.Total
 		out.Data = append(out.Data, CodingSessionTrace{SessionID: r.SessionID, AppID: r.AppID, StartedAt: r.StartedAt,
 			Calls: r.Calls, FirstSpanID: hex.EncodeToString(r.FirstSpanID)})
 	}
@@ -207,11 +223,14 @@ func (a *API) sessionTraceMissing(db *gorm.DB, workUnitID uint) (TraceMissingRea
 
 // listAgentTraceCodingSessions godoc
 // @Summary List the coding sessions of an agent session (Enterprise)
-// @Description The coding-agent sessions that made the session's model calls, newest first, at most 100. A session that another one started is listed too, with its parent_id. Needs permission to read analytics as well as traces.
+// @Description The coding-agent sessions that made the session's model calls, newest first. A session that another one started is listed too, with its parent_id. Needs permission to read analytics as well as traces.
 // @Tags agent-tracing
 // @Produce json
 // @Param session_id path string true "Session id (UUID)"
+// @Param page query int false "Page number (default 1)"
+// @Param page_size query int false "Sessions per page (default and at most 100)"
 // @Success 200 {object} AgentTraceCodingSessionList
+// @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
@@ -225,6 +244,10 @@ func (a *API) listAgentTraceCodingSessions(c *gin.Context) {
 	if !ok {
 		return
 	}
+	page, size, ok := codingSessionPageOf(c, maxTraceLinks)
+	if !ok {
+		return
+	}
 	if !a.agentTracing().Running() {
 		respondAgentTracing(c, nil, agenttracing.ErrDisabled)
 		return
@@ -235,10 +258,9 @@ func (a *API) listAgentTraceCodingSessions(c *gin.Context) {
 		respondAgentTracing(c, nil, traceNotFound(err))
 		return
 	}
-	rows, err := models.TraceCodingSessions(db, scope, sess.AppID, sess.ID, maxTraceLinks)
-	out := AgentTraceCodingSessionList{Data: []AgentTraceCodingSession{}}
+	rows, total, err := models.TraceCodingSessions(db, scope, sess.AppID, sess.ID, (page-1)*size, size)
+	out := AgentTraceCodingSessionList{Data: []AgentTraceCodingSession{}, TotalCount: total, Page: page, PageSize: size}
 	for _, r := range rows {
-		out.TotalCount = r.Total
 		out.Data = append(out.Data, AgentTraceCodingSession{ID: r.ID, ParentID: r.ParentID, AppID: r.AppID,
 			AgentType: analytics.DeclaredAgentTypeID(r.AgentType), StartedAt: r.StartedAt, Calls: r.Calls, FirstCallID: r.FirstCallID})
 	}
@@ -247,7 +269,7 @@ func (a *API) listAgentTraceCodingSessions(c *gin.Context) {
 
 // listAgentSpanCalls godoc
 // @Summary List the usage records of an agent span (Enterprise)
-// @Description The usage records of one model call, oldest first, with the coding-agent session that made each. Failover attempts share a span, so there can be several: last marks the latest. Only the latest 100 are listed. Needs permission to read analytics as well as traces.
+// @Description The usage records of one model call, oldest first, with the coding-agent session that made each. Failover attempts share a span, so there can be several: last marks the latest. Only the latest 100 are listed; total_count is of all. Needs permission to read analytics as well as traces.
 // @Tags agent-tracing
 // @Produce json
 // @Param span_id path string true "Span id (16 lowercase hex)"
@@ -283,6 +305,7 @@ func (a *API) listAgentSpanCalls(c *gin.Context) {
 	rows, err := models.SpanCalls(db, scope, appID, id, maxTraceLinks)
 	out := AgentSpanCallList{Data: make([]AgentSpanCall, len(rows))}
 	for i, r := range rows {
+		out.TotalCount = r.Total
 		out.Data[i] = AgentSpanCall{ID: r.ID, CodingSessionID: r.WorkUnitID, Time: r.TimeStamp, LLMID: r.LLMID,
 			Model: r.Name, Vendor: r.Vendor, Last: i == len(rows)-1}
 	}

@@ -130,7 +130,7 @@ func TestSessionTraces(t *testing.T) {
 		main, sub, other := sessionUnit(t, db, 1, 7, "s"), sessionUnit(t, db, 1, 7, "sub"), sessionUnit(t, db, 1, 8, "s")
 
 		traces := func(scope models.AgentTraceAppScope, unit uint, limit int) (out []string) {
-			rows, err := models.SessionTraces(db, scope, unit, limit)
+			rows, _, err := models.SessionTraces(db, scope, unit, 0, limit)
 			require.NoError(t, err)
 			for _, r := range rows {
 				assert.Equal(t, uint(1), r.AppID)
@@ -147,6 +147,20 @@ func TestSessionTraces(t *testing.T) {
 		assert.Equal(t, []string{b, a}, traces(onlyApps(1, 2), main.ID, 10))
 		assert.Empty(t, traces(onlyApps(2), main.ID, 10))
 		assert.Empty(t, traces(onlyApps(), main.ID, 10))
+
+		for offset, want := range []string{traceB, traceA, ""} {
+			rows, total, err := models.SessionTraces(db, everyApp, main.ID, offset, 1)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, total, "also after the last page")
+			if want == "" {
+				assert.Empty(t, rows)
+			} else if assert.Len(t, rows, 1) {
+				assert.Equal(t, want, rows[0].SessionID)
+			}
+		}
+		_, total, err := models.SessionTraces(db, onlyApps(2), main.ID, 5, 1)
+		require.NoError(t, err)
+		assert.Zero(t, total)
 	})
 }
 
@@ -193,7 +207,7 @@ func TestTraceCodingSessions(t *testing.T) {
 			total      int64
 		}
 		sessions := func(scope models.AgentTraceAppScope, app uint, trace string, limit int) (out []row) {
-			rows, err := models.TraceCodingSessions(db, scope, app, trace, limit)
+			rows, _, err := models.TraceCodingSessions(db, scope, app, trace, 0, limit)
 			require.NoError(t, err)
 			for _, r := range rows {
 				out = append(out, row{r.ID, r.FirstCallID, r.Calls, r.Total})
@@ -208,6 +222,20 @@ func TestTraceCodingSessions(t *testing.T) {
 		assert.Equal(t, []row{{sessionUnit(t, db, 2, 7, "s").ID, elsewhere.ID, 1, 1}}, sessions(everyApp, 2, traceB, 10))
 		assert.Empty(t, sessions(everyApp, 2, traceA, 10), "not that App's")
 		assert.Empty(t, sessions(onlyApps(2), 1, traceA, 10))
+
+		for offset, want := range []uint{other.ID, sub.ID, mine.ID, 0} {
+			rows, total, err := models.TraceCodingSessions(db, everyApp, 1, traceA, offset, 1)
+			require.NoError(t, err)
+			assert.EqualValues(t, 3, total, "also after the last page")
+			if want == 0 {
+				assert.Empty(t, rows)
+			} else if assert.Len(t, rows, 1) {
+				assert.Equal(t, want, rows[0].ID)
+			}
+		}
+		_, total, err := models.TraceCodingSessions(db, onlyApps(2), 1, traceA, 5, 1)
+		require.NoError(t, err)
+		assert.Zero(t, total)
 	})
 }
 
@@ -229,6 +257,7 @@ func TestSpanCalls(t *testing.T) {
 			require.NoError(t, err)
 			for _, r := range rows {
 				assert.Equal(t, "m", r.Name)
+				assert.EqualValues(t, map[uint]int64{1: 2, 2: 1}[app], r.Total, "whatever the limit")
 				ids, units = append(ids, r.ID), append(units, r.WorkUnitID)
 			}
 			return ids, units

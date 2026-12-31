@@ -107,12 +107,12 @@ type SessionTrace struct {
 	StartedAt   time.Time
 	Calls       int64 // the coding session's calls in it
 	FirstSpanID []byte
-	Total       int64 // how many there are, whatever the limit
+	Total       int64 // how many there are, on all pages
 }
 
 // SessionTraces returns the trace sessions with calls of a coding session or of
-// the sessions it started, newest first and at most limit.
-func SessionTraces(db *gorm.DB, scope AgentTraceAppScope, workUnitID uint, limit int) ([]SessionTrace, error) {
+// the sessions it started, newest first: a page of them, and how many there are.
+func SessionTraces(db *gorm.DB, scope AgentTraceAppScope, workUnitID uint, offset, limit int) ([]SessionTrace, int64, error) {
 	spans, args := callSpansSQL(db, scope, "r.id IN (SELECT id FROM mine)")
 	args = append([]any{[]uint{workUnitID}}, args...)
 	var out []SessionTrace
@@ -121,8 +121,19 @@ func SessionTraces(db *gorm.DB, scope AgentTraceAppScope, workUnitID uint, limit
 			ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY start_time, span_id) AS place FROM spans)
 		SELECT a.id AS session_id, a.app_id, a.started_at, k.calls, k.span_id AS first_span_id, COUNT(*) OVER () AS total
 		FROM ranked k JOIN agent_trace_sessions a ON a.id = k.session_id AND a.app_id = k.app_id
-		WHERE k.place = 1 ORDER BY a.started_at DESC, a.id DESC LIMIT ?`, append(args, limit)...).Scan(&out).Error
-	return out, err
+		WHERE k.place = 1 ORDER BY a.started_at DESC, a.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...).Scan(&out).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(out) > 0 {
+		return out, out[0].Total, nil
+	}
+	if offset == 0 {
+		return nil, 0, nil
+	}
+	// After the last page, no row says how many there are.
+	_, total, err := SessionTraces(db, scope, workUnitID, 0, 1)
+	return nil, total, err
 }
 
 // SessionTraceFacts says why a coding session may have no trace.
@@ -156,13 +167,13 @@ type TraceCodingSession struct {
 	WorkUnit
 	Calls       int64 // its own calls in the trace
 	FirstCallID uint
-	Total       int64 // how many there are, whatever the limit
+	Total       int64 // how many there are, on all pages
 }
 
 // TraceCodingSessions returns the coding sessions that made the calls of a
-// trace session, newest first and at most limit. A sub-agent's session is one
-// of its own.
-func TraceCodingSessions(db *gorm.DB, scope AgentTraceAppScope, appID uint, sessionID string, limit int) ([]TraceCodingSession, error) {
+// trace session, newest first: a page of them, and how many there are. A
+// sub-agent's session is one of its own.
+func TraceCodingSessions(db *gorm.DB, scope AgentTraceAppScope, appID uint, sessionID string, offset, limit int) ([]TraceCodingSession, int64, error) {
 	spans, args := callSpansSQL(db, scope, "s.app_id = ? AND s.session_id = ?", appID, sessionID)
 	var out []TraceCodingSession
 	err := db.Raw(`WITH spans AS (`+spans+`),
@@ -172,8 +183,18 @@ func TraceCodingSessions(db *gorm.DB, scope AgentTraceAppScope, appID uint, sess
 			JOIN work_units t ON t.type = 'session' AND `+sessionCallOnSQL+`)
 		SELECT w.*, k.calls, k.call_id AS first_call_id, COUNT(*) OVER () AS total
 		FROM ranked k JOIN work_units w ON w.id = k.id
-		WHERE k.place = 1 ORDER BY w.started_at DESC, w.id DESC LIMIT ?`, append(args, limit)...).Scan(&out).Error
-	return out, err
+		WHERE k.place = 1 ORDER BY w.started_at DESC, w.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...).Scan(&out).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(out) > 0 {
+		return out, out[0].Total, nil
+	}
+	if offset == 0 {
+		return nil, 0, nil
+	}
+	_, total, err := TraceCodingSessions(db, scope, appID, sessionID, 0, 1) // as SessionTraces
+	return nil, total, err
 }
 
 // SpanCall is a usage record of a trace span.
@@ -184,6 +205,7 @@ type SpanCall struct {
 	LLMID      uint
 	Name       string // the model
 	Vendor     string
+	Total      int64 // how many there are, whatever the limit
 }
 
 // SpanCalls returns the usage records of one trace span, oldest first: the
@@ -192,7 +214,7 @@ func SpanCalls(db *gorm.DB, scope AgentTraceAppScope, appID uint, spanID []byte,
 	spans, args := callSpansSQL(db, scope, "s.app_id = ? AND s.span_id = ?", appID, spanID)
 	var out []SpanCall
 	err := db.Raw(`WITH spans AS (`+spans+`)
-		SELECT r.id, t.id AS work_unit_id, r.time_stamp, r.llm_id, r.name, r.vendor
+		SELECT r.id, t.id AS work_unit_id, r.time_stamp, r.llm_id, r.name, r.vendor, COUNT(*) OVER () AS total
 		FROM spans JOIN llm_chat_records r ON r.id = spans.call_id
 		LEFT JOIN work_units t ON t.type = 'session' AND `+sessionCallOnSQL+`
 		ORDER BY r.time_stamp DESC, r.id DESC LIMIT ?`, append(args, limit)...).Scan(&out).Error
