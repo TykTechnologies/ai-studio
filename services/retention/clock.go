@@ -75,6 +75,7 @@ type clockWatch struct {
 	keptAt   map[models.RetentionDataset]time.Time // the cutoff when they were last counted
 	finished map[models.RetentionDataset]time.Time // the cutoff of the last run that got to its end, not of chat records
 	stopped  map[models.RetentionDataset]stopped   // where the next pass goes on
+	checked  checked                               // of chat records
 }
 
 func newClockWatch(now reading) *clockWatch {

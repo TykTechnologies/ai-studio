@@ -83,7 +83,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			since = r.CheckedAt
 		}
 	}
-	now, err := s.databaseNow(ctx)
+	now, err := s.databaseTime(s.db.WithContext(ctx))
 	if err != nil {
 		return Status{}, err
 	}
@@ -139,15 +139,6 @@ func (s *Service) totals(ctx context.Context, settings []models.RetentionSetting
 		out.Left = int(cutoff.Sub(next) / (24 * time.Hour))
 	}
 	return out, nil
-}
-
-func (s *Service) databaseNow(ctx context.Context) (time.Time, error) {
-	if !isPostgres(s.db) {
-		return s.now(), nil
-	}
-	var now time.Time
-	err := s.db.WithContext(ctx).Raw("SELECT clock_timestamp()").Scan(&now).Error
-	return now, err
 }
 
 // reportRunning says what a running pass does, whoever wrote the row. A replica

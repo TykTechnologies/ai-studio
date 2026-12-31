@@ -421,6 +421,7 @@ func TestPurge_MismatchedDay_Postgres(t *testing.T) {
 		require.Equal(t, []result{{chats, models.RetentionBatch, 3, models.RetentionFailed}}, results(runs))
 		assert.Contains(t, runs[0].Error, wrong.Format(time.DateOnly)+" needs a repair")
 		assert.NotContains(t, runs[0].Error, next.Format(time.DateOnly))
+		assert.NotContains(t, runs[0].Error, "not deleted", "a day that needs a repair isn't also left behind")
 		assert.EqualValues(t, 4, left(t, db, wrong))
 		assert.Zero(t, left(t, db, next))
 
