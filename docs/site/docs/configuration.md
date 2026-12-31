@@ -186,7 +186,7 @@ AI Studio limits sign-in attempts per address and records the address in the [au
 | `TRUSTED_PROXIES` | Who is believed |
 |---|---|
 | not set | A sender with a private address, about the last address in the header. This fits one ingress controller or load balancer in the same network that adds the client's address. |
-| IP addresses and CIDR ranges, with commas between them | Only these. List every proxy that adds the client's address to the header. |
+| IP addresses and CIDR ranges, with commas between them | Only these. List every proxy that adds the client's address to the header. A range can be at most `/8` for IPv4 and `/16` for IPv6. |
 | `none` | No proxy. The address is that of the connection. |
 
 Set it in these cases:
@@ -195,7 +195,7 @@ Set it in these cases:
 - **Two proxies stand in a row:** list both. Without that, everyone behind the first one counts as one address.
 - **The load balancer or a Kubernetes Service only passes connections on**, or replaces the client's address with a node's, and does not write the header: set `none`. This applies with an empty setting too if its address is private. AI Studio can't detect this case, so nothing warns you. Everyone behind it then counts as one address.
 
-To check the setting, open **Settings > Rate limiting**: it shows your own address as AI Studio sees it. In the first two cases, a warning in the log names the setting, at most once an hour. A value that can't be read stops the start. Both Helm charts have it as `config.trustedProxies`.
+To check the setting, open **Settings > Rate limiting**: it shows your own address as AI Studio sees it. In the first two cases, a warning in the log names the setting, at most once an hour. A value that can't be read or a range that is too wide, such as `fd00::/8`, stops AI Studio and the Microgateway from starting. Both Helm charts have it as `config.trustedProxies`.
 
 ### Serving under a path prefix
 
