@@ -6,8 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// OptionalID is an id that the agent gave a call, as its client sends it. It is
-// no proof of anything, and nothing but the stored decision has it.
+// OptionalID is an id that the agent gave a call or its turn. It comes from the
+// client, so it proves nothing. It is only stored with the decision.
 //
 // Reading one never fails, or a value that is no string would refuse the whole
 // batch: it is "" then.
