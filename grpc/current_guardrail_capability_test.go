@@ -24,9 +24,19 @@ type capabilityHub struct {
 	tool   models.Tool
 }
 
-func newCapabilityHub(t *testing.T) *capabilityHub {
+// callbackServer is setupTestServer for a test that registers gorm callbacks:
+// the budget sync is stopped, since it queries the same DB, and registering a
+// callback while a query runs is a data race.
+func callbackServer(t *testing.T) (*ControlServer, *gorm.DB) {
 	t.Helper()
 	server, db := setupTestServer(t, nil)
+	server.budgetSyncService.Stop()
+	return server, db
+}
+
+func newCapabilityHub(t *testing.T) *capabilityHub {
+	t.Helper()
+	server, db := callbackServer(t)
 	cred := &models.Credential{KeyID: "key", Secret: "secret-of-app", Active: true}
 	require.NoError(t, cred.Create(db))
 	h := &capabilityHub{server: server, db: db,
@@ -209,7 +219,7 @@ func TestCurrentGuardrailCapability_ComesWithAnAccessToken(t *testing.T) {
 // A page of the credential sync reads the capabilities of its Apps at once,
 // and only those attested below acting.
 func TestCredentialSync_OneCapabilityReadPerPage(t *testing.T) {
-	server, db := setupTestServer(t, nil)
+	server, db := callbackServer(t)
 	want := map[string]string{}
 	for i, c := range []string{"read_only", "read_tools", "read_only", "acting", ""} {
 		cred := &models.Credential{KeyID: "key-" + string(rune('a'+i)), Secret: "secret-" + string(rune('a'+i)), Active: true}
