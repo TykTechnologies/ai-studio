@@ -78,7 +78,7 @@ func (f flood) see(t *testing.T, db *gorm.DB, now time.Time, calls ...*models.Le
 
 func (f flood) limit(t *testing.T, db *gorm.DB, app uint) (l models.IntegrityAlertLimit) {
 	t.Helper()
-	require.NoError(t, db.Where("kind = ? AND app_id = ?", f.kind, app).First(&l).Error)
+	require.NoError(t, db.Where("kind = ? AND namespace = ? AND app_id = ?", f.kind, models.DefaultNamespace, app).First(&l).Error)
 	return l
 }
 
