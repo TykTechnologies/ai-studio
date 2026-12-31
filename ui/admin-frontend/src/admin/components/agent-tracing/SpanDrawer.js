@@ -25,6 +25,7 @@ import {
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import { useSessionDetail } from "./SessionDetailContext";
+import { OpenCodingCall } from "./CodingSessionLinks";
 import {
   INPUT_PARTS,
   KIND_LABELS,
@@ -431,6 +432,9 @@ const SpanDrawer = () => {
                 {KIND_LABELS[span.kind] || span.kind}
                 {span.inferred ? " · inferred" : ""}
               </Typography>
+              <Box>
+                <OpenCodingCall span={span} appId={appId} />
+              </Box>
             </Box>
             <IconButton aria-label="Close span details" onClick={() => dispatch({ type: "close" })}>
               <CloseIcon />
