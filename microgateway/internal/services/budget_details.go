@@ -27,7 +27,7 @@ type budgetDetails struct {
 	SessionCaps      []budget.SessionCapData `json:"session_caps,omitempty"`
 	SessionClassCaps []budget.SessionCapData `json:"session_class_caps,omitempty"`
 
-	sessionCaps budget.SessionCaps                               // SessionCaps and SessionClassCaps
+	sessionCaps budget.SessionCaps                        // SessionCaps and SessionClassCaps
 	settings    map[budgetOwner]budget.EdgeBudgetSettings // Budgets
 }
 
