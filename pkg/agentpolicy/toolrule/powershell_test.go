@@ -629,6 +629,143 @@ func TestEvaluate_KnownPrograms(t *testing.T) {
 	}
 }
 
+// Names that are only an ending, or have more dots at their end, are looked up as they
+// are written.
+func TestEvaluate_NamesOfDots(t *testing.T) {
+	deny := rules(t, "deny shell:zapp *")
+	for _, tc := range []struct {
+		line   string
+		shells []Shell
+		want   Outcome
+	}{
+		{`./.bat "a&zapp x"`, []Shell{"", POSIX, PowerShell}, Deny},
+		{`.CMD "a&zapp x"`, []Shell{POSIX, PowerShell}, Deny},
+		{"echo. 'a&zapp x'", []Shell{PowerShell}, Deny},
+		{"echo 'a&zapp x'", []Shell{PowerShell}, ""},
+	} {
+		for _, shell := range tc.shells {
+			assert.Equal(t, tc.want, deny.Evaluate(Call{Kind: permission.Shell, Command: tc.line, OS: "windows", Shell: shell}).Outcome, "%q for %q", tc.line, shell)
+		}
+	}
+	for _, line := range []string{"./. zapp x", "/. zapp x", ". zapp x"} {
+		for _, shell := range []Shell{"", PowerShell} {
+			assert.Equal(t, Deny, deny.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "windows", Shell: shell}).Outcome, "%q for %q", line, shell)
+		}
+	}
+}
+
+// Each command of a line is found by its name as the shell that runs it does, also if
+// the line starts other shells.
+func TestEvaluate_NamesByShell(t *testing.T) {
+	const cased, ending = "Zapp *", "zapp.bat *" // zapp, if the case or the ending doesn't matter
+	at := func(outcome Outcome, rule, os string, shell Shell, line string) Outcome {
+		return rules(t, string(outcome)+" shell:"+rule).Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: shell}).Outcome
+	}
+	check := func(os string, shell Shell, line string, anyCase, anyEnding bool) {
+		t.Helper()
+		for rule, matches := range map[string]bool{"zapp *": true, cased: anyCase, ending: anyEnding} {
+			for _, outcome := range []Outcome{Deny, Ask} {
+				want := outcome
+				if !matches {
+					want = ""
+				}
+				assert.Equal(t, want, at(outcome, rule, os, shell, line), "%s/%s: %s shell:%s: %q", os, shell, outcome, rule, line)
+			}
+		}
+	}
+	for _, os := range []string{"windows", "darwin", "linux"} {
+		for _, shell := range []Shell{"", POSIX, PowerShell} {
+			windows := os == "windows"
+			anyCase := os != "linux" || shell != POSIX
+			// The line's own command, next to another shell.
+			for _, other := range []string{"cmd /c echo", `cmd /c "echo a"`, `pwsh -c "ls a"`, "powershell -c ls", `bash -c "ls a"`, `cmd /c 'pwsh -c "ls a"'`} {
+				for _, line := range []string{other + "; zapp x", "zapp x; " + other, "ls; zapp x; " + other, other + "; zapp x; " + other, "ls; " + other + "; zapp x"} {
+					check(os, shell, line, anyCase, windows)
+					assert.NotEqual(t, Allow, at(Allow, "zapp *", os, shell, line), "%s/%s: %q", os, shell, line)
+				}
+			}
+			assert.Equal(t, Allow, at(Allow, "zapp *", os, shell, "zapp x"))
+			for _, rule := range []string{cased, ending} { // an allow rule counts as written
+				assert.NotEqual(t, Allow, at(Allow, rule, os, shell, "zapp x"), "%s/%s: %s", os, shell, rule)
+			}
+			// A command of the other shell.
+			started := windows || shell == POSIX // else, it is known to be PowerShell of this system
+			for _, tc := range []struct {
+				line               string
+				anyCase, anyEnding bool
+			}{
+				{`cmd /c "zapp x"`, true, true},
+				{`cmd /c 'pwsh -c "zapp x"'`, true, true},
+				{`pwsh -c 'cmd /c "zapp x"'`, true, true},
+				{`bash -c 'cmd /c "zapp x"'`, true, true},
+				{`cmd /c 'bash -c "zapp x"'`, true, true},
+				{`pwsh -c "zapp x"`, true, started},
+				{`bash -c 'pwsh -c "zapp x"'`, true, true},
+				{`bash -c "zapp x"`, os != "linux", windows},
+				{`pwsh -c "bash -c 'zapp x'"`, true, started}, // a program of either system
+				{`cmd /c "pwsh -c 'bash -c zapp'" x; cmd /c "zapp x"`, true, true},
+				{`sudo cmd /c "zapp x"`, true, true},
+				{`cat f | xargs cmd /c zapp x`, true, true},
+			} {
+				for _, line := range []string{tc.line, tc.line + "; ls", "ls; " + tc.line, "ls; " + tc.line + "; ls"} {
+					check(os, shell, line, tc.anyCase, tc.anyEnding)
+				}
+			}
+		}
+	}
+}
+
+// The words after the text that cmd.exe gets can be for it too.
+func TestEvaluate_NamesAfterShell(t *testing.T) {
+	for _, os := range []string{"linux", "darwin"} {
+		for _, tc := range []struct{ rule, line string }{
+			{"zapp*", `cmd /c,"C:\my dir\zapp.exe" wipe`}, {"zapp.exe *", `cmd /c,"C:\my dir\zapp.exe" wipe`}, {"zapp.exe *", `sudo cmd /c,"C:\my dir\zapp.exe" wipe`},
+			{"zapp.exe *", `cmd //c,"C:\my dir\zapp.exe" wipe`}, {"zapp.exe*", `cmd //c,"C:\my dir\zapp.exe",wipe`}, {`C:\b\zapp *`, `cmd /y/c ""C:/b/zapp x /c echo"`},
+			{"zapp.bat *", `cmd /c,"C:\my dir\zapp" wipe`}, {"*.exe *", `cmd /q/czapp cmd /c "wipe"ver ZAPP.EXE , /`}, {"*.exe *", `cmd /q/cza"pp" ~ "wipe"ZAPP.EXE >cmd /c "wipe"`},
+		} {
+			for _, line := range []string{tc.line, "ls; " + tc.line, tc.line + "; ls"} {
+				got := rules(t, "deny shell:"+tc.rule).Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: POSIX})
+				assert.Equal(t, Deny, got.Outcome, "%s: %s: %q", os, tc.rule, line)
+			}
+		}
+		// What follows the command is the line's own.
+		for _, line := range []string{"cmd /c dir & zapp x", "cmd /c call;zapp x", "cmd /c dir\nzapp x"} {
+			assert.Empty(t, rules(t, "deny shell:zapp.bat *").Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: POSIX}).Outcome, "%s: %q", os, line)
+		}
+	}
+}
+
+// A text that isn't understood can be for any shell of the line, unless the line's own
+// shell runs a command at that very place. The same text elsewhere says nothing.
+func TestEvaluate_FragmentsByShell(t *testing.T) {
+	at := func(os, rule, line string) Decision {
+		return rules(t, "deny shell:"+rule).Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: POSIX})
+	}
+	for _, os := range []string{"linux", "darwin"} {
+		for _, inner := range []string{
+			`pwsh -c "\$a='ls;zapp x;ls'; iex \$a"`, `pwsh -c "iex ('ls;zapp x;ls')"`, `pwsh -c 'echo "a;zapp x;'`,
+			"pwsh -c \"\\$a='ls;zapp x;ls'; iex \\$a\" &> f", "powershell <<'E'\n$a='ls;zapp x;ls'; iex $a\nE\n",
+		} {
+			for _, before := range []string{"", "zapp x; ", "zapp x; zapp x; ", "env zapp x; ", "echo $(zapp x); ", "bash -c 'zapp x'; ", "ls &> f; zapp x; "} {
+				for _, after := range []string{"", "\nzapp x", "\nls; zapp x"} {
+					line := before + inner + after
+					assert.Equal(t, Deny, at(os, "zapp.bat *", line).Outcome, "%s: %q", os, line)
+					assert.NotEqual(t, Decision{}, at(os, "Zapp *", line), "%s: %q", os, line)
+				}
+			}
+		}
+		for _, line := range []string{"zapp x; pwsh -c ls", "pwsh -c ls; zapp x", "ls &> f; zapp x; pwsh -c ls", "ls | zapp x | pwsh -c ls", "$(zapp x); pwsh -c ls"} {
+			assert.Equal(t, Decision{Gap: NotUnderstood}, at(os, "zapp.bat *", line), "%s: %q", os, line)
+		}
+		// The same text once in each shell, in a line that is read twice.
+		for _, line := range []string{"zapp x &> f; cmd /c 'zapp x'", "cmd /c 'zapp x' &> f; zapp x", "zapp x; cmd /c 'zapp x' &> f; zapp x"} {
+			for _, rule := range []string{"zapp.bat *", "Zapp *"} {
+				assert.Equal(t, Deny, at(os, rule, line).Outcome, "%s: %s: %q", os, rule, line)
+			}
+		}
+	}
+}
+
 // Wildcards before, in and after the name of a program. With one before its ending, a
 // rule needs the ending in the line. Only the case doesn't matter then.
 func TestEvaluate_WildcardNames(t *testing.T) {

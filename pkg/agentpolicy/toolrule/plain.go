@@ -58,18 +58,43 @@ func plain(src string, null bool) bool {
 
 var quotes = strings.NewReplacer(`"`, "", "'", "", `\`, "")
 
+// fragment is a text that could be a command, with and without quotes, and its place in
+// the line, -1 if that isn't known.
+type fragment struct {
+	at    int
+	texts []string
+}
+
 // fragments are what could be commands in a text that is not understood: what
-// follows any character that can end or start a command, with and without
-// quotes. Text in quotes counts too, since it is not known to be text.
-func fragments(src string) []string {
-	var out []string
-	for _, f := range strings.FieldsFunc(strings.ReplaceAll(src, "\\\n", ""), func(r rune) bool { return strings.ContainsRune(";&|()<>{}`\n\r", r) }) {
-		f = strings.TrimLeft(f, " \t\"'$!=-+:?#%/")
+// follows any character that can end or start a command. Text in quotes counts too,
+// since it is not known to be text.
+func fragments(src string) []fragment {
+	joined := strings.ReplaceAll(src, "\\\n", "")
+	var out []fragment
+	for start := 0; start <= len(joined); {
+		f := joined[start:]
+		if n := strings.IndexAny(f, ";&|()<>{}`\n\r"); n >= 0 {
+			f = f[:n]
+		}
+		at := fragmentAt(joined, start)
+		start += len(f) + 1
+		f = strings.TrimLeft(f, beforeFragment)
 		words := strings.Fields(f)
 		if len(words) == 0 {
 			continue
 		}
-		out = append(out, strings.TrimSpace(f), quotes.Replace(strings.Join(words, " ")))
+		if len(joined) != len(src) {
+			at = -1
+		}
+		out = append(out, fragment{at, []string{strings.TrimSpace(f), quotes.Replace(strings.Join(words, " "))}})
 	}
 	return out
+}
+
+// beforeFragment is what can stand before the name of a program.
+const beforeFragment = " \t\"'$!=-+:?#%/"
+
+// fragmentAt is the place of the fragment that starts there.
+func fragmentAt(src string, start int) int {
+	return len(src) - len(strings.TrimLeft(src[start:], beforeFragment))
 }

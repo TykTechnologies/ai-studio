@@ -50,12 +50,12 @@ func (l *line) batch(words []word, more bool) bool {
 		return false
 	}
 	name, _ := l.clean(words[0].text)
-	switch short := shortened(name, true); name[len(short):] {
+	switch name[max(strings.LastIndexByte(name, '.'), 0):] {
 	case ".cmd", ".bat":
 	case ".exe", ".com", ".ps1":
 		return false
 	default:
-		if !l.powershell || realNames[name] {
+		if !l.powershell || realNames[strings.ToLower(words[0].text)] { // as it is written: echo. is no alias
 			return false
 		}
 	}

@@ -25,12 +25,16 @@ type line struct {
 	foreign bool
 	// powershell: the text is read as PowerShell does.
 	powershell bool
-	// anyCase: the names of programs can be written in any case. That is also so on
-	// Linux if the shell isn't known, since PowerShell ignores it for its own commands.
-	anyCase bool
-	// endings: the ending of a program can be left out, any (0) or only .ps1 (1), as in
-	// rule.short. Not set, it is -1.
-	endings int
+	// naming is that of the shell that reads the text at the moment.
+	naming
+	// widest is all of them together that the line has had, and inside: the text is one
+	// that cmd.exe or PowerShell got from the line.
+	widest naming
+	inside bool
+	// first: the next text is the line itself. own are then the places in it where its
+	// own shell, if it is known to be a POSIX one, runs a command that starts no other.
+	first bool
+	own   map[int]bool
 	// commands are the simple commands anywhere in it, as each shell reads it.
 	commands []simple
 	// joined are more of them, which no allow rule has to agree with.
@@ -45,13 +49,44 @@ type line struct {
 	scripts, read, from int
 	// fragments are more texts that a deny or ask rule can match, when the line
 	// is not understood.
-	fragments []string
+	fragments []simple
 	// left is for all of it, and whole for the line as a whole, which counts
 	// also if the rest is too much.
 	left  *work
 	whole work
 	// evaluated is what the line has for arithmetic to run a text as commands.
 	evaluated evaluated
+}
+
+// naming is how a shell finds a program by its name.
+type naming struct {
+	// anyCase: the name can be written in any case. That is also so on Linux if the
+	// shell isn't known, since PowerShell ignores it for its own commands.
+	anyCase bool
+	// endings: the ending can be left out, any (0) or only .ps1 (1), as in rule.short.
+	// Not set, it is -1.
+	endings int
+}
+
+// with is what one of the two shells or the other finds.
+func (n naming) with(o naming) naming {
+	n.anyCase = n.anyCase || o.anyCase
+	if o.endings == 0 || n.endings < 0 {
+		n.endings = o.endings
+	}
+	return n
+}
+
+// texts are the patterns of a rule for a command of such a shell.
+func (n naming) texts(r *rule) []glob {
+	texts := r.texts
+	if n.anyCase && len(r.named) > 0 {
+		texts = slices.Concat(texts, r.named)
+	}
+	if n.endings >= 0 && len(r.short[n.endings]) > 0 {
+		texts = slices.Concat(texts, r.short[n.endings])
+	}
+	return texts
 }
 
 // simple is one command, without what the shell does around it.
@@ -67,7 +102,9 @@ type simple struct {
 	writes bool
 	// assigns: it starts with A=b, so its text does not start with its name.
 	assigns bool
-	left    *work
+	// naming is that of the shell which runs it.
+	naming naming
+	left   *work
 }
 
 // hole is a text of which the rest is not known, and why.
@@ -114,6 +151,8 @@ func newLine(c Call, left *work) subject {
 	default:
 		l.endings = -1
 	}
+	l.widest = l.naming
+	l.first = c.Shell == POSIX
 	if len(command) > maxLength {
 		// Only the whole text counts, and nothing allows it.
 		l.long, l.missing = true, workLimit
@@ -141,9 +180,21 @@ func newLine(c Call, left *work) subject {
 		l.missing |= notUnderstood
 	}
 	if l.missing != 0 {
-		l.fragments = fragments(command)
+		l.addFragments(command)
 	}
 	return l
+}
+
+// addFragments adds the fragments of the line. Which shell reads one isn't known, unless
+// it is at the place of a command of the line's own shell.
+func (l *line) addFragments(command string) {
+	for _, f := range fragments(command) {
+		of := l.widest
+		if l.own[f.at] {
+			of = l.naming
+		}
+		l.fragments = append(l.fragments, simple{forms: f.texts, naming: of})
+	}
 }
 
 // both is the redirection &>. The end of a line can be joined in the middle.
@@ -177,7 +228,7 @@ func (l *line) reading(command string) {
 // key is the same for commands that no rule can tell apart.
 func (s *simple) key() string {
 	var b strings.Builder
-	fmt.Fprint(&b, s.writes, s.assigns, len(s.forms))
+	fmt.Fprint(&b, s.writes, s.assigns, s.naming, len(s.forms))
 	for _, f := range append(s.forms, s.raw) {
 		b.WriteString("\x00" + f)
 	}
@@ -244,28 +295,33 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	if !ok || !l.left.take(0) {
 		return false, workLimit
 	}
-	texts := r.texts
-	if l.anyCase && len(r.named) > 0 {
-		texts = slices.Concat(texts, r.named)
+	of := map[naming][]glob{} // few shells are in a line
+	texts := func(n naming) []glob {
+		t, ok := of[n]
+		if !ok {
+			t = n.texts(r)
+			of[n] = t
+		}
+		return t
 	}
-	if l.endings >= 0 && len(r.short[l.endings]) > 0 {
-		texts = slices.Concat(texts, r.short[l.endings])
-	}
-	matches := func(s string) bool {
+	matches := func(texts []glob, s string) bool {
 		return slices.ContainsFunc(texts, func(g glob) bool {
 			match, _ := l.left.match(g, s)
 			return match
 		})
 	}
-	matched := func(c simple) bool { return slices.ContainsFunc(c.forms, matches) }
-	if slices.ContainsFunc(l.commands, matched) || slices.ContainsFunc(l.joined, matched) || slices.ContainsFunc(l.fragments, matches) {
+	matched := func(c simple) bool {
+		t := texts(c.naming)
+		return slices.ContainsFunc(c.forms, func(s string) bool { return matches(t, s) })
+	}
+	if slices.ContainsFunc(l.commands, matched) || slices.ContainsFunc(l.joined, matched) || slices.ContainsFunc(l.fragments, matched) {
 		return true, 0
 	}
 	why = l.missing
 	for _, commands := range [][]simple{l.commands, l.joined} {
 		for i := range commands {
 			for _, h := range commands[i].open {
-				if l.left.take(1) && slices.ContainsFunc(texts, func(g glob) bool { return g.canStart(h.start) }) {
+				if l.left.take(1) && slices.ContainsFunc(texts(commands[i].naming), func(g glob) bool { return g.canStart(h.start) }) {
 					why |= h.why
 				}
 			}
@@ -316,6 +372,8 @@ func (l *line) parse(src string, depth int) {
 		l.missing |= workLimit
 		return
 	}
+	first := l.first
+	l.first = false
 	l.plain = l.plain && plain(src, l.null)
 	numbers := l.evaluated.numbers
 	defer func() { l.evaluated.numbers = numbers }()
@@ -331,11 +389,14 @@ func (l *line) parse(src string, depth int) {
 		p.bad = p.bad || len(p.docs) > 0 || slices.ContainsFunc(defaults.FindAllStringSubmatch(src, -1), func(m []string) bool { return !shellVariable(m[1]) })
 	}
 	if p.limit {
+		first = false
 		l.missing |= workLimit
 	} else if p.bad {
+		first = false
 		l.missing |= notUnderstood
 	} else if !l.powershell {
 		if commands, ok := grammatical(src, depth, l.left); !ok || !agrees(commands, src, p.commands) {
+			first = false
 			l.missing |= notUnderstood
 		}
 	}
@@ -357,7 +418,13 @@ func (l *line) parse(src string, depth int) {
 			}
 			continue
 		}
-		l.simple(c, words, p.depth)
+		started := l.simple(c, words, p.depth)
+		if first && !started && c.src == src {
+			if l.own == nil {
+				l.own = map[int]bool{}
+			}
+			l.own[fragmentAt(src, words[0].start)] = true
+		}
 		if !l.powershell {
 			if other := zsh(words); other != nil {
 				l.simple(c, other, p.depth)
@@ -366,14 +433,20 @@ func (l *line) parse(src string, depth int) {
 	}
 }
 
-// simple adds one command.
-func (l *line) simple(c *command, words []word, depth int) {
-	out := simple{raw: strings.TrimSpace(c.src[words[0].start:c.end]), writes: c.writes, assigns: assignment.MatchString(words[0].text), left: l.left}
+// simple adds one command, and reports whether it starts a shell that finds programs in
+// another way. Then the end of the command can be one for that shell.
+func (l *line) simple(c *command, words []word, depth int) (started bool) {
+	out := simple{raw: strings.TrimSpace(c.src[words[0].start:c.end]), writes: c.writes, assigns: assignment.MatchString(words[0].text), naming: l.naming, left: l.left}
 	out.forms = []string{out.raw, join(words)}
 	at := len(l.commands)
 	l.commands = append(l.commands, out)
+	own, before := l.naming, l.widest
+	l.widest = own
 	l.run(&out, run{words: words, end: c.end}, c, depth)
+	out.naming = l.widest
+	l.naming, l.widest = own, before.with(l.widest)
 	l.commands[at] = out
+	return out.naming != own
 }
 
 // unreserved returns the words after the reserved ones.

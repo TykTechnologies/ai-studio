@@ -179,6 +179,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	for _, text := range texts {
 		l.script(name, text, depth)
 	}
+	l.naming = l.widest // the other words can be for that shell too
 
 	if group := sameName(name); groups[group] {
 		// A rule can also mean the subcommand without the options before it.
@@ -234,14 +235,19 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 
 // script reads a text that a shell in the line runs, as that shell does.
 func (l *line) script(shell, text string, depth int) {
+	powershell, foreign, os, null, naming, inside := l.powershell, l.foreign, l.os, l.null, l.naming, l.inside
+	defer func() {
+		l.powershell, l.foreign, l.os, l.null, l.naming, l.inside = powershell, foreign, os, null, naming, inside
+	}()
 	switch {
 	case shell == "cmd":
-		l.anyCase, l.endings = true, 0
+		l.anyCase, l.endings, l.inside = true, 0, true
 	case has("powershell pwsh invoke-expression", shell):
-		l.anyCase, l.endings = true, max(l.endings, 0) // PowerShell can be that of Windows
+		l.anyCase, l.endings, l.inside = true, max(l.endings, 0), true // PowerShell can be that of Windows
+	case !has("eval trap source .", shell) && l.endings == 1 && !l.inside:
+		l.anyCase, l.endings = l.os != "linux", -1
 	}
-	powershell, foreign, os, null := l.powershell, l.foreign, l.os, l.null
-	defer func() { l.powershell, l.foreign, l.os, l.null = powershell, foreign, os, null }()
+	l.widest = l.widest.with(l.naming)
 	switch {
 	case shell == "cmd":
 		l.powershell, l.foreign, l.os, l.null = false, true, "windows", false
@@ -366,12 +372,14 @@ func (l *line) clean(name string) (path, base string) {
 	if windows || l.os == "darwin" || l.powershell {
 		name = strings.ToLower(name)
 	}
-	if windows {
-		name = cmp.Or(strings.TrimRight(name, ". "), name)
-	}
 	base = name[strings.LastIndexByte(name, '/')+1:]
-	if windows && len(base) > 2 && base[1] == ':' {
-		base = base[2:] // in the current directory of that drive
+	if windows {
+		if len(base) > 2 && base[1] == ':' {
+			base = base[2:] // in the current directory of that drive
+		}
+		if short := strings.TrimRight(base, ". "); short != "" { // not of . itself
+			name, base = name[:len(name)-len(base)+len(short)], short
+		}
 	}
 	return name, base
 }
