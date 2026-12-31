@@ -3,9 +3,11 @@ package services
 import (
 	"errors"
 	"strconv"
+	"sync/atomic"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -234,6 +236,10 @@ func TestSuggestAppCapability_PluginResourcesAreActing(t *testing.T) {
 // saved either: the attestation never stands over changed resources.
 func TestCapabilityDrift_ResetFailureFailsClosed(t *testing.T) {
 	f := newDriftFixture(t, true)
+	bus := eventbridge.NewBus()
+	f.svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	var updated atomic.Int32
+	bus.Subscribe(TopicAppUpdated, func(eventbridge.Event) { updated.Add(1) })
 	require.NoError(t, f.db.Callback().Update().Before("gorm:update").Register("test:fail_capability_reset", func(tx *gorm.DB) {
 		if m, ok := tx.Statement.Dest.(map[string]any); ok {
 			if v, ok := m["guardrail_capability"]; ok && v == "" {
@@ -248,12 +254,14 @@ func TestCapabilityDrift_ResetFailureFailsClosed(t *testing.T) {
 	assert.Len(t, got.Tools, 1, "the tool was not added")
 	assert.Equal(t, "read_only", got.GuardrailCapability)
 	assert.Empty(t, f.resetNotifications(t), "nothing was cleared")
+	assert.Zero(t, updated.Load(), "nor is an edge told so")
 
 	require.NoError(t, f.db.Callback().Update().Remove("test:fail_capability_reset"))
 	reset, err := f.svc.RemoveToolFromAppReportingReset(f.app.ID, f.tool.ID, WithCapabilityActor(f.writer.ID, false))
 	require.NoError(t, err)
 	assert.True(t, reset)
 	assert.Equal(t, "", f.stored(t).GuardrailCapability)
+	assert.Positive(t, updated.Load())
 }
 
 // midsommar-clean-5xchy: the change and the reset are saved together, so an

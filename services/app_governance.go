@@ -93,9 +93,10 @@ func saveGovernanceFlags(tx *gorm.DB, app *models.App) error {
 	return tx.Model(app).Select("metadata").Updates(app).Error
 }
 
-// lockApp reads an App's kind, Workspace, status, key, metadata and guardrail capability (only those
-// columns, as every App edit goes through it) for a read-then-write in tx, with its row
-// locked. Its result is not a whole App: never Save it.
+// lockApp reads an App's kind, Workspace, status, key, metadata and guardrail
+// capability (only those columns, as every App edit goes through it) for a
+// read-then-write in tx, with its row locked. Its result is not a whole App:
+// never Save it.
 func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
 	query := tx
 	if tx.Dialector.Name() == "postgres" {

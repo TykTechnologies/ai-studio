@@ -959,7 +959,7 @@ func storeAgentFlagsOf(tx *gorm.DB, apps []*pb.AppConfig) error {
 	return nil
 }
 
-// appBatch is how many Apps one statement of storeApps carries (16 columns
+// appBatch is how many Apps one statement of storeApps carries (23 columns
 // each): well under SQLite's limit on bound parameters.
 const appBatch = 100
 
