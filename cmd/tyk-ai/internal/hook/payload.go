@@ -327,8 +327,9 @@ func mcpNames(name string, in fields, grok bool) (out [][2]string) {
 	if server := in.object("mcp_server").text("name"); server != "" {
 		// The tool's name has the server's in the spelling of the agent, which
 		// has as many characters.
-		if n := len([]rune(server)); len(rest) > n+2 && rest[n:n+2] == "__" {
-			return [][2]string{{server, rest[n+2:]}}
+		r := []rune(rest)
+		if n := len([]rune(server)); len(r) > n+2 && string(r[n:n+2]) == "__" {
+			return [][2]string{{server, string(r[n+2:])}}
 		}
 	}
 	for i := 1; i+2 < len(rest); i++ {

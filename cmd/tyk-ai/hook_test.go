@@ -45,6 +45,13 @@ type hookFixture struct {
 	// stored are the decisions that Studio has, by id, and how often it got each.
 	stored  map[string]hook.Decision
 	got     map[string]int
+	by      map[string]string // the user whose token each came with
+	dropped map[string][]int  // the numbers of lost decisions, by user
+	// user is who signs in. An older Studio does not say who that is.
+	user  string
+	older bool
+	// noRules is the status of the answer to a request for the rules, 0 for them.
+	noRules int
 	fetched []string // the ETag of each request for the rules
 
 	started [][]string // in the background
@@ -62,12 +69,17 @@ func newHookFixture(t *testing.T) *hookFixture {
 	public, key, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	f := &hookFixture{t: t, dir: t.TempDir(), now: time.Now(), key: key, keyID: "k", public: map[string]ed25519.PublicKey{"k": public},
-		stored: map[string]hook.Decision{}, got: map[string]int{}, http: httpx.New()}
+		stored: map[string]hook.Decision{}, got: map[string]int{}, by: map[string]string{}, dropped: map[string][]int{}, user: "ann", http: httpx.New()}
 	f.studio = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, signedIn := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer token-")
 		switch r.URL.Path {
 		case "/x/codex/tool-rules/bundle":
-			assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+			assert.True(t, signedIn)
 			f.fetched = append(f.fetched, r.Header.Get("If-None-Match"))
+			if f.noRules != 0 {
+				w.WriteHeader(f.noRules)
+				return
+			}
 			raw := f.bundle(f.now.Add(-time.Minute), f.rules...)
 			etag := `"` + string(raw[len(raw)-20:len(raw)-4]) + `"`
 			if r.Header.Get("If-None-Match") == etag {
@@ -78,9 +90,10 @@ func newHookFixture(t *testing.T) *hookFixture {
 			_, _ = w.Write(raw)
 		case "/x/codex/tool-rules/decisions":
 			assert.Equal(t, http.MethodPost, r.Method)
-			assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+			assert.True(t, signedIn)
 			var in struct {
 				Decisions []hook.Decision
+				Dropped   *hook.Dropped
 			}
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&in))
 			f.uploads++
@@ -90,6 +103,11 @@ func newHookFixture(t *testing.T) *hookFixture {
 				for _, d := range in.Decisions {
 					f.stored[d.ID] = d
 					f.got[d.ID]++
+					f.by[d.ID] = user
+				}
+				if in.Dropped != nil {
+					assert.NotEmpty(t, in.Dropped.ID)
+					f.dropped[user] = append(f.dropped[user], in.Dropped.Count)
 				}
 			}
 			for k, v := range answer.Header() {
@@ -97,8 +115,12 @@ func newHookFixture(t *testing.T) *hookFixture {
 			}
 			w.WriteHeader(answer.Code)
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "d", "user_code": "BCDF-GHJK", "verification_uri": "http://127.0.0.1/oauth/device", "interval": 1,
-				"access_token": "token", "refresh_token": "refresh", "expires_in": 30 * 24 * 3600})
+			id := "id of " + f.user
+			if f.older {
+				id = ""
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"user": id, "device_code": "d", "user_code": "BCDF-GHJK", "verification_uri": "http://127.0.0.1/oauth/device", "interval": 1,
+				"access_token": "token-" + f.user, "refresh_token": "refresh", "expires_in": 30 * 24 * 3600})
 		}
 	}))
 	t.Cleanup(f.studio.Close)
@@ -448,6 +470,233 @@ func TestHook_SignOutDuringSync(t *testing.T) {
 	_ = f.sync()
 	require.True(t, signedOut)
 	assert.Contains(t, f.calls("x y"), `"deny"`)
+}
+
+func (f *hookFixture) signInAs(user string) {
+	f.t.Helper()
+	f.user = user
+	f.signIn()
+}
+
+// users are the users that the decisions came from, with how many.
+func (f *hookFixture) users() map[string]int {
+	out := map[string]int{}
+	for _, user := range f.by {
+		out[user]++
+	}
+	return out
+}
+
+// TestHook_OtherUser: another user signs in on the same account of the machine. The
+// rules of the one before stop at once, and what they did is not uploaded as the
+// other's.
+func TestHook_OtherUser(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed(denyX)
+	f.calls("make") // nobody's yet
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 1}, f.users())
+	assert.Empty(t, f.calls("x y"), "the rules that Studio serves")
+
+	f.signInAs("bob")
+	assert.Contains(t, f.calls("x y"), `"deny"`, "those of the machine pack, until the first fetch")
+	require.NoError(t, f.sync())
+	assert.Empty(t, f.calls("x y"))
+	assert.Equal(t, map[string]int{"ann": 1, "bob": 1}, f.users(), "the call of ann waits")
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 1, "bob": 2}, f.users())
+
+	f.signInAs("ann")
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 2, "bob": 2}, f.users())
+
+	// The same user loses nothing by signing in again, also after signing out.
+	f.calls("make")
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 3, "bob": 2}, f.users())
+	f.calls("make")
+	code, _, errOut := f.run("", "logout", "--agent", "codex", "--studio", f.studio.URL)
+	require.Equal(t, 0, code, errOut)
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 4, "bob": 2}, f.users())
+}
+
+// TestHook_DamagedSignIn: when it can't be read who is signed in, the rules of the
+// machine pack apply, and a decision isn't kept: it could become another user's.
+func TestHook_DamagedSignIn(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed(denyX)
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Empty(t, f.calls("x y"), "the rules that Studio serves")
+	waiting := func() int {
+		queues, err := filepath.Glob(filepath.Join(f.dir, "user", "rules", "*", "queue.jsonl"))
+		require.NoError(t, err)
+		require.Len(t, queues, 1)
+		raw, err := os.ReadFile(queues[0])
+		require.NoError(t, err)
+		return strings.Count(string(raw), `"decided_at"`)
+	}
+	require.Equal(t, 1, waiting())
+	records, err := filepath.Glob(filepath.Join(f.dir, "user", "logins", "*.json"))
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.NoError(t, os.WriteFile(records[0], []byte(`{"studio":`), 0o600))
+	for command, denied := range map[string]bool{"x y": true, "make": false} {
+		code, out, errOut := f.run(`{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/w","tool_name":"Bash","tool_input":{"command":"`+command+`"}}`, "hook", "codex")
+		assert.Equal(t, 0, code)
+		assert.Equal(t, denied, strings.Contains(out, `"deny"`), command)
+		assert.Contains(t, errOut, "the decision could not be saved")
+	}
+	assert.Equal(t, 1, waiting())
+
+	f.signIn()
+	require.NoError(t, f.sync())
+	assert.Empty(t, f.calls("x y"))
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 2}, f.users())
+}
+
+// TestHook_OlderStudio: one that does not say who the user is. The decisions of a
+// sign-in are uploaded with it, and never with another.
+func TestHook_OlderStudio(t *testing.T) {
+	f := newHookFixture(t)
+	f.older = true
+	f.seed()
+	f.calls("make")
+	f.signIn()
+	f.calls("make")
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 2}, f.users())
+	f.calls("make")
+	f.signInAs("bob")
+	f.calls("make")
+	require.NoError(t, f.sync())
+	assert.Equal(t, map[string]int{"ann": 2, "bob": 1}, f.users())
+}
+
+// TestHook_OtherUserDuringSync: a sync that has begun goes on as its own user or
+// not at all.
+func TestHook_OtherUserDuringSync(t *testing.T) {
+	for _, during := range []string{"/tool-rules/bundle", "/tool-rules/decisions"} {
+		f := newHookFixture(t)
+		f.seed(denyX)
+		f.signIn()
+		require.NoError(t, f.sync())
+		for range hook.MaxBatch + 1 {
+			f.calls("make")
+		}
+		online := f.http
+		f.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			res, err := online.Do(r)
+			if strings.HasSuffix(r.URL.Path, during) {
+				f.http = online
+				f.signInAs("bob")
+			}
+			return res, err
+		})}
+		require.ErrorContains(t, f.sync(), "another sign-in", during)
+		require.Equal(t, "bob", f.user)
+		assert.Contains(t, f.calls("x y"), `"deny"`, "the rules of ann are not back")
+		assert.NotContains(t, f.users(), "bob", during)
+		require.NoError(t, f.sync())
+		assert.Equal(t, 1, f.users()["bob"], during)
+		f.signInAs("ann")
+		require.NoError(t, f.sync())
+		assert.Equal(t, map[string]int{"ann": hook.MaxBatch + 1, "bob": 1}, f.users(), during)
+	}
+}
+
+// TestHook_UploadWithoutRules: the decisions reach Studio when its rules can't be
+// fetched or used. They can say why.
+func TestHook_UploadWithoutRules(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	require.NoError(t, f.sync())
+	f.calls("make")
+	f.noRules = http.StatusInternalServerError
+	require.ErrorContains(t, f.sync(), "unavailable")
+	assert.Len(t, f.stored, 1)
+
+	f.noRules = 0
+	_, other, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	f.key = other // the signature is not that of the seed's key
+	f.rules = []toolrule.Rule{denyX}
+	f.calls("make")
+	require.Error(t, f.sync())
+	assert.Len(t, f.stored, 2)
+	f.now = f.now.Add(syncPause + time.Second)
+	f.started = nil
+	f.calls("make")
+	assert.Empty(t, f.started, "the last good sync is less than an hour ago")
+	f.now = f.now.Add(syncEvery)
+	f.calls("make")
+	assert.Len(t, f.started, 1, "the failed ones did not count as one")
+}
+
+// TestHook_RetryAfter: whatever Studio or a proxy sends, the upload waits for a
+// while that makes sense, and goes on.
+func TestHook_RetryAfter(t *testing.T) {
+	for header, least := range map[string]time.Duration{
+		"40": 40 * time.Second, "": time.Second, "soon": time.Second, "Wed, 21 Oct 2026 07:28:00 GMT": time.Second, "0": time.Second, "-5": time.Second,
+		"-9223372036854775809": time.Second, "9223372036": syncTimeout, "9223372037": syncTimeout, "9223372036854775807": syncTimeout, "99999999999999999999999": syncTimeout,
+	} {
+		f := newHookFixture(t)
+		f.seed()
+		f.signIn()
+		f.calls("make")
+		f.answer = func(n int, w http.ResponseWriter) bool {
+			if n > 1 {
+				return true
+			}
+			w.Header().Set("Retry-After", header)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return false
+		}
+		require.NoError(t, f.sync(), header)
+		assert.Len(t, f.stored, 1, header)
+		require.Len(t, f.waited, 3, header) // before the sync, the 429, after the upload
+		assert.GreaterOrEqual(t, f.waited[1], least, header)
+		assert.LessOrEqual(t, f.waited[1], least+least/2+time.Second, header)
+	}
+}
+
+// TestHook_Dropped: Studio is told how many decisions were lost, once, and a
+// refusal ends it.
+func TestHook_Dropped(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		f := newHookFixture(t)
+		f.seed()
+		f.signIn()
+		f.calls("make")
+		require.NoError(t, f.sync())
+		queues, err := filepath.Glob(filepath.Join(f.dir, "user", "rules", "*", "synced"))
+		require.NoError(t, err)
+		require.Len(t, queues, 1)
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(queues[0]), "dropped.json"), []byte(`{"":{"id":"0123456789abcdef","count":7}}`), 0o600))
+		f.answer = func(_ int, w http.ResponseWriter) bool {
+			if refused {
+				w.WriteHeader(http.StatusBadRequest)
+			}
+			return !refused
+		}
+		uploads := f.uploads
+		for range 2 {
+			require.NoError(t, f.sync())
+		}
+		assert.Equal(t, uploads+1, f.uploads)
+		assert.Equal(t, 0, f.sent[len(f.sent)-1], "a list without decisions")
+		want := map[string][]int{"ann": {7}}
+		if refused {
+			want = map[string][]int{}
+		}
+		assert.Equal(t, want, f.dropped)
+	}
 }
 
 func TestHook_Session(t *testing.T) {

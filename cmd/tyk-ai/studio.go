@@ -25,6 +25,14 @@ type answer struct {
 	body   []byte
 }
 
+// as returns an app whose requests to Studio are only ever those of one login
+// (login.Manager.As): they fail with login.ErrOtherLogin once it is replaced.
+func (a *app) as(id string) *app {
+	only := *a
+	only.logins = a.logins.As(id)
+	return &only
+}
+
 // maxAnswer is the most that is read of an answer.
 const maxAnswer = 2 << 20
 
@@ -110,8 +118,8 @@ func (a *app) ask(ctx context.Context, t cliflags.Target, method, path, etag str
 	}
 	switch {
 	case method == http.MethodPost && res.StatusCode == http.StatusTooManyRequests:
-		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
-		return nil, fmt.Errorf("%w: %w", login.ErrUnavailable, errBusy{time.Duration(max(seconds, 1)) * time.Second})
+		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After")) // the nearest int if it is out of range
+		return nil, fmt.Errorf("%w: %w", login.ErrUnavailable, errBusy{time.Duration(min(max(seconds, 1), int(syncTimeout/time.Second))) * time.Second})
 	case method == http.MethodPost && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusRequestEntityTooLarge):
 		return nil, fmt.Errorf("%w: %s", errRefused, detail)
 	case res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests:

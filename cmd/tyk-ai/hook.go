@@ -76,9 +76,16 @@ func (a *app) rulesDir(agent, studio string) string {
 	return a.logins.Dir.Rules(userdir.Key(agent, studio))
 }
 
+// cache is the rules that Studio served to the login there is now. If that cannot be
+// read, none count.
+func (a *app) cache(agent, studio string) hook.Cache {
+	_, id, _ := a.logins.Login(cliflags.Target{Agent: agent, Studio: studio})
+	return hook.Cache{Dir: a.rulesDir(agent, studio), Login: id}
+}
+
 func (a *app) hook(ctx context.Context, agent string) int {
 	r := hook.Check(hook.Options{Agent: agent, In: a.stdin, SeedPath: a.seedFor(agent), Now: a.logins.Now, Deadline: a.started.Add(hook.Budget),
-		Cache: func(studio string) hook.Cache { return hook.Cache(a.rulesDir(agent, studio)) }})
+		Cache: func(studio string) hook.Cache { return a.cache(agent, studio) }})
 	code := hook.Answer(agent, r, a.stdout, a.stderr)
 	if r.Seed == nil {
 		return code
@@ -101,16 +108,20 @@ func (a *app) hook(ctx context.Context, agent string) int {
 // after is what the hook does once the client has its answer.
 func (a *app) after(ctx context.Context, agent string, r hook.Result) {
 	dir := a.rulesDir(agent, r.Seed.Studio)
-	if r.Event.SessionStart {
-		t := cliflags.Target{Agent: agent, Studio: r.Seed.Studio}
-		if _, _, err := a.logins.Login(t); errors.Is(err, login.ErrNotLoggedIn) {
+	t, id, user, err := a.logins.LoginUser(cliflags.Target{Agent: agent, Studio: r.Seed.Studio})
+	if errors.Is(err, login.ErrNotLoggedIn) {
+		if r.Event.SessionStart {
 			hook.Greet(r.Event, "The tool rules of your company cannot be updated, because this agent is not signed in to AI Studio. Run: "+t.Command("login"), a.stdout, a.stderr)
 		}
+		err = nil
 	}
 	if r.Decision != nil {
 		ctx, cancel := context.WithTimeout(ctx, recordTime)
 		defer cancel()
-		if err := (hook.Queue{Dir: dir}).Add(ctx, r.Decision); err != nil {
+		if err == nil { // else it is not known whose it is
+			err = hook.Queue{Dir: dir, Login: id, User: user}.Add(ctx, r.Decision)
+		}
+		if err != nil {
 			fmt.Fprintln(a.stderr, "tyk-ai: the decision could not be saved:", err)
 		}
 	}
@@ -129,6 +140,9 @@ func (a *app) syncRules(t cliflags.Target) {
 		return
 	}
 	if _, err := os.Stat(a.seedFor(t.Agent)); err == nil {
+		if t, id, err := a.logins.Login(t); err == nil {
+			_ = hook.Cache{Dir: a.rulesDir(t.Agent, t.Studio), Login: id}.DropOther() // it does not count anyway
+		}
 		_ = a.background(syncArgs(t.Agent)...)
 	}
 }
@@ -142,7 +156,7 @@ func (a *app) dropRules(t cliflags.Target) error {
 	if _, _, err := a.logins.Login(t); !errors.Is(err, login.ErrNotLoggedIn) {
 		return nil // it is still there
 	}
-	if err := hook.Cache(a.rulesDir(t.Agent, t.Studio)).Drop(); err != nil {
+	if err := (hook.Cache{Dir: a.rulesDir(t.Agent, t.Studio)}).Drop(); err != nil {
 		return fmt.Errorf("the tool rules of this sign-in could not be deleted here: %w", err)
 	}
 	return nil
@@ -185,20 +199,29 @@ func (a *app) sync(ctx context.Context, agent string) error {
 	if err := a.mark(dir, "tried"); err != nil {
 		return err
 	}
-	if err := a.fetchRules(ctx, t, seed, hook.Cache(dir)); err != nil {
+	// All of it is for the login there is now, also if another user signs in meanwhile.
+	_, id, user, err := a.logins.LoginUser(t)
+	if err != nil {
 		return err
 	}
-	if err := a.mark(dir, "synced"); err != nil {
-		return err
+	a = a.as(id)
+	fetchErr := a.fetchRules(ctx, t, seed, hook.Cache{Dir: dir, Login: id})
+	if fetchErr == nil {
+		if err := a.mark(dir, "synced"); err != nil {
+			return err
+		}
+	} else if errors.Is(fetchErr, login.ErrNotLoggedIn) || errors.Is(fetchErr, login.ErrLoginEnded) || errors.Is(fetchErr, login.ErrOtherLogin) {
+		return fetchErr
 	}
-	// Many sessions can start at once. One of their syncs uploads for all.
+	// Without new rules too: the decisions can say what is wrong with them. Many
+	// sessions can start at once. One of their syncs uploads for all.
 	_, err = hook.Alone(ctx, dir, "syncing.lock", func() error {
 		if err := a.sleep(ctx, rand.N(syncSpread)); err != nil {
 			return err
 		}
 		for {
 			// The limits are those of the user, not of the agent.
-			done, err := hook.Alone(ctx, a.logins.Dir.Rules(""), "upload.lock", func() error { return a.upload(ctx, t, hook.Queue{Dir: dir}) })
+			done, err := hook.Alone(ctx, a.logins.Dir.Rules(""), "upload.lock", func() error { return a.upload(ctx, t, hook.Queue{Dir: dir, Login: id, User: user}) })
 			if done || err != nil {
 				return err
 			}
@@ -207,7 +230,7 @@ func (a *app) sync(ctx context.Context, agent string) error {
 			}
 		}
 	})
-	return err
+	return errors.Join(fetchErr, err)
 }
 
 func (a *app) fetchRules(ctx context.Context, t cliflags.Target, seed *hook.Seed, c hook.Cache) error {
@@ -216,6 +239,8 @@ func (a *app) fetchRules(ctx context.Context, t cliflags.Target, seed *hook.Seed
 	switch {
 	case err != nil:
 		return err
+	case a.replaced(t, c.Login): // the rules of the next one may be there already
+		return login.ErrOtherLogin
 	case res.status == http.StatusNotModified:
 		return nil
 	case res.status != http.StatusOK:
@@ -225,6 +250,12 @@ func (a *app) fetchRules(ctx context.Context, t cliflags.Target, seed *hook.Seed
 		return err
 	}
 	return a.dropRules(t) // if the user signed out in the meantime
+}
+
+// replaced reports whether there is another login now than the one with this ID.
+func (a *app) replaced(t cliflags.Target, id string) bool {
+	_, now, err := a.logins.Login(t)
+	return err == nil && now != id
 }
 
 func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error {

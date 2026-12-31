@@ -60,21 +60,28 @@ func ReadSeed(path, agent string) (*Seed, error) {
 	return &Seed{Studio: studio, keys: s.Keys, bundle: b}, nil
 }
 
-// Cache is the directory with the rules that Studio served (userdir.Dir.Rules).
-// The user can write to it, so nothing in it counts without a signature.
-type Cache string
+// Cache is the rules that Studio served to a login, in a directory
+// (userdir.Dir.Rules). The user can write to it, so nothing in it counts without a
+// signature.
+type Cache struct {
+	Dir string
+	// Login is the ID of the sign-in (login.Manager.Login), "" if there is none.
+	// The bundle of another one does not count: its user may be another.
+	Login string
+}
 
 // cached is the file of the last bundle.
 type cached struct {
+	Login  string          `json:"login"`
 	ETag   string          `json:"etag"`
 	Bundle json.RawMessage `json:"bundle"`
 }
 
-func (c Cache) bundlePath() string { return filepath.Join(string(c), "bundle.json") }
+func (c Cache) bundlePath() string { return filepath.Join(c.Dir, "bundle.json") }
 
 // keysPath has the bundles that named a key that the seed does not have, oldest
 // first.
-func (c Cache) keysPath() string { return filepath.Join(string(c), "keys.json") }
+func (c Cache) keysPath() string { return filepath.Join(c.Dir, "keys.json") }
 
 func (c Cache) announcing() (out []json.RawMessage) {
 	raw, err := userdir.ReadFile(c.keysPath())
@@ -118,6 +125,9 @@ func (c Cache) read(s *Seed, now time.Time) (b *toolrule.Bundle, etag, gap strin
 	var file cached
 	if err != nil || json.Unmarshal(raw, &file) != nil {
 		return nil, "", GapInvalid
+	}
+	if file.Login != c.Login {
+		return nil, "", GapMissing
 	}
 	b, err = c.verify(s, file.Bundle, now)
 	switch {
@@ -167,11 +177,21 @@ func (c Cache) Save(s *Seed, raw []byte, etag string, now time.Time) error {
 			return err
 		}
 	}
-	file, err := json.Marshal(cached{ETag: etag, Bundle: raw})
+	file, err := json.Marshal(cached{Login: c.Login, ETag: etag, Bundle: raw})
 	if err != nil {
 		return err
 	}
 	return userdir.WriteFile(c.bundlePath(), file)
+}
+
+// DropOther deletes the bundle if it is that of another login.
+func (c Cache) DropOther() error {
+	raw, err := userdir.ReadFile(c.bundlePath())
+	var file cached
+	if err != nil || json.Unmarshal(raw, &file) == nil && file.Login == c.Login {
+		return nil
+	}
+	return c.Drop()
 }
 
 // Drop deletes the bundle. The keys stay: the next one may need them.

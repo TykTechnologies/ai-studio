@@ -3,6 +3,7 @@ package hook
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -43,6 +44,8 @@ type Decision struct {
 type queued struct {
 	Decision
 	Call string `json:"call,omitempty"`
+	// User is whose it is (Queue.tag), "" if nobody was signed in.
+	User string `json:"user,omitempty"`
 }
 
 func randomID() string {
@@ -60,13 +63,13 @@ func callKey(e *Event) string {
 }
 
 const (
-	// queueLimit is the most bytes in the queue: more than 10,000 decisions.
+	// queueLimit is the most bytes in the queue: several thousand decisions.
 	// The same can be on its way to Studio.
 	queueLimit = 4 << 20
 	// queueKeep is how much is kept when it is full, so that it is not
 	// rewritten for each decision after that.
 	queueKeep = queueLimit * 3 / 4
-	// repeatTime is how long after a call the same one is a repetition.
+	// repeatTime is how long sent.json remembers a call.
 	repeatTime = 10 * time.Minute
 )
 
@@ -76,10 +79,15 @@ const (
 //	queue.jsonl    new ones, appended by any number of hooks
 //	sending.jsonl  those that Send works on, which only it changes
 //	sent.json      the calls of the last ones sent
-//	dropped.json   how many did not fit, and dropping.json, what Studio is told
+//	dropped.json   how many did not fit, by user, and dropping.json, what Studio is told
 type Queue struct {
-	Dir   string
-	limit int64 // 0 is queueLimit
+	Dir string
+	// Login and User are the IDs of the sign-in there is now and of its user
+	// (login.Manager.LoginUser), "" if there is none. What is added is the user's.
+	// Sent is what is theirs, and what was made without a sign-in. The rest waits
+	// for its user, as long as there is room.
+	Login, User string
+	limit       int64 // 0 is queueLimit
 }
 
 func (q Queue) path(name string) string { return filepath.Join(q.Dir, name) }
@@ -115,7 +123,7 @@ func (q Queue) lock(ctx context.Context, name string) (unlock func(), err error)
 
 // Add appends d.
 func (q Queue) Add(ctx context.Context, d *Decision) error {
-	line, err := json.Marshal(queued{*d, d.call})
+	line, err := json.Marshal(queued{*d, d.call, q.tag()})
 	if err != nil {
 		return err
 	}
@@ -172,13 +180,13 @@ func (q Queue) shrink(keep int64) error {
 		}
 		size += int64(len(lines[i])) + 2
 	}
-	dropped := 0
+	dropped := map[string]int{}
 	for worth := 0; worth <= 2 && size > keep; worth++ {
 		for i, d := range all {
 			if size > keep && lines[i] != nil && d.worth() == worth {
 				size -= int64(len(lines[i])) + 2
 				lines[i] = nil
-				dropped++
+				dropped[d.User]++
 			}
 		}
 	}
@@ -203,11 +211,50 @@ type Dropped struct {
 	Count int    `json:"count"`
 }
 
-func (q Queue) dropped(file string) (d Dropped) {
-	if raw, err := userdir.ReadFile(q.path(file)); err == nil {
-		_ = json.Unmarshal(raw, &d)
+// dropped are the numbers in a file, by user.
+func (q Queue) dropped(file string) map[string]Dropped { return readMap[Dropped](q.path(file)) }
+
+func readMap[V any](path string) map[string]V {
+	var out map[string]V
+	raw, err := userdir.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &out) != nil || out == nil {
+		return map[string]V{}
 	}
-	return d
+	return out
+}
+
+func writeMap[V any](path string, m map[string]V) error {
+	if len(m) == 0 {
+		return userdir.Remove(path)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return userdir.WriteFile(path, raw)
+}
+
+// ours reports whether what was left with a tag is for this login to send.
+func (q Queue) ours(tag string) bool {
+	return tag == "" || tag == q.Login || tag == q.User
+}
+
+// tag is what is kept with what this login leaves: its user, or itself when Studio
+// did not say who that is.
+func (q Queue) tag() string { return cmp.Or(q.User, q.Login) }
+
+// split parts what this login sends from the rest. What was made without a login
+// is its from then on.
+func (q Queue) split(all []queued) (ours, others []queued) {
+	for _, d := range all {
+		if !q.ours(d.User) {
+			others = append(others, d)
+			continue
+		}
+		d.User = cmp.Or(d.User, q.tag())
+		ours = append(ours, d)
+	}
+	return ours, others
 }
 
 // SendDropped gives the number of decisions that did not fit to send, if there
@@ -218,40 +265,61 @@ func (q Queue) SendDropped(ctx context.Context, send func(context.Context, Dropp
 		return err
 	}
 	defer unlock()
-	d := q.dropped("dropping.json")
-	if d.Count == 0 {
-		unlock, err := q.lock(ctx, "queue.lock")
-		if err != nil {
-			return err
-		}
-		if d = q.dropped("dropped.json"); d.Count > 0 {
-			err = os.Rename(q.path("dropped.json"), q.path("dropping.json"))
-		}
-		unlock()
-		if err != nil || d.Count == 0 {
-			return err
-		}
-	}
-	if err := send(ctx, d); err != nil {
+	telling := q.dropped("dropping.json")
+	if err := q.takeDropped(ctx, telling); err != nil {
 		return err
 	}
-	return userdir.Remove(q.path("dropping.json"))
+	for user, d := range telling {
+		if !q.ours(user) {
+			continue
+		}
+		if err := send(ctx, d); err != nil {
+			return err
+		}
+		delete(telling, user)
+		if err := writeMap(q.path("dropping.json"), telling); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func (q Queue) drop(n int) error {
-	if n == 0 {
-		return nil
-	}
-	d := q.dropped("dropped.json")
-	if d.ID == "" {
-		d.ID = randomID()
-	}
-	d.Count += n
-	raw, err := json.Marshal(d)
+// takeDropped moves the numbers that this login sends to telling, except where one
+// is still on its way.
+func (q Queue) takeDropped(ctx context.Context, telling map[string]Dropped) error {
+	unlock, err := q.lock(ctx, "queue.lock")
 	if err != nil {
 		return err
 	}
-	return userdir.WriteFile(q.path("dropped.json"), raw)
+	defer unlock()
+	waiting, moved := q.dropped("dropped.json"), false
+	for user, d := range waiting {
+		to := cmp.Or(user, q.tag())
+		if _, ok := telling[to]; !ok && q.ours(user) {
+			telling[to], moved = d, true
+			delete(waiting, user)
+		}
+	}
+	if !moved {
+		return nil
+	}
+	if err := writeMap(q.path("dropping.json"), telling); err != nil {
+		return err
+	}
+	return writeMap(q.path("dropped.json"), waiting)
+}
+
+// drop counts decisions that did not fit, by user.
+func (q Queue) drop(more map[string]int) error {
+	if len(more) == 0 {
+		return nil
+	}
+	all := q.dropped("dropped.json")
+	for user, n := range more {
+		d := all[user]
+		all[user] = Dropped{ID: cmp.Or(d.ID, randomID()), Count: d.Count + n}
+	}
+	return writeMap(q.path("dropped.json"), all)
 }
 
 // readQueue reads a file of decisions, without the lines that are damaged.
@@ -385,6 +453,12 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 	if err != nil {
 		return nil, false, err
 	}
+	rest, others := q.split(rest)
+	if len(others) > 0 { // of a user whose upload did not end
+		if err := q.putBack(ctx, others, rest); err != nil {
+			return nil, false, err
+		}
+	}
 	if rest = q.unique(rest); len(rest) > 0 {
 		return rest, false, nil
 	}
@@ -394,18 +468,39 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 	}
 	defer unlock()
 	all, err := readQueue(q.path("queue.jsonl"))
-	if err != nil || len(all) == 0 {
+	if err != nil {
 		return nil, true, err
+	}
+	all, others = q.split(all)
+	if len(all) == 0 {
+		return nil, true, nil
 	}
 	if err := writeQueue(q.path("sending.jsonl"), all); err != nil {
 		return nil, false, err
 	}
 	// If this fails, the decisions are in both files, and Studio stores them
 	// once.
-	if err := userdir.Remove(q.path("queue.jsonl")); err != nil {
+	if err := writeQueue(q.path("queue.jsonl"), others); err != nil {
 		return nil, false, err
 	}
 	return q.unique(all), len(all) < MaxBatch, nil
+}
+
+// putBack moves others from sending.jsonl to the front of the queue, and leaves rest.
+func (q Queue) putBack(ctx context.Context, others, rest []queued) error {
+	unlock, err := q.lock(ctx, "queue.lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	all, err := readQueue(q.path("queue.jsonl"))
+	if err != nil {
+		return err
+	}
+	if err := writeQueue(q.path("queue.jsonl"), append(others, all...)); err != nil {
+		return err
+	}
+	return writeQueue(q.path("sending.jsonl"), rest)
 }
 
 // unique leaves out the calls that were sent, and keeps the decision with the
@@ -439,13 +534,7 @@ type sentCall struct {
 	At time.Time `json:"at"`
 }
 
-func (q Queue) lastSent() map[string]sentCall {
-	out := map[string]sentCall{}
-	if raw, err := userdir.ReadFile(q.path("sent.json")); err == nil && json.Unmarshal(raw, &out) != nil {
-		return map[string]sentCall{}
-	}
-	return out
-}
+func (q Queue) lastSent() map[string]sentCall { return readMap[sentCall](q.path("sent.json")) }
 
 // sent remembers the last calls in batch, since their repetition can still
 // come.
@@ -465,9 +554,5 @@ func (q Queue) sent(batch []queued) error {
 			delete(calls, call)
 		}
 	}
-	raw, err := json.Marshal(calls)
-	if err != nil {
-		return err
-	}
-	return userdir.WriteFile(q.path("sent.json"), raw)
+	return writeMap(q.path("sent.json"), calls)
 }

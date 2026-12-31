@@ -37,7 +37,7 @@ type Options struct {
 	Agent    string
 	In       io.Reader
 	SeedPath string
-	// Cache is the directory for a Studio.
+	// Cache is the one for a Studio, with the sign-in there.
 	Cache func(studio string) Cache
 	Now   func() time.Time
 	// Deadline is when Check returns at the latest.

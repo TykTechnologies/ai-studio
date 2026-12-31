@@ -136,7 +136,7 @@ func (w *world) sign(key string, b toolrule.Bundle) []byte {
 }
 
 func (w *world) seedPath() string { return filepath.Join(w.dir, "seed.json") }
-func (w *world) cache() Cache     { return Cache(filepath.Join(w.dir, "cache")) }
+func (w *world) cache() Cache     { return Cache{Dir: filepath.Join(w.dir, "cache")} }
 
 // seed installs a seed that trusts key a and is from 24 hours ago.
 func (w *world) seed(rules ...toolrule.Rule) {
@@ -344,7 +344,7 @@ func TestStates(t *testing.T) {
 			raw := w.sign("a", toolrule.Bundle{AgentType: "opencode", IssuedAt: w.now})
 			require.Error(w.t, w.serve(raw))
 			file, _ := json.Marshal(cached{Bundle: raw})
-			require.NoError(w.t, os.MkdirAll(string(w.cache()), 0o700))
+			require.NoError(w.t, os.MkdirAll(w.cache().Dir, 0o700))
 			require.NoError(w.t, os.WriteFile(w.cache().bundlePath(), file, 0o600))
 		}, []string{"shut"}, GapInvalid},
 		"a bundle from before the seed": {func(w *world) {
@@ -872,6 +872,9 @@ func TestParse(t *testing.T) {
 	assert.Empty(t, names("webrun"))
 	e = get(ClaudeCode, "linux", strings.Replace(event("mcp__a_b__c__d", `{}`), "{", `{"mcp_server":{"name":"a b__c"},`, 1))
 	assert.Equal(t, []toolrule.Call{{Kind: permission.MCP, Server: "a b__c", Tool: "d", Cwd: drive + "/w", Home: "/home/dev", OS: "linux"}}, e.Calls)
+	e = get(ClaudeCode, "linux", strings.Replace(event("mcp__sér__ü__d", `{}`), "{", `{"mcp_server":{"name":"sér__ü"},`, 1))
+	require.Len(t, e.Calls, 1, "a name with letters of several bytes")
+	assert.Equal(t, []string{"sér__ü", "d"}, []string{e.Calls[0].Server, e.Calls[0].Tool})
 }
 
 // TestServerNames: grok's names have no prefix, and a name can be one of several
@@ -1172,7 +1175,7 @@ func TestSlowShare(t *testing.T) {
 	if seed != "" {
 		started := time.Now()
 		r := Check(Options{Agent: ClaudeCode, In: os.Stdin, SeedPath: seed, Now: time.Now, Deadline: started.Add(Budget),
-			Cache: func(string) Cache { return Cache(os.Getenv("HOOK_TEST_CACHE")) }})
+			Cache: func(string) Cache { return Cache{Dir: os.Getenv("HOOK_TEST_CACHE")} }})
 		if r.Decision != nil {
 			os.Stdout.WriteString(string(r.Outcome) + " " + r.Decision.Gap + " after " + time.Since(started).String() + "\n")
 		}
@@ -1187,7 +1190,7 @@ func TestSlowShare(t *testing.T) {
 	require.NoError(t, err, "%s", b)
 	for _, p := range []string{"link/a", "link/deep/a"} {
 		cmd := exec.Command(os.Args[0], "-test.run=TestSlowShare$")
-		cmd.Env = append(os.Environ(), "HOOK_TEST_SEED="+w.seedPath(), "HOOK_TEST_CACHE="+string(w.cache()))
+		cmd.Env = append(os.Environ(), "HOOK_TEST_SEED="+w.seedPath(), "HOOK_TEST_CACHE="+w.cache().Dir)
 		cmd.Stdin = strings.NewReader(payload(t, ClaudeCode, "PreToolUse", "Read", recordedDir()+"/notes.txt", filepath.ToSlash(filepath.Join(work, p)), recordedDir(), filepath.ToSlash(work)))
 		started := time.Now()
 		out, err := cmd.CombinedOutput()
