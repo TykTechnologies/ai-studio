@@ -337,7 +337,7 @@ const IdentityBudgets = () => {
           a project member&apos;s key counts for that user. Other App keys name no user, so requests with them don&apos;t
           count. Studio chat is not counted and not refused. An agent&apos;s own budget is on the{" "}
           <Link component={RouterLink} to="/admin/agent-identities">
-            Agents
+            Agent identities
           </Link>{" "}
           page.
         </Typography>
