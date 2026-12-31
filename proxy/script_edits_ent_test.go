@@ -390,3 +390,28 @@ func TestScriptFilters_MaxPathBytes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, body, out)
 }
+
+// A key in another letter case than the vendor documents may be read by the
+// vendor and not by a script, so the request is refused, as by a guardrail.
+// With log-only filters alone it is sent, and recorded as not screened.
+func TestScriptFilters_KeyInAnotherLetterCase(t *testing.T) {
+	const script = `output := {block: false, payload: "", message: ""}`
+	for _, tc := range [][3]string{
+		{"bedrock", "/model/m/converse", `{"messages":[{"role":"user","Content":"SECRET"}]}`},
+		{"bedrock", "/model/m/converse", `{"messages":[{"role":"user","content":[{"text":"a"}]}],"Messages":[{"content":[{"text":"SECRET"}]}]}`},
+		{"huggingface", "/x", `{"messages":[{"role":"user","Content":"SECRET"}]}`},
+		{"huggingface", "/x", `{"messages":[{"role":"user","Role":"tool","content":"SECRET"}]}`},
+		{"ollama", "/v1/responses", `{"input":[{"role":"user","Content":"SECRET"}]}`},
+		{"ollama", "/v1/responses", `{"Instructions":"SECRET","input":[{"role":"user","content":"a"}]}`},
+		{"ollama", "/v1/messages", `{"System":"SECRET","messages":[{"role":"user","content":"a"}]}`},
+	} {
+		_, err := runEdit(t, script, "", tc[0], tc[1], tc[2])
+		if assert.Error(t, err, tc[2]) {
+			assert.ErrorContains(t, err, "letter case")
+			assert.NotContains(t, err.Error(), "SECRET")
+		}
+		out, err := runEdit(t, script, models.FilterModeLogOnly, tc[0], tc[1], tc[2])
+		assert.NoError(t, err, tc[2])
+		assert.Equal(t, tc[2], out)
+	}
+}

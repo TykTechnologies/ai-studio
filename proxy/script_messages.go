@@ -13,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
+	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
@@ -39,9 +40,8 @@ type scriptMessages struct {
 	// shape is the format whose reconstructor rebuilds the body when the
 	// messages can't be written in place; "" when none can.
 	shape string
-	// unreadable: the names of the body's fields are over maxPathBytes, and
-	// messages are only those of the format's extractor.
-	unreadable bool
+	// unreadable says why the body can't be screened, "" when it can.
+	unreadable string
 }
 
 // maxPathBytes is the limit for the paths of a body's values together
@@ -73,8 +73,8 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 		v.setBase(base)
 		return v // not JSON, or a repeated key
 	}
-	if v.unreadable = doc.PathBytes() > maxPathBytes(body); v.unreadable {
-		v.setBase(base)
+	if doc.PathBytes() > maxPathBytes(body) {
+		v.unreadable = "the names of its fields are too long"
 		return v
 	}
 	if raw := doc.Raw(""); len(raw) == 0 || raw[0] != '{' {
@@ -98,12 +98,10 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 		}
 		v.inPlace, v.doc = true, doc
 		shape, whole := v.readChat(r, format, doc, leaves)
-		seen := map[string]bool{}
-		for _, m := range v.messages {
-			for _, l := range m.leaves {
-				seen[l.Path] = true
-			}
+		if v.unreadable != "" {
+			return v
 		}
+		seen := v.addPrompts(shape, leaves)
 		v.complete = whole && readsWhole(format, shape, doc, func(path string) bool { return seen[path] })
 	}
 	return v
@@ -148,6 +146,45 @@ func (v *scriptMessages) readPrompt(format string, doc *segments.Doc, leaves []s
 		}
 		v.messages = append(v.messages, scriptMessage{role: role, text: l.Text, leaves: []segments.Segment{l}})
 	}
+}
+
+// promptRoles are the top-level fields that hold a prompt for some vendor,
+// folded, and the role of their text.
+var promptRoles = func() map[string]llms.ChatMessageType {
+	roles := map[string]llms.ChatMessageType{}
+	for _, name := range []string{"prompt", "suffix", "template", "input", "inputs", "inputText"} {
+		roles[nativeapi.FoldKey(name)] = llms.ChatMessageTypeHuman
+	}
+	for _, name := range []string{"system", "instructions", "systemInstruction", "system_instruction"} {
+		roles[nativeapi.FoldKey(name)] = llms.ChatMessageTypeSystem
+	}
+	return roles
+}()
+
+// addPrompts adds the texts of promptRoles, in any letter case, that a body of
+// this shape has no use for: which fields the vendor reads is not certain. It
+// returns the paths of all strings in the view.
+func (v *scriptMessages) addPrompts(shape string, leaves []segments.Segment) map[string]bool {
+	seen, read := map[string]bool{}, map[string]bool{}
+	for _, m := range v.messages {
+		for _, l := range m.leaves {
+			root, _, _ := strings.Cut(l.Path[1:], "/")
+			seen[l.Path], read[root] = true, true
+		}
+	}
+	for _, l := range leaves {
+		root, _, _ := strings.Cut(l.Path[1:], "/")
+		role, ok := promptRoles[nativeapi.FoldKey(root)]
+		switch {
+		case !ok || seen[l.Path] || l.Text == "":
+		case role == llms.ChatMessageTypeSystem && read[root]: // the type of a part
+		case root == "input" && shape == segments.FormatOpenAIResponses: // calls, outputs, reasoning
+		default:
+			v.messages = append(v.messages, scriptMessage{role: role, text: l.Text, leaves: []segments.Segment{l}})
+			seen[l.Path] = true
+		}
+	}
+	return seen
 }
 
 // readChat reads a body that has messages or contents, or else its prompt. It
@@ -196,7 +233,13 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 	extra := map[int][]scriptMessage{}
 	last := -1
 	if shapeDoc, err := doc.As(shape); err == nil && !(google && list == "input") {
-		if units, err := shapeDoc.Units(segments.Options{LeavesOnly: true}); err == nil {
+		units, err := shapeDoc.Units(segments.Options{LeavesOnly: true})
+		if errors.Is(err, segments.ErrDuplicateKey) {
+			// The body was parsed, so no key is repeated as it is spelled.
+			v.unreadable = "a key is not in the letter case the vendor documents, or is there in two spellings"
+			return shape, false
+		}
+		if err == nil {
 			hidden := map[string]bool{} // by the path of a part
 			for _, u := range units {
 				// A tool result inside a message is not in the view; a tool
@@ -412,10 +455,20 @@ const googleSettings = " generationConfig generation_config safetySettings safet
 // isSetting reports that the top-level field name is a setting of format or
 // shape. Scripts never see one as a message, whatever it holds.
 func isSetting(format, shape, name string) bool {
-	return slices.ContainsFunc([]string{"", format, shape}, func(of string) bool {
-		return slices.Contains(strings.Fields(settings[of]), name)
-	})
+	return settingNames[""][name] || settingNames[format][name] || settingNames[shape][name]
 }
+
+// settingNames are the settings as sets.
+var settingNames = func() map[string]map[string]bool {
+	sets := make(map[string]map[string]bool, len(settings))
+	for of, names := range settings {
+		sets[of] = map[string]bool{}
+		for _, name := range strings.Fields(names) {
+			sets[of][name] = true
+		}
+	}
+	return sets
+}()
 
 // promptFields returns the top-level fields of the body that may hold text for
 // the model: those that are no settings of format or shape, and the settings
@@ -717,7 +770,14 @@ func (v *scriptMessages) apply(messages []map[string]interface{}, body []byte) (
 		}
 		edits = append(edits, e...)
 	}
-	return segments.Apply(body, edits)
+	if len(edits) == 0 {
+		return body, nil
+	}
+	out, err := v.doc.Apply(edits)
+	if err != nil {
+		return nil, err
+	}
+	return out.Body(), nil
 }
 
 // rebuild is what happens to messages apply can't write back: the body is
@@ -763,7 +823,7 @@ func (v *scriptMessages) withoutAdded(messages []map[string]interface{}) ([]map[
 		kept = kept || m["content"] == v.messages[evidence].text
 	}
 	switch {
-	case kept:
+	case kept: // also when it is there beside a changed one: the script returned it
 		return others, nil
 	case users > 1:
 		return nil, errEditLost(evidence)

@@ -309,20 +309,19 @@ func (r *SystemOneMessageReconstructor) Reconstruct(messages []map[string]interf
 			}
 		}
 	}
-	body, err := segments.Apply(originalBody, edits)
-	if err != nil {
+	if doc, err = doc.Apply(edits); err != nil {
 		return nil, err
 	}
 	if !ok || evidence == decisions.StateText(so.State) {
-		return body, nil
+		return doc.Body(), nil
 	}
 	// The state on its own: a request without one is written as a whole.
-	if doc, err = segments.Parse(segments.FormatOpenAI, body); err != nil {
-		return nil, err
-	}
 	edits = nil
 	if err := set("", "state", evidence); err != nil {
 		return nil, err
 	}
-	return segments.Apply(body, edits)
+	if doc, err = doc.Apply(edits); err != nil {
+		return nil, err
+	}
+	return doc.Body(), nil
 }

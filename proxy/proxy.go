@@ -3395,12 +3395,12 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 			if view == nil {
 				view = p.readScriptMessages(r, format, bodyBytes, scriptInput.Messages)
 			}
-			if view.unreadable {
+			if view.unreadable != "" {
 				if rest := runners[i:]; !enforces(rest) {
 					recordUnscreened(r, llm, filtersIn(rest), "proxy_request", "the request could not be read", true)
 					return bodyBytes, nil
 				}
-				return nil, fmt.Errorf("Policy error: the request could not be read for screening: the names of its fields are too long")
+				return nil, fmt.Errorf("Policy error: the request could not be read for screening: %s", view.unreadable)
 			}
 			scripted := *scriptInput
 			scripted.Messages, scripted.MessagesComplete, scripted.MessageTools = view.contents(), view.complete, nil
