@@ -15,7 +15,21 @@ import (
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
+
+func TestSessionCaps_CommunityAnswers402(t *testing.T) {
+	if budget.IsEnterpriseAvailable() {
+		t.Skip("Enterprise build")
+	}
+	api, admin, _ := setupAuthzAPI(t)
+	for _, method := range []string{"GET", "PUT"} {
+		for _, path := range []string{"/projects/1", "/agent-types/codex"} {
+			w := apitest.PerformAuthRequest(api.router, method, "/api/v1"+path+"/session-caps", json.RawMessage(`{"caps":[{"amount":1}]}`), admin.APIKey)
+			assert.Equal(t, http.StatusPaymentRequired, w.Code, "%s %s: %s", method, path, w.Body.String())
+		}
+	}
+}
 
 func TestSessionCaps_API(t *testing.T) {
 	withEnterpriseBudgets(t)

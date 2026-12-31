@@ -16,8 +16,8 @@ type SessionCapData struct {
 type Session struct {
 	AppID, UserID uint // UserID 0: no verified user
 	ID            string
-	// ParentID is the session that started this one, whose cap it counts
-	// towards.
+	// ParentID is the session that started this one, whose caps it counts
+	// towards and has to be within too.
 	ParentID  string
 	ProjectID uint // 0: none
 	AgentType string

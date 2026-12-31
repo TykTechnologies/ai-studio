@@ -734,12 +734,20 @@ type BudgetSpend struct {
 }
 
 // SessionSpend is what a coding session has spent, in the unit of its caps
-// (Enterprise, models.SessionCap). The client names the session, so it counts only
-// within its App and resolved user. A row idle for long enough is removed.
+// (Enterprise, models.SessionCap), the sessions it started included. The client names
+// the session, so it counts only within its App and resolved user. A row idle for long
+// enough is removed.
+//
+// ParentID and AgentType are empty until the session spends with one. Rows from before
+// there were these columns stay that way until then: they count as sessions that no
+// other one started, and only for the caps of projects and of the agent type that a
+// request of the session itself names.
 type SessionSpend struct {
 	AppID     uint      `gorm:"primaryKey;autoIncrement:false"`
 	UserID    uint      `gorm:"primaryKey;autoIncrement:false"`
 	SessionID string    `gorm:"primaryKey;size:255"`
+	ParentID  string    `gorm:"size:255;not null;default:''"`
+	AgentType string    `gorm:"size:64;not null;default:''"`
 	Spent     float64   `gorm:"not null"`
 	UpdatedAt time.Time `gorm:"index"`
 }

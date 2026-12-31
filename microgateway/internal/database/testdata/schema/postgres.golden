@@ -644,6 +644,8 @@ TABLE session_spends
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column user_id bigint(int8) nullable=NO precision=64 scale=0
   column session_id character varying(varchar) nullable=NO len=255
+  column parent_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
   column spent numeric(numeric) nullable=NO
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE sync_states

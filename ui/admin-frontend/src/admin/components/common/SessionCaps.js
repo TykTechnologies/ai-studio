@@ -89,7 +89,7 @@ const SessionCaps = ({ caps, disabled = false }) => {
         helperText={
           caps.invalid
             ? "Enter an amount above 0, or nothing."
-            : "Protection against runaway sessions: once one session has spent this much, its next request is refused. Empty means no cap. If the project and the agent type both have one, the lower one applies."
+            : "Protection against runaway sessions: once one session has spent this much, its next request is refused. The sessions it starts count towards it, and are refused with it. Empty means no cap. If the project and the agent type both have one, the lower one applies."
         }
         InputProps={{ startAdornment: <InputAdornment position="start">$</InputAdornment> }}
         inputProps={{ inputMode: "decimal" }}

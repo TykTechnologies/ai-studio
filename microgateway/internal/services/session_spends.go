@@ -28,8 +28,11 @@ const (
 	sessionCleanupEvery = time.Hour
 	sessionRetryEvery   = 5 * time.Second
 	// sessionSpendBatch bounds one multi-row INSERT (SQLite allows 999
-	// variables; a row binds 5).
-	sessionSpendBatch = 150
+	// variables; a row binds 7).
+	sessionSpendBatch = 140
+	// maxSessionLevels is how many sessions a request can count towards, its own
+	// included.
+	maxSessionLevels = 16
 )
 
 // SessionSpends counts what coding sessions spend, for their caps (Enterprise,
@@ -40,6 +43,9 @@ const (
 // spend to the same row and take over its total when they do: each then lets
 // through what the others spent since its own last write.
 //
+// A session counts towards those above it from the first request that names one. What
+// it spent before does not.
+//
 // The number of sessions has no bound of its own: each needs a priced request, and
 // is forgotten a day after its last one.
 type SessionSpends struct {
@@ -47,11 +53,6 @@ type SessionSpends struct {
 	entries map[sessionKey]*sessionSpend
 	// unsaved are the entries to store.
 	unsaved map[sessionKey]struct{}
-	// parents are the sessions that spent as part of another one, and the
-	// outermost one known then. A client names only the session one level up.
-	// A restart forgets them: a session two levels down then counts towards the
-	// one above it until that one spends again.
-	parents map[sessionKey]*sessionParent
 	now     func() time.Time
 
 	// storing is held while store runs: two gateways in one process, as in tests,
@@ -71,15 +72,14 @@ func (k sessionKey) compare(o sessionKey) int {
 }
 
 type sessionSpend struct {
-	spent    float64 // pending included
+	// parent is the session that started this one, "" for none that is known.
+	// agentType is its own. Both are the first that it spent with.
+	parent, agentType string
+
+	spent    float64 // of the sessions below it too, and pending included
 	pending  float64 // not stored yet
 	last     time.Time
 	storedAt time.Time // last, as it is stored
-}
-
-type sessionParent struct {
-	id   string
-	last time.Time
 }
 
 // edgeSessionSpends is shared by the budget sync handler, the budget service
@@ -88,70 +88,91 @@ var edgeSessionSpends = NewSessionSpends()
 
 // NewSessionSpends returns an empty set.
 func NewSessionSpends() *SessionSpends {
-	return &SessionSpends{entries: map[sessionKey]*sessionSpend{}, unsaved: map[sessionKey]struct{}{}, parents: map[sessionKey]*sessionParent{},
+	return &SessionSpends{entries: map[sessionKey]*sessionSpend{}, unsaved: map[sessionKey]struct{}{},
 		now: func() time.Time { return time.Now().UTC() }} // SQLite compares times as text
 }
 
-// key returns the key of a session and that of the outermost session it is known
-// to be part of. s.mu is held.
-func (s *SessionSpends) key(of budget.Session) (own, root sessionKey) {
-	own = sessionKey{of.AppID, of.UserID, models.BoundTraceIdentity(of.ID)}
-	root = own
-	if of.ParentID != "" {
-		root.id = models.BoundTraceIdentity(of.ParentID)
-	}
-	first, now := root, s.now()
-	if p := s.parents[own]; p != nil {
-		p.last = now // in use, though it may spend nothing itself
-	}
-	for p := s.parents[root]; p != nil; p = s.parents[root] {
-		root.id = p.id
-		p.last = now
-	}
-	if p := s.parents[first]; p != nil {
-		p.id = root.id // the next walk is short
-	}
-	return own, root
+func ownKey(of budget.Session) sessionKey {
+	return sessionKey{of.AppID, of.UserID, models.BoundTraceIdentity(of.ID)}
 }
 
-// Spent returns what the session has spent.
-func (s *SessionSpends) Spent(of budget.Session) float64 {
+// chain returns the session and those above it, up to the outermost one that is
+// known, but at most one more than maxSessionLevels: a client that names its parents
+// from the innermost session outwards can link any number of them. A client names only
+// the session one level up. s.mu is held.
+func (s *SessionSpends) chain(of budget.Session) []sessionKey {
+	k, parent := ownKey(of), models.BoundTraceIdentity(of.ParentID)
+	var out []sessionKey
+	for len(out) <= maxSessionLevels && !slices.Contains(out, k) { // the client can name them in a circle
+		out = append(out, k)
+		if e := s.entries[k]; e != nil && e.parent != "" {
+			parent = e.parent
+		}
+		if parent == "" {
+			break
+		}
+		k.id, parent = parent, ""
+	}
+	return out
+}
+
+// Reached reports whether the session or one above it has spent a cap of its own.
+// Each counts with its own agent type; the project is that of their App. All of them
+// are in use then.
+func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, root := s.key(of)
-	e := s.entries[root]
-	if e == nil {
-		return 0
+	now, reached := s.now(), false
+	for i, k := range s.chain(of) {
+		e := s.entries[k]
+		if e == nil {
+			continue
+		}
+		e.last = now
+		if now.Sub(e.storedAt) >= sessionTouchEvery {
+			s.unsaved[k] = struct{}{}
+		}
+		types := []string{e.agentType}
+		if i == 0 {
+			types = append(types, of.AgentType)
+		}
+		for _, of.AgentType = range types {
+			limit, ok := caps.lowest(of)
+			reached = reached || ok && e.spent >= limit
+		}
 	}
-	e.last = s.now()
-	if e.last.Sub(e.storedAt) >= sessionTouchEvery {
-		s.unsaved[root] = struct{}{}
-	}
-	return e.spent
+	return reached
 }
 
-// Record adds a request's cost to its session.
+// Record adds a request's cost to its session and to those above it.
 func (s *SessionSpends) Record(of budget.Session, amount float64) {
 	if of.UserID == 0 || of.ID == "" || !(amount > 0) {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	own, root := s.key(of)
-	if s.parents[own] == nil && own != root {
-		// root has no parent, so this makes no circle.
-		s.parents[own] = &sessionParent{id: root.id, last: now}
+	now, chain := s.now(), s.chain(of)
+	if len(chain) > maxSessionLevels {
+		// The session above it is left out, so that the outermost one still counts.
+		chain = slices.Delete(chain, 1, 2)
 	}
-	e := s.entries[root]
-	if e == nil {
-		e = &sessionSpend{}
-		s.entries[root] = e
+	for i, k := range chain {
+		e := s.entries[k]
+		if e == nil {
+			e = &sessionSpend{}
+			s.entries[k] = e
+		}
+		if i == 0 {
+			e.agentType = cmp.Or(e.agentType, models.DiscoveredAgentTypeID(of.AgentType))
+			if len(chain) > 1 {
+				e.parent = cmp.Or(e.parent, chain[1].id)
+			}
+		}
+		e.spent += amount
+		e.pending += amount
+		e.last = now
+		s.unsaved[k] = struct{}{}
 	}
-	e.spent += amount
-	e.pending += amount
-	e.last = now
-	s.unsaved[root] = struct{}{}
 }
 
 // load takes the stored counts, at a start.
@@ -169,6 +190,7 @@ func (s *SessionSpends) load(db *gorm.DB) error {
 			e = &sessionSpend{last: r.UpdatedAt}
 			s.entries[k] = e
 		}
+		e.parent, e.agentType = cmp.Or(e.parent, r.ParentID), cmp.Or(e.agentType, r.AgentType)
 		e.storedAt = r.UpdatedAt
 		e.spent = max(e.spent, r.Spent+e.pending)
 	}
@@ -220,6 +242,8 @@ func (s *SessionSpends) write(run func(func(tx *gorm.DB) error) error) error {
 			if err := tx.Clauses(clause.OnConflict{
 				Columns: []clause.Column{{Name: "app_id"}, {Name: "user_id"}, {Name: "session_id"}},
 				DoUpdates: clause.Assignments(map[string]any{
+					"parent_id":  gorm.Expr("CASE WHEN session_spends.parent_id = '' THEN excluded.parent_id ELSE session_spends.parent_id END"),
+					"agent_type": gorm.Expr("CASE WHEN session_spends.agent_type = '' THEN excluded.agent_type ELSE session_spends.agent_type END"),
 					"spent":      gorm.Expr("session_spends.spent + excluded.spent"),
 					"updated_at": gorm.Expr("excluded.updated_at"),
 				}),
@@ -256,7 +280,7 @@ func (s *SessionSpends) take() []database.SessionSpend {
 	rows := make([]database.SessionSpend, 0, len(s.unsaved))
 	for k := range s.unsaved {
 		if e := s.entries[k]; e != nil {
-			rows = append(rows, database.SessionSpend{AppID: k.app, UserID: k.user, SessionID: k.id, Spent: e.pending, UpdatedAt: e.last})
+			rows = append(rows, database.SessionSpend{AppID: k.app, UserID: k.user, SessionID: k.id, ParentID: e.parent, AgentType: e.agentType, Spent: e.pending, UpdatedAt: e.last})
 			e.pending, e.storedAt = 0, e.last
 		}
 	}
@@ -277,7 +301,6 @@ func (s *SessionSpends) cleanup(run func(func(tx *gorm.DB) error) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	maps.DeleteFunc(s.entries, func(_ sessionKey, e *sessionSpend) bool { return e.last.Before(cutoff) })
-	maps.DeleteFunc(s.parents, func(_ sessionKey, p *sessionParent) bool { return p.last.Before(cutoff) })
 	return nil
 }
 

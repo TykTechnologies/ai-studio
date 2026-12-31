@@ -205,21 +205,25 @@ func (s *DatabaseBudgetService) sessionSpends() *SessionSpends {
 	return edgeSessionSpends
 }
 
-// CheckSessionCap refuses a request whose coding session has spent the lowest
-// of its caps. A request that a cap would be for, but that names no session or
-// no user, is counted and goes on.
+// CheckSessionCap refuses a request whose coding session, or a session above it, has
+// spent the lowest of its caps. A request that a cap would be for, but that names no
+// session or no user, is counted and goes on.
 func (s *DatabaseBudgetService) CheckSessionCap(ctx context.Context, of budget.Session) error {
-	limit, ok := s.budgetDetails().load().sessionCaps.lowest(of)
-	switch {
-	case !ok:
+	caps := s.budgetDetails().load().sessionCaps
+	if len(caps) == 0 {
 		return nil
-	case of.ID == "":
-		metrics.RecordSessionCapSkipped(ctx, "no_session")
+	}
+	if _, ok := caps.lowest(of); of.ID == "" || of.UserID == 0 {
+		switch {
+		case !ok:
+		case of.ID == "":
+			metrics.RecordSessionCapSkipped(ctx, "no_session")
+		default:
+			metrics.RecordSessionCapSkipped(ctx, "no_user")
+		}
 		return nil
-	case of.UserID == 0:
-		metrics.RecordSessionCapSkipped(ctx, "no_user")
-		return nil
-	case s.sessionSpends().Spent(of) < limit:
+	}
+	if !s.sessionSpends().Reached(of, caps) {
 		return nil
 	}
 	return &budget.Refusal{Budget: "session spend cap", Err: errSessionCap}

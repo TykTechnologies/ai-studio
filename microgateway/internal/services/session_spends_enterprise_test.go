@@ -55,6 +55,16 @@ func (x *sessionTest) restart() {
 
 func (x *sessionTest) store() { x.svc.sessions.store(x.w.withBusyRetry, true) }
 
+// spent is what the session and those below it spent.
+func (s *SessionSpends) spent(of budget.Session) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.entries[ownKey(of)]; e != nil {
+		return e.spent
+	}
+	return 0
+}
+
 func (x *sessionTest) caps(list ...budget.SessionCapData) {
 	x.t.Helper()
 	x.seq = uint64(time.Now().UnixNano())
@@ -69,6 +79,7 @@ func (x *sessionTest) spend(of budget.Session, dollars float64) {
 		r.IdentityUserID = &of.UserID
 	}
 	r.ParentSessionID, r.SessionBinding = of.ParentID, models.WorkUnitInferred
+	r.AgentTypeID = of.AgentType
 	x.a.recordBudgetUsage(r)
 }
 
@@ -158,6 +169,81 @@ func TestSessionCaps_ChildSessions(t *testing.T) {
 		x.spend(s, 0.001)
 		x.refused(s)
 	}
+	last := inProject(1, 9, "0")
+	x.spend(last, 0.5)
+	for i := range 5 * maxSessionLevels {
+		last = inProject(1, 9, strconv.Itoa(i+1))
+		last.ParentID = strconv.Itoa(i)
+		x.spend(last, 0.001)
+		assert.LessOrEqual(t, len(x.svc.sessions.chain(last)), maxSessionLevels)
+	}
+	x.spend(last, 0.5)
+	assert.True(t, x.refused(inProject(1, 9, "0")), "the outermost session counts them all")
+
+	// Linked from the innermost one outwards, each chain is short when it is recorded.
+	const links = 5 * maxSessionLevels
+	for i := range links {
+		of := inProject(1, 10, strconv.Itoa(i))
+		of.ParentID = strconv.Itoa(i + 1)
+		x.spend(of, 0.001)
+	}
+	inner := inProject(1, 10, "0")
+	assert.Len(t, x.svc.sessions.chain(inner), maxSessionLevels+1)
+	x.store()
+	x.spend(inner, 0.5)
+	assert.Len(t, x.svc.sessions.unsaved, maxSessionLevels, "one request changes no more rows")
+	x.store()
+	x.now = x.now.Add(sessionTouchEvery)
+	require.False(t, x.refused(inner))
+	assert.LessOrEqual(t, len(x.svc.sessions.unsaved), maxSessionLevels+1, "nor does a check")
+	x.spend(inner, 0.5)
+	assert.True(t, x.refused(inner))
+
+	// The parent that a session had first stays.
+	moved := child
+	moved.ParentID = "other"
+	assert.True(t, x.refused(moved))
+}
+
+// A request has to be within the caps of its own session and of every session above
+// it, each with its own agent type and with what it and those below it spent.
+func TestSessionCaps_ChildOfAnotherType(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		typeCap := func(agentType string, amount float64) budget.SessionCapData {
+			return budget.SessionCapData{Scope: models.SessionCapAgentType, ScopeID: agentType, Amount: amount}
+		}
+		session := func(id, parent, agentType string) budget.Session {
+			return budget.Session{AppID: 1, UserID: 5, ID: id, ParentID: parent, AgentType: agentType}
+		}
+		root, child, grandchild := session("root", "", "claude_code"), session("child", "root", "codex"), session("grandchild", "child", "goose")
+		x := newSessionTest(t, db)
+		x.caps(typeCap("claude_code", 1), typeCap("codex", 0.5))
+		x.spend(root, 0.7)
+		assert.False(t, x.refused(child), "what the parent spent is not the child's")
+		x.spend(child, 0.1)
+		x.spend(grandchild, 0.1)
+		for _, s := range []budget.Session{root, child, grandchild} {
+			assert.False(t, x.refused(s), s.ID)
+		}
+		x.spend(grandchild, 0.2)
+		for _, s := range []budget.Session{root, child, grandchild} {
+			assert.True(t, x.refused(s), "%s: the root is at its cap", s.ID)
+		}
+		x.store()
+		x.restart()
+		renamed := grandchild
+		renamed.ParentID = ""
+		for _, s := range []budget.Session{root, child, grandchild, renamed, session("new", "grandchild", "goose")} {
+			assert.True(t, x.refused(s), "%s: also after a restart", s.ID)
+		}
+
+		x.caps(typeCap("codex", 0.5))
+		assert.False(t, x.refused(child))
+		x.spend(grandchild, 0.3)
+		assert.True(t, x.refused(child))
+		assert.True(t, x.refused(grandchild), "the session above it is at its cap")
+		assert.False(t, x.refused(root), "what is below it stops, not the root")
+	})
 }
 
 // Without a session or a verified user there is no cap, and nothing counts.
@@ -234,9 +320,49 @@ func TestSessionCaps_IdleCountsExpire(t *testing.T) {
 		assert.Equal(t, []string{"asking"}, ids)
 		assert.Len(t, x.svc.sessions.entries, 1)
 		x.restart()
-		assert.True(t, x.refused(asking))
 		x.now = x.now.Add(sessionIdle)
-		assert.True(t, x.refused(asking), "24 hours are not over")
+		x.store()
+		assert.True(t, x.refused(asking), "its row can be an hour older than its last request")
+		x.now = x.now.Add(sessionIdle + 2*sessionTouchEvery)
+		x.store()
+		assert.False(t, x.refused(asking))
+		assert.Empty(t, x.svc.sessions.entries)
+	})
+}
+
+// A database that has the table without the parent and the agent type gets both at
+// the start, and its counts stay. Such a row is still a session of the project. Which
+// agent type and parent it has is known from its next request.
+func TestSessionCaps_EarlierTable(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		row := &database.SessionSpend{AppID: 1, UserID: 5, SessionID: "a", Spent: 0.8, UpdatedAt: time.Now().UTC()}
+		require.NoError(t, db.Create(row).Error)
+		for _, column := range []string{"parent_id", "agent_type"} {
+			require.NoError(t, db.Migrator().DropColumn(row, column))
+			require.False(t, db.Migrator().HasColumn(row, column))
+		}
+		require.NoError(t, database.Migrate(db))
+
+		x := newSessionTest(t, db)
+		x.now = time.Now()
+		typeCap := budget.SessionCapData{Scope: models.SessionCapAgentType, ScopeID: "claude_code", Amount: 0.7}
+		x.caps(projectCap(1), typeCap)
+		a, below := inProject(1, 5, "a"), inProject(1, 5, "below")
+		below.ParentID, below.AgentType = "a", "goose"
+		assert.InDelta(t, 0.8, x.svc.sessions.spent(a), 1e-9)
+		assert.True(t, x.refused(a), "the request says its agent type")
+		assert.False(t, x.refused(below), "nothing says that of the session above it")
+		x.spend(a, 0.1)
+		assert.True(t, x.refused(below))
+		x.caps(projectCap(1))
+		assert.False(t, x.refused(below))
+		x.spend(below, 0.1)
+		assert.True(t, x.refused(a), "0.8 before and 0.2 since")
+		x.store()
+		var got database.SessionSpend
+		require.NoError(t, db.First(&got, "session_id = ?", "a").Error)
+		assert.InDelta(t, 1, got.Spent, 1e-9)
+		assert.Equal(t, "claude_code", got.AgentType)
 	})
 }
 
@@ -281,14 +407,14 @@ func TestSessionCaps_TwoGateways(t *testing.T) {
 		y.spend(a, 0.4)
 		x.store()
 		y.store()
-		assert.InDelta(t, 0.9, y.svc.sessions.Spent(a), 1e-9)
+		assert.InDelta(t, 0.9, y.svc.sessions.spent(a), 1e-9)
 		x.spend(a, 0.2)
 		x.store()
 		assert.True(t, x.refused(a))
 		assert.False(t, y.refused(a), "it has not stored anything since")
 		y.spend(a, 0.05)
 		y.store()
-		assert.InDelta(t, 1.15, y.svc.sessions.Spent(a), 1e-9)
+		assert.InDelta(t, 1.15, y.svc.sessions.spent(a), 1e-9)
 		var row database.SessionSpend
 		require.NoError(t, db.First(&row).Error)
 		assert.InDelta(t, 1.15, row.Spent, 1e-9, "nothing is lost or counted twice")
@@ -328,7 +454,7 @@ func TestSessionCaps_WriterStoresThem(t *testing.T) {
 	x.spend(inProject(1, 5, "a"), 0.6)
 	x.w.Stop()
 	x.restart()
-	assert.InDelta(t, 0.6, x.svc.sessions.Spent(inProject(1, 5, "a")), 1e-9)
+	assert.InDelta(t, 0.6, x.svc.sessions.spent(inProject(1, 5, "a")), 1e-9)
 }
 
 // Gateways in one process share the counts, and each has a writer.
@@ -347,7 +473,7 @@ func TestSessionCaps_TwoWriters(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	assert.InDelta(t, 0.4, x.svc.sessions.Spent(inProject(1, 5, "a")), 1e-9)
+	assert.InDelta(t, 0.4, x.svc.sessions.spent(inProject(1, 5, "a")), 1e-9)
 	var spent []float64
 	require.NoError(t, x.svc.db.Model(&database.SessionSpend{}).Pluck("spent", &spent).Error)
 	require.Len(t, spent, 1)
