@@ -144,10 +144,14 @@ func ListIntegrityAlerts(db *gorm.DB, f IntegrityAlertFilter, offset, limit int)
 	return out, total, nil
 }
 
+// alertSessionColumns are all but the personal data of IntegrityCaller.
+const alertSessionColumns = "alert_id, app_id, user_id, session_id, agent_type, span_id, trace_session, path_hash, hiding_path, confidence, seen_at"
+
 // ListIntegrityAlertSessions are sessions of an alert, those with a path that
-// hides something first, then the last seen first.
+// hides something first, then the last seen first. They come without the personal
+// data of IntegrityCaller.
 func ListIntegrityAlertSessions(db *gorm.DB, alertID uint, offset, limit int) (out []IntegrityAlertSession, err error) {
-	err = db.Where("alert_id = ?", alertID).Order("hiding_path DESC, seen_at DESC, app_id, user_id, session_id").Offset(offset).Limit(limit).Find(&out).Error
+	err = db.Select(alertSessionColumns).Where("alert_id = ?", alertID).Order("hiding_path DESC, seen_at DESC, app_id, user_id, session_id").Offset(offset).Limit(limit).Find(&out).Error
 	return out, err
 }
 

@@ -7,6 +7,7 @@ import testTheme from "../utils/testTheme";
 import IntegrityAlerts from "./IntegrityAlerts";
 import IntegrityAlertDetail from "./IntegrityAlertDetail";
 import apiClient from "../utils/apiClient";
+import { reasons } from "../components/integrity/integrityText";
 
 jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn(), post: jest.fn(), put: jest.fn() } }));
 let mockGranted;
@@ -266,4 +267,9 @@ describe("IntegrityAlertDetail", () => {
     renderAt("/admin/integrity-alerts/7");
     expect(await screen.findByText(/does not exist any more/)).toBeInTheDocument();
   });
+});
+
+it("says that a change may be a pasted text only until it is sure", () => {
+  expect(reasons({ flags: ["changed_maybe_pasted"] })).toEqual(["Changed during a session, or pasted by the user"]);
+  expect(reasons({ flags: ["changed_in_session", "changed_maybe_pasted"] })).toEqual(["Changed during a session"]);
 });

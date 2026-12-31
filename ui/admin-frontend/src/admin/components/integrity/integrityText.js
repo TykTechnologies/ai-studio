@@ -14,6 +14,7 @@ const FLAGS = {
   possibly_cut: "May be cut by the agent",
   partial_content: "Only a part of the file",
   changed_in_session: "Changed during a session",
+  changed_maybe_pasted: "Changed during a session, or pasted by the user",
   not_approved: "Not on the approved list",
 };
 export const COMBINED = "combined_files";
@@ -23,7 +24,9 @@ export const flagText = (flag) => (Object.hasOwn(FLAGS, flag) ? FLAGS[flag] : fl
 
 /** Why there is an alert, in a few words. */
 export const reasons = (alert) => {
-  const out = (alert.flags || []).map(flagText);
+  const flags = alert.flags || [];
+  // Once a change is sure, that it may have been a pasted text is no news.
+  const out = flags.filter((f) => f !== "changed_maybe_pasted" || !flags.includes("changed_in_session")).map(flagText);
   if (alert.previous_version_id) out.unshift("Changed since it was approved");
   return out;
 };
