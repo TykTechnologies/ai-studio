@@ -65,6 +65,10 @@ type appOptions struct {
 	// memberProjectID makes a new App the member App of that project
 	// (asMemberApp).
 	memberProjectID *uint
+	// createdID receives the ID of a new App once its row is stored, so that
+	// a caller can remove it when a later step of the create fails
+	// (CreateMemberApp).
+	createdID *uint
 	// agent makes a new App an agent, or changes an agent's fields
 	// (WithAgent).
 	agent *AgentSpec

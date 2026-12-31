@@ -87,8 +87,14 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 		}
 	}
 
-	if err := s.EntitlementsService().GuardAppCreate(s.DB, userID, o.selfService, func(tx *gorm.DB) error { return app.Create(tx) }); err != nil {
+	if err := s.EntitlementsService().GuardAppCreate(s.DB, userID, o.selfService, func(tx *gorm.DB) error {
+		// One transaction: a refused App leaves no credential behind.
+		return tx.Transaction(func(tx *gorm.DB) error { return app.Create(tx) })
+	}); err != nil {
 		return nil, err
+	}
+	if o.createdID != nil {
+		*o.createdID = app.ID
 	}
 	s.auditNewSubjectAssertion(app, o.agent)
 
@@ -1476,7 +1482,7 @@ func (s *Service) CreateAppWithResources(
 		if err != nil {
 			return nil, fmt.Errorf("unknown resource type %s: %w", pr.ResourceTypeSlug, err)
 		}
-		if err := s.SetAppPluginResources(app.ID, prt.ID, pr.InstanceIDs); err != nil {
+		if err := s.SetAppPluginResources(app.ID, prt.ID, pr.InstanceIDs, opts...); err != nil {
 			return nil, fmt.Errorf("failed to set plugin resources for type %s: %w", pr.ResourceTypeSlug, err)
 		}
 	}

@@ -65,6 +65,102 @@ func TestCreateMemberApp(t *testing.T) {
 	assert.Empty(t, apps)
 }
 
+// pluginAssetFixture is a person about to join a project that holds an LLM and
+// two instances of a plugin resource.
+func pluginAssetFixture(t *testing.T) (*Service, projects.MemberAppSpec) {
+	t.Helper()
+	svc, db := setupAppTest(t)
+	owner := createTestAppUser(t, svc, "joiner@example.test", "Mia")
+	llm := createTestAppLLM(t, svc, "joined-llm", 10)
+	plugin := &models.Plugin{Name: "Servers", Command: "/usr/bin/servers", HookType: models.HookTypeResourceProvider, IsActive: true}
+	require.NoError(t, db.Create(plugin).Error)
+	require.NoError(t, db.Create(&models.PluginResourceType{PluginID: plugin.ID, Slug: "mcp_servers", Name: "MCP Servers",
+		AccessGrantedViaApp: true, IsActive: true}).Error)
+	p := &models.Project{Name: "Apollo", BudgetCode: "APL-PR", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	instance := strconv.FormatUint(uint64(plugin.ID), 10) + ":mcp_servers:"
+	return svc, projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: "Apollo: Mia", Assets: []projects.Asset{
+		{Type: models.ProjectAssetLLM, ID: strconv.FormatUint(uint64(llm.ID), 10)},
+		{Type: models.ProjectAssetPluginResource, ID: instance + "one"},
+		{Type: models.ProjectAssetPluginResource, ID: instance + "two"},
+	}}
+}
+
+// A member App gets the project's plugin resources when it is created
+// (midsommar-clean-ldfr7); anyone else still cannot change them.
+func TestCreateMemberApp_PluginResources(t *testing.T) {
+	svc, spec := pluginAssetFixture(t)
+	for name, agent := range map[string]*projects.MemberAgent{"user": nil, "agent": {}} {
+		t.Run(name, func(t *testing.T) {
+			spec.Agent = agent
+			app, err := svc.CreateMemberApp(context.Background(), spec)
+			require.NoError(t, err)
+			assert.True(t, app.Credential.Active)
+			held, err := svc.GetAppPluginResources(app.ID)
+			require.NoError(t, err)
+			require.Len(t, held, 2)
+			assert.ElementsMatch(t, []string{"one", "two"}, []string{held[0].InstanceID, held[1].InstanceID})
+
+			for _, opts := range [][]AppOption{nil, {WithSelfService()}, {WithCapabilityActor(1, true)}} {
+				assert.ErrorIs(t, svc.SetAppPluginResources(app.ID, held[0].PluginResourceTypeID, []string{"other"}, opts...), projects.ErrManagedByProject)
+			}
+		})
+	}
+}
+
+// A member App that cannot be finished leaves nothing behind, whichever write
+// fails: no App, no credential and no grant.
+func TestCreateMemberApp_FailedLeavesNothing(t *testing.T) {
+	for name, on := range map[string]struct{ op, table string }{
+		"the App":            {"create", "apps"},
+		"an LLM":             {"create", "app_llms"},
+		"a plugin resource":  {"create", "app_plugin_resources"},
+		"switching on a key": {"update", "credentials"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, spec := pluginAssetFixture(t)
+			left := func() map[string]int64 {
+				got := map[string]int64{}
+				for table, model := range map[string]any{"apps": &models.App{}, "credentials": &models.Credential{}, "app_plugin_resources": &models.AppPluginResource{}} {
+					var n int64
+					require.NoError(t, svc.DB.Model(model).Count(&n).Error)
+					got[table] = n
+				}
+				var n int64
+				require.NoError(t, svc.DB.Table("app_llms").Count(&n).Error)
+				got["app_llms"] = n
+				return got
+			}
+			before := left()
+			refused, failed := errors.New("refused"), false
+			const cb = "test:fail_write"
+			fail := func(tx *gorm.DB) {
+				if tx.Statement.Table == on.table {
+					failed = true
+					_ = tx.AddError(refused)
+				}
+			}
+			if on.op == "create" {
+				require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register(cb, fail))
+			} else {
+				require.NoError(t, svc.DB.Callback().Update().Before("gorm:update").Register(cb, fail))
+			}
+			_, err := svc.CreateMemberApp(context.Background(), spec)
+			if on.op == "create" {
+				require.NoError(t, svc.DB.Callback().Create().Remove(cb))
+			} else {
+				require.NoError(t, svc.DB.Callback().Update().Remove(cb))
+			}
+			require.ErrorIs(t, err, refused)
+			require.True(t, failed)
+			assert.Equal(t, before, left())
+
+			_, err = svc.CreateMemberApp(context.Background(), spec)
+			assert.NoError(t, err, "joining again works")
+		})
+	}
+}
+
 // A project sign-in rests on the member App. Suspending the member, or rotating
 // their key, ends all its sign-ins at once, on the edges too, and a reactivated
 // member has the same key and signs in again (d5wx.450).

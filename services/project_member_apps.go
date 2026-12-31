@@ -218,16 +218,21 @@ func (s *Service) CreateMemberApp(ctx context.Context, spec projects.MemberAppSp
 		agentType, minAssurance := spec.Agent.AgentType, spec.Agent.MinAssurance
 		opts = append(opts, WithAgent(AgentSpec{AgentType: &agentType, MinAssurance: &minAssurance, OwnedByProject: true}))
 	}
+	var appID uint
+	opts = append(opts, func(o *appOptions) { o.createdID = &appID })
+	undo := func(cause error) (*models.App, error) {
+		if derr := s.deleteApp(ctx, appID, false, true); derr != nil {
+			return nil, errors.Join(cause, fmt.Errorf("removing the half-made member App %d: %w", appID, derr))
+		}
+		return nil, cause
+	}
 	app, err := s.CreateAppWithResources(spec.Name, memberAppDescription(spec), spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, nil, set.plugins, opts...)
 	if err != nil {
-		return nil, memberAppRefusal(err)
-	}
-	undo := func(cause error) (*models.App, error) {
-		if derr := s.deleteApp(ctx, app.ID, false, true); derr != nil {
-			return nil, errors.Join(cause, fmt.Errorf("removing the half-made member App %d: %w", app.ID, derr))
+		if appID != 0 { // the App exists, without all of its assets
+			return undo(memberAppRefusal(err))
 		}
-		return nil, cause
+		return nil, memberAppRefusal(err)
 	}
 	if len(set.mcpServers) > 0 {
 		if _, err := s.SetAppMCPServers(app.ID, set.mcpServers, asProjectHost()); err != nil {
