@@ -40,6 +40,7 @@ Rules reach signed-in machines by themselves, so a changed rule usually needs no
 
 - **the policy gets its first tool rule.** Without the new files, the machines have no hook. AI Studio says so in the preview and before you publish.
 - **the policy gets its first rule with [Block when a check fails](./coding-agent-tool-rules.md#block-when-a-check-fails).** Until the new files are installed, calls still run if the hook itself fails. The rule itself reaches the machines without new files.
+- **you change whether the [lists of MCP servers](./coding-agent-tool-rules.md#only-record-the-lists-of-mcp-servers) are enforced or only recorded.**
 - **you add an important deny rule.** The files hold the rules of the day you made them, and those apply before a sign-in and after `tyk-ai logout`.
 
 To remove the hook, remove the profile, registry value or policy with the settings first, where there is one, and then run the uninstall script of the installed files. Do this before you install files of a policy without tool rules, which have no uninstall script.
@@ -56,7 +57,7 @@ To remove the hook, remove the profile, registry value or policy with the settin
 | The copy is older than the starting rules | The starting rules, until it has fetched new ones |
 | No starting rules, or no `tyk-ai` | None. If a rule had **Block when a check fails** when the files were made, every tool call is blocked |
 
-If the policy has tool rules, the hook also checks its lists of MCP servers. In the decision log, their rule is called `_mcp`.
+If the policy has tool rules, or [only records its lists of MCP servers](./coding-agent-tool-rules.md#only-record-the-lists-of-mcp-servers), the hook also checks these lists. In the decision log, their rule is called `_mcp`.
 
 **`tyk-ai` fetches new rules** when a session starts, and otherwise about once an hour while the agent is used. An open session uses them from its next tool call on.
 
