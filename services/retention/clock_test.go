@@ -294,7 +294,7 @@ func TestPass_ClockJumpsDuringPass(t *testing.T) {
 	c.ahead += 30 * day24
 	c.uptime += reportTime - 10*time.Second
 	require.ErrorIs(t, p.Seal(ctx, day, settled), ErrNotExpired)
-	n, err := p.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40), nil)
+	n, err := p.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40), &position{}, nil)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	assert.Zero(t, deleteDay(t, p, expired))
