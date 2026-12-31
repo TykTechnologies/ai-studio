@@ -18,8 +18,10 @@ import (
 //   - on Postgres, Studio's clock and the database's must agree, and each
 //     statement uses the earlier of the two;
 //   - nothing is deleted for clockHold after the clock jumped ahead while Studio
-//     ran, or when it starts long after the newest record there is. SQLite has
-//     only Studio's clock, and Postgres can be on the same host;
+//     ran, or when it started long after the newest record there was. Every
+//     replica looks for that when it starts, so that the hold is normally over
+//     before it leads or a period is set. SQLite has only Studio's clock, and
+//     Postgres can be on the same host;
 //   - a pass takes the time once, and adds how long it has run.
 //
 // What this does not notice: a clock that is less than maxIdle ahead when Studio
@@ -65,6 +67,7 @@ type clockWatch struct {
 	heldUntil     time.Duration // uptime
 	reason        string        // of the hold
 	logged        string        // the last reason that was logged
+	counted       string        // the last reason that was counted as a failure
 	// Not of the clock, but also logged only when they change.
 	older  string                            // replicas
 	raised map[models.RetentionDataset]int   // to a minimum
@@ -75,36 +78,50 @@ func newClockWatch(now reading) *clockWatch {
 	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{}}
 }
 
-// doubt returns ErrClock with the reason. It logs it and counts it as a failure
-// once: a hold lasts for a day, also after a normal restart.
-func (w *clockWatch) doubt(reason string) error {
+// log returns ErrClock with the reason, and logs it once.
+func (w *clockWatch) log(reason string) error {
 	err := fmt.Errorf("%w: %s", ErrClock, reason)
 	if w.logged != reason {
 		w.logged = reason
 		logger.Warnf("Retention: %v", err)
-		metrics.RecordRetentionFailure(context.Background(), wholePass)
 	}
 	return err
 }
 
+// doubt is log for a pass that may delete nothing. It also counts that as a
+// failure, once: a hold lasts for a day, also after a normal restart.
+func (w *clockWatch) doubt(reason string) error {
+	if w.counted != reason {
+		w.counted = reason
+		metrics.RecordRetentionFailure(context.Background(), wholePass)
+	}
+	return w.log(reason)
+}
+
+// lookAtStart is lookForNewest for a caller that doesn't hold the lock.
+func (s *Service) lookAtStart(ctx context.Context) error {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	return s.lookForNewest(ctx)
+}
+
 // lookForNewest looks once for the newest record of the data sets from before the
 // Service was created: those of this process have the time of its clock. When it
-// fails, nothing is deleted and the next pass tries again.
+// fails, nothing is deleted and the next pass tries again. The hold starts when it
+// is logged, which is the first that anyone hears of it.
 func (s *Service) lookForNewest(ctx context.Context) error {
 	w := s.watch
 	if w.looked {
 		return nil
 	}
-	until := w.started.uptime + clockHold
-	if s.clock().uptime < until { // else the hold would be over
-		newest, err := newestRecord(s.db.WithContext(ctx), w.started.wall)
-		if err != nil {
-			return err
-		}
-		if idle := w.started.wall.Sub(newest); !newest.IsZero() && idle > maxIdle {
-			w.heldUntil = max(w.heldUntil, until)
-			w.reason = fmt.Sprintf("Studio started at %s, %d days after the newest record was stored. It waits until Studio has run for %s", w.started.wall.Format(time.RFC3339), int(idle.Hours()/24), clockHold)
-		}
+	newest, err := newestRecord(s.db.WithContext(ctx), w.started.wall)
+	if err != nil {
+		return err
+	}
+	if idle := w.started.wall.Sub(newest); !newest.IsZero() && idle > maxIdle {
+		w.heldUntil = s.clock().uptime + clockHold
+		w.reason = fmt.Sprintf("Studio started at %s, %d days after the newest record was stored. It waits for %s from when this is first logged", w.started.wall.Format(time.RFC3339), int(idle.Hours()/24), clockHold)
+		_ = w.log(w.reason)
 	}
 	w.looked = true
 	return nil
@@ -153,7 +170,7 @@ func (s *Service) pass(ctx context.Context) (*Service, error) {
 	if err := p.compareClocks(ctx); err != nil {
 		return nil, err
 	}
-	w.logged = ""
+	w.logged, w.counted = "", ""
 	return p, nil
 }
 
