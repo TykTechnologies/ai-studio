@@ -123,6 +123,12 @@ type CodingSessionCall struct {
 	// RequestID finds the call in the proxy logs. Only with permission to read
 	// those.
 	RequestID string `json:"request_id,omitempty"`
+	// TraceSessionID and TraceSpanID are the call's step in agent tracing, or
+	// TraceMissingReason says why there is none. Only while tracing is on, and
+	// with permission to read traces.
+	TraceSessionID     string             `json:"trace_session_id,omitempty"`
+	TraceSpanID        string             `json:"trace_span_id,omitempty"`
+	TraceMissingReason TraceMissingReason `json:"trace_missing_reason,omitempty" swaggertype:"string" enums:"not_traced,expired,unavailable"`
 }
 
 // CodingSessionCallList is a page of calls.
@@ -221,7 +227,7 @@ func (a *API) getCodingSession(c *gin.Context) {
 }
 
 // @Summary List the calls of a coding-agent session
-// @Description The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those.
+// @Description The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those. With permission to read traces, and while agent tracing is on (Enterprise), each call also has trace_session_id and trace_span_id, or trace_missing_reason.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -267,6 +273,10 @@ func (a *API) listCodingSessionCalls(c *gin.Context) {
 		if logs {
 			out[i].RequestID = r.RequestID
 		}
+	}
+	if err := a.addCallTraces(c, out); err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to find the calls' traces")
+		return
 	}
 	c.JSON(http.StatusOK, CodingSessionCallList{Data: out, Meta: CodingSessionPageMeta{TotalCount: total, Page: page, PageSize: size}})
 }

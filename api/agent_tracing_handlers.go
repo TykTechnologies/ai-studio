@@ -31,10 +31,12 @@ func (a *API) registerAgentTracingRoutes(v1 *permRouter) {
 	g.GET("/sessions", authz.Read("traces"), a.listAgentSessions)
 	g.POST("/sessions/query", authz.Read("traces"), a.queryAgentSessions)
 	g.GET("/sessions/:session_id", authz.Read("traces"), a.getAgentSession)
+	g.GET("/sessions/:session_id/coding-sessions", authz.Read("traces"), a.listAgentTraceCodingSessions)
 	g.GET("/sessions/:session_id/spans", authz.Read("traces"), a.listAgentSessionSpans)
 	g.POST("/sessions/:session_id/search", authz.Read("traces"), a.searchAgentSession)
 	g.GET("/traces/:trace_id", authz.Read("traces"), a.getAgentTrace)
 	g.GET("/spans/:span_id", authz.Read("traces"), a.getAgentSpan)
+	g.GET("/spans/:span_id/coding-calls", authz.Read("traces"), a.listAgentSpanCalls)
 	a.registerAgentTracingContentRoutes(g)
 	a.registerAgentTracingDevRoutes(g, devModeEnabled())
 }
