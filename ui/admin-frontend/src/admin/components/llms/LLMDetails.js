@@ -40,6 +40,7 @@ import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
+import RemovedByRetention from "../common/RemovedByRetention";
 import AgentCaption from "../coding-agents/AgentCaption";
 import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
@@ -1168,6 +1169,7 @@ const LLMDetails = () => {
               {formatLogWindow(logWindow)}
             </Alert>
           )}
+          {canReadProxyLogs && <RemovedByRetention datasets={["proxy_logs"]} from={startDate} sx={{ mb: 2 }} />}
           <Box sx={{ mb: 2, maxWidth: 400 }}>
             <SearchInput
               value={proxyLogSearchTerm}

@@ -27,6 +27,7 @@ import {
 } from "chart.js";
 import "chartjs-adapter-date-fns";
 import DateRangePicker from "../common/DateRangePicker";
+import RemovedByRetention from "../common/RemovedByRetention";
 import {
   SecondaryLinkButton,
   TitleBox,
@@ -196,6 +197,9 @@ const ChatDetails = () => {
         <Typography variant="h6" gutterBottom>
           Chat Interactions
         </Typography>
+        <RemovedByRetention datasets={["llm_chat_records"]} from={startDate} sx={{ mb: 2 }}>
+          The chart does not show them.
+        </RemovedByRetention>
         <Box height={300}>
           <Line options={chartOptions} data={chartData} />
         </Box>

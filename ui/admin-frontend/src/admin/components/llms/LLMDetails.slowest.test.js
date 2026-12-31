@@ -8,6 +8,7 @@ import apiClient from "../../utils/apiClient";
 import LLMDetails, { PROXY_LOG_LATENCY_TOOLTIP } from "./LLMDetails";
 import { PermissionsProvider } from "../../context/PermissionsContext";
 import { clearIdentity } from "../../utils/identityStore";
+import { expectNoRemovedNotice, mockRemoved } from "../../utils/retentionTestHelpers";
 
 // TAS-135 LP11: the provider page's Proxy Logs latency column and "View
 // slowest requests", for users who can read proxy logs only.
@@ -148,6 +149,27 @@ describe("LLMDetails slowest requests", () => {
     await waitFor(() => expect(logged).toHaveBeenCalledWith("Error fetching proxy logs", expect.any(Error)));
     expect(screen.queryByText(/^No proxy logs/)).not.toBeInTheDocument();
     logged.mockRestore();
+  });
+
+  it("says that logs were removed by retention only when the days shown reach back to them", async () => {
+    const day = (ago) => new Date(Date.now() - ago * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const { unmount } = renderWith(identity(["proxy-logs:read"]));
+    await waitFor(() => expect(logCalls().length).toBeGreaterThan(0));
+    const start = lastLogParams().start_date;
+    unmount();
+    const next = new Date(Date.parse(start) + 24 * 60 * 60 * 1000).toISOString();
+    const gets = apiClient.get.getMockImplementation();
+    mockRemoved(apiClient, { llm_chat_records: null, proxy_logs: next, compliance_events: null });
+    const shown = renderWith(identity(["proxy-logs:read"]));
+    expect(await screen.findByText(/^Proxy logs from before .* were removed by retention/)).toHaveTextContent(next.slice(0, 10));
+    shown.unmount();
+
+    apiClient.get.mockClear();
+    apiClient.get.mockImplementation(gets);
+    mockRemoved(apiClient, { llm_chat_records: `${day(0)}T00:00:00Z`, proxy_logs: `${start}T00:00:00Z`, compliance_events: null });
+    renderWith(identity(["proxy-logs:read"]));
+    await screen.findByTestId("performance-section");
+    await expectNoRemovedNotice(apiClient);
   });
 
   it("View slowest requests opens Proxy Logs on the range, slowest first, from page 1", async () => {

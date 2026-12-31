@@ -19,6 +19,7 @@ import {
 import { useDebounce } from "use-debounce";
 import DataTable from "../components/common/DataTable";
 import DateRangePicker from "../components/common/DateRangePicker";
+import RemovedByRetention from "../components/common/RemovedByRetention";
 import Section from "../components/common/Section";
 import RepositoryCosts from "../components/coding-agents/RepositoryCosts";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
@@ -266,6 +267,9 @@ const CodingSessions = () => {
               </Button>
             )}
           </Stack>
+          <RemovedByRetention datasets={["llm_chat_records"]} from={start} sx={{ mb: 2 }}>
+            They are missing from the figures of the sessions they belong to.
+          </RemovedByRetention>
           {error && (
             <Alert severity="error" sx={{ mb: 2 }}>
               {error}

@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import { TitleBox, StyledPaper } from "../styles/sharedStyles";
 import DateRangePicker from "../components/common/DateRangePicker";
+import RemovedByRetention from "../components/common/RemovedByRetention";
 import DownloadIcon from "@mui/icons-material/Download";
 import SecurityIcon from "@mui/icons-material/Security";
 
@@ -54,6 +55,13 @@ const rangeError = (start, end) => {
   if (!(days >= 1)) return "The start date must not be after the end date";
   if (days > MAX_RANGE_DAYS) return `The date range must not exceed ${MAX_RANGE_DAYS} days`;
   return null;
+};
+
+// previousStart is the first day of the period before, of the same length, that
+// the summary's trends compare with (GetSummary).
+const previousStart = ({ start, end }) => {
+  const day = 24 * 60 * 60 * 1000;
+  return new Date(2 * Date.parse(start) - Date.parse(end) - day).toISOString().split("T")[0];
 };
 
 const PERMISSION_DENIED_MESSAGE = "Your role does not include access to the compliance overview";
@@ -312,6 +320,14 @@ const ComplianceOverview = () => {
         </Box>
       ) : (
         <Box sx={{ p: 3 }}>
+          <RemovedByRetention
+            datasets={["llm_chat_records", "proxy_logs", "compliance_events"]}
+            from={previousStart(range)}
+            sx={{ mb: 3 }}
+          >
+            {`This page covers ${range.start} to ${range.end}, and its trends compare with the days from ${previousStart(range)} on, so figures and trends can be incomplete.`}
+          </RemovedByRetention>
+
           {/* Summary Cards */}
           <PanelContent panel={panels.summary} label={PANELS.summary.label}>
             {(summary) => <SummaryCards summary={summary} />}

@@ -4,6 +4,7 @@ import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import ComplianceOverview from "./ComplianceOverview";
 import apiClient from "../utils/apiClient";
 import { PermissionDeniedError, EnterpriseFeatureError } from "../utils/apiErrors";
+import { expectNoRemovedNotice, mockRemoved } from "../utils/retentionTestHelpers";
 
 jest.mock("../utils/apiClient");
 
@@ -369,5 +370,47 @@ describe("ComplianceOverview checks the date range before applying it", () => {
     fireEvent.click(screen.getByText("update range"));
     await waitFor(() => expect(summaryRanges()).toContain("2023-01-01..2024-01-01"));
     expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+});
+
+// The page shows figures from all three data sets, and trends against the period
+// before, of the same length: 366 days here, so from 2021-12-31 on.
+describe("ComplianceOverview says when records were removed by retention", () => {
+  const none = { llm_chat_records: null, proxy_logs: null, compliance_events: null };
+  const open = async (removed) => {
+    jest.clearAllMocks();
+    apiClient.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === "/compliance/available" ? { available: true } : {} })
+    );
+    mockRemoved(apiClient, { ...none, ...removed });
+    renderAt("/admin/compliance");
+    await screen.findByTestId("summary-cards");
+    fireEvent.click(screen.getByText("set 2023-01-01..2024-01-01"));
+    fireEvent.click(screen.getByText("update range"));
+    await screen.findByText("2023-01-01", { selector: "[data-testid=policy-start]" });
+  };
+
+  test.each([
+    ["llm_chat_records", "Chat records"],
+    ["proxy_logs", "Proxy logs"],
+    ["compliance_events", "Compliance events"],
+  ])("only %s, also when they are only in the period before", async (dataset, name) => {
+    await open({ [dataset]: "2022-01-01T00:00:00Z" });
+    const notice = await screen.findByText(/removed by retention/);
+    expect(notice).toHaveTextContent(
+      `${name} from before 2022-01-01 (UTC) were removed by retention. This page covers 2023-01-01 to 2024-01-01, and its trends compare with the days from 2021-12-31 on, so figures and trends can be incomplete.`
+    );
+  });
+
+  test("one notice for several data sets", async () => {
+    await open({ llm_chat_records: "2023-05-01T00:00:00Z", proxy_logs: "2023-06-01T00:00:00Z" });
+    const notice = await screen.findByText(/removed by retention/);
+    expect(notice).toHaveTextContent("Chat records from before 2023-05-01 (UTC) were removed by retention. Proxy logs from before 2023-06-01 (UTC)");
+    expect(notice).not.toHaveTextContent("Compliance events");
+  });
+
+  test("nothing when none were, or only earlier ones", async () => {
+    await open({ proxy_logs: "2021-12-31T00:00:00Z" });
+    await expectNoRemovedNotice(apiClient);
   });
 });
