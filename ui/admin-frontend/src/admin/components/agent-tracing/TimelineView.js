@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { VariableSizeList } from "react-window";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import Unverified from "../common/Unverified";
+import AgentVerification, { useAgentVerifications } from "./AgentVerification";
 import { useSessionDetail } from "./SessionDetailContext";
 import { KIND_LABELS, durationMs, isProblem, sessionBounds, spanTimes } from "./spanModel";
 import { ZOOM_OPEN_TURNS, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, timelineRowOf, turnRules, turnWindows, viewForSpan, viewForTurn, viewShowing, visibleTimelineRows, zoomView } from "./timelineModel";
@@ -52,6 +52,7 @@ const spanTooltip = (s) => {
 const TimelineView = ({ height = 520 }) => {
   const theme = useTheme();
   const { index, spans: allSpans, detail, selectedId, range, dispatch } = useSessionDetail();
+  const verifications = useAgentVerifications();
   const spans = index.ordered;
   const session = useMemo(() => sessionBounds(detail.session, allSpans), [detail.session, allSpans]);
   // With a time range set on the strip, the range is the axis (Fit shows
@@ -310,7 +311,7 @@ const TimelineView = ({ height = 520 }) => {
           </Typography>
           {r.lane.declared && (
             <Box sx={{ flexShrink: 0, ml: 0.5, display: "flex" }}>
-              <Unverified verification="declared" />
+              <AgentVerification value={verifications.get(r.lane.agentId)} />
             </Box>
           )}
         </Box>

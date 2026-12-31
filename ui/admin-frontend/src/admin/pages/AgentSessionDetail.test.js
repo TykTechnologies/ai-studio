@@ -136,6 +136,31 @@ describe("AgentSessionDetail", () => {
     expect(screen.queryByTestId("session-acting-agent")?.textContent || "").toBe(actingAgent);
   });
 
+  // The agent type is on the spans, so this needs no right to read analytics.
+  it.each([
+    ["verified", "token", "claude_code(verified)"],
+    ["not verified", "detected", "claude_code(declared, not verified)"],
+  ])("says how a coding tool was established, in the summary and the timeline: %s", async (_, source, want) => {
+    const attributes = { "tyk.identity.agent_type.id": "claude_code", "tyk.identity.agent_type.source": source };
+    agentTracingService.getSession.mockResolvedValue({ ...detail(), agents: [{ id: "a", name: "claude_code", declared: true }] });
+    agentTracingService.listSpans.mockResolvedValue({ data: spans.map((s) => ({ ...s, agent_id: "a", attributes })), next_cursor: null });
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("summary-strip").textContent).toMatch(new RegExp(`^Agents${want.replace(/[()]/g, "\\$&")}Models`));
+    expect(screen.getAllByTestId("timeline-lane")[0].textContent).toBe(want);
+  });
+
+  it("does not call a coding tool verified when some steps could not be loaded", async () => {
+    const attributes = { "tyk.identity.agent_type.id": "claude_code", "tyk.identity.agent_type.source": "token" };
+    agentTracingService.getSession.mockResolvedValue({ ...detail(), agents: [{ id: "a", name: "claude_code", declared: true }] });
+    agentTracingService.listSpans.mockImplementation((_id, params) =>
+      params.cursor ? Promise.reject(new Error("down")) : Promise.resolve({ data: spans.map((s) => ({ ...s, agent_id: "a", attributes })), next_cursor: "p2" }),
+    );
+    renderPage();
+    expect(await screen.findByText("Could not load this session.")).toBeInTheDocument();
+    expect(screen.getByTestId("summary-strip")).toHaveTextContent("claude_code(verified in the loaded steps)");
+  });
+
   it("shares one selection: a click in the list selects in the timeline and opens the drawer", async () => {
     renderPage();
     await loaded();

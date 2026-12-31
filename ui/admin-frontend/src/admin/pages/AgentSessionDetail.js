@@ -147,6 +147,7 @@ const Loaded = ({ sessionId, title }) => {
             key={detail.session?.id}
             detail={detail}
             spans={spans}
+            spansComplete={!windowed && !loadingSpans && !error}
             resources={resources}
             previews={previews}
             windowed={windowed}
