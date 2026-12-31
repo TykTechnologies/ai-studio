@@ -393,12 +393,13 @@ func lowerASCII(s string) string {
 }
 
 // ListAgentTraceTracesToExport returns up to limit turns not yet exported
-// that have settled (spec §5.6): closed, or started before cutoff (now minus
-// export.max_delay), oldest first.
-func ListAgentTraceTracesToExport(db *gorm.DB, cutoff time.Time, limit int) ([]AgentTraceTrace, error) {
+// that have ended (spec §5.6), oldest first. One in progress waits, however old:
+// a turn is exported once, so its later calls would never be sent. The time is
+// not used; it stays so that callers keep building.
+func ListAgentTraceTracesToExport(db *gorm.DB, _ time.Time, limit int) ([]AgentTraceTrace, error) {
 	var out []AgentTraceTrace
 	err := db.Where("exported_at IS NULL").
-		Where("status <> ? OR started_at < ?", "in_progress", cutoff.UTC()).
+		Where("status <> ?", "in_progress").
 		Order("started_at ASC").Limit(limit).Find(&out).Error
 	return out, err
 }
