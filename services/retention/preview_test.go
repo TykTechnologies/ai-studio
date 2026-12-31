@@ -120,7 +120,8 @@ func TestPreview_DayNeedsRepair_Postgres(t *testing.T) {
 }
 
 // Only an import can store a time of -infinity. Such an event is deleted; such a
-// chat record makes the pass fail, which the status has to be able to say.
+// chat record makes the run of its data set fail. The status can still be read, and
+// doesn't say how many days are left, as nobody knows.
 func TestPreview_WithoutDate_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 4)
 	s, _ := purger(t, db, nil)
@@ -136,7 +137,9 @@ func TestPreview_WithoutDate_Postgres(t *testing.T) {
 	require.NoError(t, db.Exec("UPDATE llm_chat_records SET time_stamp = '-infinity'").Error)
 	runs := purge(t, s)
 	assert.Equal(t, models.RetentionFailed, runs[len(runs)-1].Outcome)
-	assert.Equal(t, models.RetentionIdle, status(t, s).State)
+	got := status(t, s)
+	assert.Equal(t, models.RetentionIdle, got.State, "the pass itself went on")
+	assert.Nil(t, got.Totals)
 }
 
 func TestPreview_Limits_Postgres(t *testing.T) {

@@ -34,7 +34,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/marketplace_management"
 	"github.com/TykTechnologies/midsommar/v2/services/performance"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
-	"github.com/TykTechnologies/midsommar/v2/services/retention"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
@@ -122,8 +121,6 @@ type API struct {
 	spendSeriesEval              *spendanomaly.Evaluator
 	pluginSecurityService        plugin_security.Service
 	marketplaceManagementService marketplace_management.Service
-	// retention is the service that purges (SetRetention).
-	retention *retention.Service
 	// Audit trail (ENT: records management API activity, CE: no-op)
 	auditService audit.Service
 	// authThrottle counts login, password-reset, registration and OAuth

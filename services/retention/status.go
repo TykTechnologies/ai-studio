@@ -12,7 +12,9 @@ import (
 )
 
 // overdueAfter is how long after a pass, or a new setting, the next one should
-// have reported.
+// have reported. A task reports when it starts and ends, and works for workTime;
+// the pauses between its batches come on top. Only with tens of millions of rows
+// in very fast batches could they make it look overdue while it deletes.
 const overdueAfter = 3 * purgeInterval
 
 // The states of Status that the leader doesn't write.
@@ -33,7 +35,7 @@ type Status struct {
 	Step    string
 	Dataset models.RetentionDataset
 	// Totals is how far the days of the chat records are added up; nil when all
-	// chat records are kept.
+	// chat records are kept, or when it can't be read.
 	Totals *Totals
 	// Reason is why it waits or failed, and WaitingUntil when the wait ends by
 	// itself.
@@ -130,10 +132,12 @@ func (s *Service) totals(ctx context.Context, settings []models.RetentionSetting
 	}
 	out := &Totals{Done: int(done)}
 	next, ok, err := s.NextUnsealed(ctx, cutoff)
-	if err != nil || !ok {
-		return out, err
+	if err != nil {
+		return nil, err
 	}
-	out.Left = int(cutoff.Sub(next) / (24 * time.Hour))
+	if ok {
+		out.Left = int(cutoff.Sub(next) / (24 * time.Hour))
+	}
 	return out, nil
 }
 
@@ -146,13 +150,19 @@ func (s *Service) databaseNow(ctx context.Context) (time.Time, error) {
 	return now, err
 }
 
-// reportRunning says what a running pass does, whoever wrote the row.
-func (s *Service) reportRunning(ctx context.Context, dataset models.RetentionDataset, step string) {
-	s.report(ctx, models.RetentionStatus{State: models.RetentionRunning, Dataset: dataset, Step: step}, true)
+// reportRunning says what a running pass does, whoever wrote the row. A replica
+// that has lost the lease still ends its pass, but says nothing: the row can be
+// the new leader's.
+func (s *Service) reportRunning(ctx context.Context, leads func() bool, dataset models.RetentionDataset, step string) {
+	if leads() {
+		s.report(ctx, models.RetentionStatus{State: models.RetentionRunning, Dataset: dataset, Step: step}, true)
+	}
 }
 
-// reportEnd says how a pass ended, unless another replica has begun one since.
-func (s *Service) reportEnd(ctx context.Context, err error) {
+// reportEnd says how a pass ended. A pass that failed at once has not reported yet,
+// so the leader takes the row for it; without the lease, the row is only changed
+// when it is still this replica's.
+func (s *Service) reportEnd(ctx context.Context, leads func() bool, err error) {
 	r := models.RetentionStatus{State: models.RetentionIdle}
 	switch {
 	case err == nil || ctx.Err() != nil:
@@ -163,7 +173,7 @@ func (s *Service) reportEnd(ctx context.Context, err error) {
 	default:
 		r.State, r.Reason = models.RetentionFailed, err.Error()
 	}
-	s.report(ctx, r, err != nil)
+	s.report(ctx, r, err != nil && leads())
 }
 
 // heldUntil is when the hold for a doubt about the clock ends, by Studio's clock;
@@ -250,12 +260,16 @@ func (s *Service) Runs(ctx context.Context, dataset models.RetentionDataset, lim
 func (s *Service) RemovedBefore(ctx context.Context) (map[models.RetentionDataset]time.Time, error) {
 	db := s.db.WithContext(ctx)
 	out := map[models.RetentionDataset]time.Time{}
-	sealedBefore, err := models.SealedBefore(db)
-	if err != nil {
+	// Not by the last sealed day, as sealing removes nothing, nor by the runs, whose
+	// cutoff can be days after the last one that lost records. Deleted records that
+	// no page showed (soft-deleted) or that came late to a day that still has all
+	// its others don't count.
+	var purged []models.UsageDailyState
+	if err := db.Where("purged > 0").Order("day DESC").Limit(1).Find(&purged).Error; err != nil {
 		return nil, err
 	}
-	if !sealedBefore.IsZero() {
-		out[models.RetentionChatRecords] = sealedBefore
+	if len(purged) > 0 {
+		out[models.RetentionChatRecords] = models.UTCDay(purged[0].Day).AddDate(0, 0, 1)
 	}
 	for _, dataset := range []models.RetentionDataset{models.RetentionProxyLogs, models.RetentionComplianceEvents} {
 		// Not by the setting, which can be longer by now.

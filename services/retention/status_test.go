@@ -128,17 +128,60 @@ func TestStatus_FormerLeader_Postgres(t *testing.T) {
 		former, next := New(db, performance(35)), New(db, performance(35))
 		former.SetNode("former")
 		next.SetNode("next")
-		former.reportRunning(ctx, "", "")
+		former.reportRunning(ctx, always, "", "")
 		assert.Equal(t, models.RetentionRunning, status(t, next).State)
-		next.reportRunning(ctx, logs, models.RetentionDeleting)
-		former.reportEnd(ctx, nil)
+		next.reportRunning(ctx, always, logs, models.RetentionDeleting)
+		former.reportEnd(ctx, always, nil)
+		former.reportEnd(ctx, never, errors.New("no answer"))
 		got := status(t, former)
 		assert.Equal(t, models.RetentionRunning, got.State)
 		assert.Equal(t, "next", got.Node)
 		stopping, cancel := context.WithCancel(ctx)
 		cancel()
-		next.reportEnd(stopping, context.Canceled)
+		next.reportEnd(stopping, never, context.Canceled)
 		assert.Equal(t, models.RetentionIdle, status(t, former).State, "Studio stops: not a failure")
+	})
+}
+
+// The lease ends during a pass, which then still goes through its other tasks. What
+// the new leader has said meanwhile stays.
+func TestStatus_LosesLeaseMidPass_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		for _, during := range []string{"settle", "batch", "report"} {
+			s, _ := purger(t, db, nil)
+			s.SetNode("former")
+			for _, dataset := range models.RetentionDatasets {
+				keep(db, dataset, ptr(40))
+			}
+			old(t, db, ago(50), 1)
+			storeEvent(t, db, logs, ago(50), ago(50))
+			next := New(db, performance(35))
+			next.SetNode("next")
+			leading := true
+			lose := func() {
+				if leading {
+					leading = false
+					next.reportEnd(ctx, always, ErrClock)
+				}
+			}
+			wait := s.wait
+			s.wait = func(ctx context.Context, d time.Duration) error {
+				if during == "settle" && d == settleTime || during == "batch" && d < time.Second || during == "report" && d == reportTime+time.Second {
+					lose()
+				}
+				return wait(ctx, d)
+			}
+			_, err := s.Purge(ctx, func() bool { return leading })
+			require.NoError(t, err)
+			require.False(t, leading, during)
+			got := status(t, s)
+			assert.Equal(t, "next", got.Node, during)
+			assert.Equal(t, models.RetentionWaiting, got.State, during)
+			for _, table := range []string{"llm_chat_records", "proxy_logs", "usage_daily_state", "usage_daily", "retention_status"} {
+				require.NoError(t, db.Exec("DELETE FROM "+table).Error)
+			}
+		}
 	})
 }
 
@@ -227,8 +270,14 @@ func TestRemovedBefore_Postgres(t *testing.T) {
 		keep(db, logs, ptr(40)) // another cutoff, as a finished one isn't searched again
 
 		old(t, db, ago(50), 2)
+		old(t, db, ago(45), 1)
+		seal(t, s, ago(50))
+		seal(t, s, ago(45))
+		sealedAgo(t, db, time.Hour)
+		assert.Empty(t, removed(), "sealing removes nothing")
+		require.NoError(t, db.Exec("UPDATE usage_daily_state SET records = 2 WHERE records = 1").Error)
 		storeEvent(t, db, logs, ago(50), ago(50))
-		purge(t, s)
+		purge(t, s) // the day whose count is wrong keeps its record
 		want := map[models.RetentionDataset]string{chats: ago(49).Format(time.RFC3339), logs: ago(40).Format(time.RFC3339)}
 		assert.Equal(t, want, removed())
 

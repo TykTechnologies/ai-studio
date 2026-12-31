@@ -56,10 +56,10 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) (runs []Run, err
 		u.watch.mu.Unlock()
 		return nil, unread
 	}
-	off := false
+	off, holdsLease := false, leads
 	defer func() {
 		if !off {
-			u.reportEnd(ctx, err)
+			u.reportEnd(ctx, holdsLease, err)
 		}
 	}()
 	runs, err = u.interrupted(ctx)
@@ -78,7 +78,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) (runs []Run, err
 		off = true
 		return runs, unread // everything is kept
 	}
-	u.reportRunning(ctx, "", "")
+	u.reportRunning(ctx, holdsLease, "", "")
 	if err := u.olderReplicas(ctx); err != nil {
 		return runs, err
 	}
@@ -88,7 +88,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) (runs []Run, err
 		if run, ok := s.do(ctx, leads, dataset, method, task); ok {
 			runs = append(runs, run)
 		}
-		u.reportRunning(ctx, "", "") // a pass can take long
+		u.reportRunning(ctx, holdsLease, "", "") // a pass can take long
 	}
 	p, clock := u.pass(ctx)
 	if clock != nil && !errors.Is(clock, ErrClock) {
@@ -304,7 +304,7 @@ func (s *Service) purgeEvents(ctx context.Context, w *work, dataset models.Reten
 		return nil
 	}
 	w.run.Cutoff = cutoff
-	s.reportRunning(ctx, dataset, models.RetentionDeleting)
+	s.reportRunning(ctx, w.leads, dataset, models.RetentionDeleting)
 	err = s.deleteAll(ctx, w, cutoff, func(p *position) (int64, error) {
 		// The setting is in the statement: when it was changed, nothing more goes.
 		return s.deleteEventsBatch(ctx, dataset, cutoff, p, &w.run)
@@ -407,7 +407,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 		}
 		// While a transaction that writes chat records stays open, nothing is
 		// sealed or deleted.
-		s.reportRunning(ctx, models.RetentionChatRecords, models.RetentionSummarising)
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionSummarising)
 		before := s.clock().uptime
 		if settled, err = s.Settle(ctx); err != nil {
 			return err
@@ -418,7 +418,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 	// First what an earlier pass has left.
 	stop := s.purgeDays(ctx, w, cutoff, &failed)
 	for unsealed && stop == nil {
-		s.reportRunning(ctx, models.RetentionChatRecords, models.RetentionSummarising)
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionSummarising)
 		var sealed int
 		sealed, unsealed, err = s.sealDays(ctx, w, cutoff, settled)
 		if errors.Is(err, errStopped) || ctx.Err() != nil {
@@ -495,7 +495,7 @@ func (s *Service) purgeDays(ctx context.Context, w *work, cutoff time.Time, fail
 		return err
 	}
 	if len(days) > 0 {
-		s.reportRunning(ctx, models.RetentionChatRecords, models.RetentionDeleting)
+		s.reportRunning(ctx, w.leads, models.RetentionChatRecords, models.RetentionDeleting)
 	}
 	for _, day := range days {
 		err := s.purgeDay(ctx, w, day)

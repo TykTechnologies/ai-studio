@@ -83,9 +83,6 @@ func (s *Service) search(ctx context.Context, dataset models.RetentionDataset, o
 	if err := db.Table("(?) AS expired", expired.Select("1 AS one").Limit(int(s.previewCount)+1)).Count(&n).Error; err != nil {
 		return err
 	}
-	if n > s.previewCount {
-		n, out.More = s.previewCount, true
-	}
 	if !sealedBefore.IsZero() {
 		var one []int
 		err := expired.Where(models.TimeRange(db, "time_stamp", time.Time{}, sealedBefore)).
@@ -95,6 +92,10 @@ func (s *Service) search(ctx context.Context, dataset models.RetentionDataset, o
 			return err
 		}
 		out.UpTo = len(one) > 0
+	}
+	// Only now: without UpTo the number would say too much.
+	if n > s.previewCount {
+		n, out.More = s.previewCount, true
 	}
 	out.Records = &n
 	return nil

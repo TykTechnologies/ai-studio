@@ -975,7 +975,6 @@ func New(opts Options) (_ *Studio, err error) {
 			return st.State == dbstate.Writable, st.Failovers
 		})
 	}
-	s.api.SetRetention(s.retention)
 	// Last: it writes to the audit trail, which the API attaches, and a Studio that
 	// doesn't start deletes nothing.
 	s.stopRetention = s.retention.Start(studioLeader{lease: s.leadership}, service.Audit)

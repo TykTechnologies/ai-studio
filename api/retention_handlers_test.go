@@ -12,6 +12,7 @@ import (
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/retention"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -103,6 +104,66 @@ func TestRetentionHandlers(t *testing.T) {
 	for _, r := range api.router.Routes() {
 		assert.False(t, strings.Contains(r.Path, "retention") && r.Method != http.MethodGet, "%s %s", r.Method, r.Path)
 	}
+}
+
+// Every field of the purge's state and of a preview comes from its own source.
+func TestRetentionHandlers_StateAndPreview(t *testing.T) {
+	api, db := setupTestAPI(t)
+	retentionTables(db)
+	get := func(path string) string {
+		t.Helper()
+		w := performRequest(api.router, http.MethodGet, "/api/v1"+path, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	purge := func() string {
+		t.Helper()
+		var out struct {
+			Data struct{ Purge json.RawMessage }
+		}
+		require.NoError(t, json.Unmarshal([]byte(get("/retention-settings")), &out))
+		return string(out.Data.Purge)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	today, days := models.UTCDay(now), 400
+	require.NoError(t, db.Create(&models.RetentionSetting{Dataset: models.RetentionChatRecords, RetentionDays: &days}).Error)
+	for _, age := range []int{420, 410} {
+		at := today.AddDate(0, 0, -age)
+		r := models.LLMChatRecord{TimeStamp: at, Currency: "USD"}
+		r.CreatedAt = at
+		require.NoError(t, db.Create(&r).Error)
+	}
+	require.NoError(t, db.Create(&models.UsageDailyState{Day: today.AddDate(0, 0, -420), ThroughID: 1, SealedAt: now, Records: 1}).Error)
+
+	row := models.RetentionStatus{ID: 1, Node: "node-1", State: "running", Step: "summarising", Dataset: models.RetentionChatRecords, CheckedAt: now}
+	require.NoError(t, db.Create(&row).Error)
+	checked := now.Format(time.RFC3339)
+	assert.JSONEq(t, `{"state":"running","step":"summarising","dataset":"llm_chat_records","daily_totals":{"days_done":1,"days_left":10},
+		"reason":"","waiting_until":null,"checked_at":"`+checked+`","replica":"node-1"}`, purge())
+	until := now.Add(time.Hour)
+	row = models.RetentionStatus{ID: 1, Node: "node-2", State: "waiting", Reason: "the clock", WaitingUntil: &until, CheckedAt: now}
+	require.NoError(t, db.Save(&row).Error)
+	assert.JSONEq(t, `{"state":"waiting","step":"","dataset":"","daily_totals":{"days_done":1,"days_left":10},
+		"reason":"the clock","waiting_until":"`+until.Format(time.RFC3339)+`","checked_at":"`+checked+`","replica":"node-2"}`, purge())
+
+	var p RetentionPreviewResponse
+	require.NoError(t, json.Unmarshal([]byte(get("/retention-settings/preview?dataset=llm_chat_records&days=400")), &p))
+	assert.EqualValues(t, 2, *p.Data.Records)
+	assert.True(t, p.Data.UpTo, "one is of a day that has its total")
+	assert.False(t, p.Data.MoreRecords)
+	assert.Equal(t, 400, p.Data.Days)
+	require.NoError(t, json.Unmarshal([]byte(get("/retention-settings/preview?dataset=proxy_logs&days=50")), &p))
+	assert.False(t, p.Data.UpTo)
+	require.NotEmpty(t, p.Data.Warnings)
+	for _, w := range p.Data.Warnings {
+		assert.NotEmpty(t, w.Consumer)
+		assert.NotEmpty(t, w.Message)
+	}
+
+	more := int64(9)
+	got, err := json.Marshal(retentionPreview(models.RetentionProxyLogs, retention.Preview{Records: &more, More: true}))
+	require.NoError(t, err)
+	assert.Contains(t, string(got), `"records":9,"more_records":true,"up_to":false`)
 }
 
 // The runs' errors hold SQL, so only full administrators read them. A page of any

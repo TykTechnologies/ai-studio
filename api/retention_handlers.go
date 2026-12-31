@@ -18,14 +18,9 @@ const (
 	maxRetentionRuns     = 100
 )
 
-// SetRetention hands the API the service that purges. Without it the API reads the
-// settings with one of its own.
-func (a *API) SetRetention(s *retention.Service) { a.retention = s }
-
+// retentionService reads the settings and what the purge has stored. The service
+// that purges is another one, on the leader.
 func (a *API) retentionService() *retention.Service {
-	if a.retention != nil {
-		return a.retention
-	}
 	return retention.New(a.service.DB, config.Get("").Performance)
 }
 
@@ -73,7 +68,9 @@ type RetentionDailyTotals struct {
 type RetentionPurge struct {
 	// State is "off" when everything is kept; "pending" or "overdue" when no
 	// replica has reported a pass lately; "running"; "idle" between two passes;
-	// "waiting" when nothing is deleted for now; "failed" when the last pass did.
+	// "waiting" when nothing is deleted for now; "failed" when the last pass did
+	// before it came to the data sets. The failure of one data set is in
+	// /retention-runs, and the state is "idle" after it.
 	State string `json:"state" enums:"off,pending,overdue,running,idle,waiting,failed"`
 	// Step is what a running pass does with the records of dataset: "summarising"
 	// adds chat records up into daily totals, which comes before "deleting" them.
@@ -81,7 +78,7 @@ type RetentionPurge struct {
 	Step    string                  `json:"step" enums:"summarising,deleting"`
 	Dataset models.RetentionDataset `json:"dataset" swaggertype:"string" enums:"llm_chat_records,proxy_logs,compliance_events"`
 	// DailyTotals is how far the chat records are added up, null when all of them
-	// are kept.
+	// are kept or when it isn't known.
 	DailyTotals *RetentionDailyTotals `json:"daily_totals"`
 	// Reason is why it waits or failed.
 	Reason string `json:"reason"`
@@ -118,8 +115,9 @@ type RetentionPreview struct {
 	// more_records there are more than that.
 	Records     *int64 `json:"records"`
 	MoreRecords bool   `json:"more_records"`
-	// UpTo says that some of them can stay for now: chat records of a day that
-	// needs a repair, which are deleted once it is repaired.
+	// UpTo says that some of them can stay for now: chat records of a day that has
+	// its daily total. Either the purge is about to delete them, or the day needs a
+	// repair, and they are deleted once it is repaired.
 	UpTo     bool               `json:"up_to"`
 	Warnings []RetentionWarning `json:"warnings"`
 }
@@ -155,7 +153,8 @@ type RetentionRunList struct {
 }
 
 // RetentionRemoved says, for each data set, before which UTC midnight records were
-// deleted; null when none were.
+// deleted; null when none were. Adding chat records up into daily totals deletes
+// none.
 type RetentionRemoved struct {
 	LLMChatRecords   *time.Time `json:"llm_chat_records"`
 	ProxyLogs        *time.Time `json:"proxy_logs"`
@@ -264,7 +263,7 @@ func (a *API) retentionUserNames(c *gin.Context, periods []retention.Period) (ma
 }
 
 // @Summary Preview what a retention period would delete
-// @Description How many records the purge would delete now, and from when, if a data set were kept for that many days. Changes nothing. It counts up to 1,000,000 records, and stops after 2 seconds: records is null then. Chat records of a day that needs a repair are counted, as they are deleted once it is repaired; up_to is true then. Full administrators only.
+// @Description How many records the purge would delete now, and from when, if a data set were kept for that many days. Changes nothing. It counts up to 1,000,000 records, and stops after 2 seconds: records is null then. up_to is true when some of the chat records counted can stay for now: those of a day that has its daily total are deleted next, or, when the day needs a repair, once it is repaired. Full administrators only.
 // @Tags retention
 // @Produce json
 // @Param dataset query string true "Data set" Enums(llm_chat_records, proxy_logs, compliance_events)
@@ -287,9 +286,13 @@ func (a *API) previewRetention(c *gin.Context) {
 		retentionError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, RetentionPreviewResponse{Data: RetentionPreview{
+	c.JSON(http.StatusOK, RetentionPreviewResponse{Data: retentionPreview(dataset, p)})
+}
+
+func retentionPreview(dataset models.RetentionDataset, p retention.Preview) RetentionPreview {
+	return RetentionPreview{
 		Dataset: dataset, Days: p.Days, Cutoff: p.Cutoff, Oldest: p.Oldest, Records: p.Records, MoreRecords: p.More, UpTo: p.UpTo, Warnings: retentionWarnings(p.Warnings),
-	}})
+	}
 }
 
 // @Summary List the last purges
