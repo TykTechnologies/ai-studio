@@ -15,7 +15,7 @@
   {
     "code": "requires",
     "field": "credential.mode",
-    "message": "With the token helper, Claude in Copilot works without prompt caching, so long sessions cost more. After a tool call, Claude no longer has what it thought before, and models older than Claude 5 do not think at all. An answer, with its thinking, has at most 32000 tokens. The reason is that Copilot then has to use the gateway's /ai/ route, in the Chat Completions format: in the Anthropic format, the gateway does not take its sign-in. An App's key (the mode static) has none of these limits."
+    "message": "For Claude with the token helper, the address must be the gateway's own for an Anthropic LLM (/llm/call/ and its name) or a Bedrock LLM (/anthropic/ and its name). The Microgateway must be version 2.4 or later: older ones refuse Copilot's sign-in there."
   },
   {
     "code": "not_enforced",

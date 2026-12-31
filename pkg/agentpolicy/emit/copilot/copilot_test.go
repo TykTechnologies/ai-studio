@@ -192,54 +192,25 @@ func TestGateway(t *testing.T) {
 	r = mustCompile(t, emit.User, `"gateway":{"base_urls":{"anthropic":"https://gw/a"}},"models":{"allow":["claude-x"]}`)
 	assert.NotContains(t, r.messages, "recognize")
 
-	// The gateway takes no sign-in token as X-Api-Key: its /ai/ route does with
-	// another format.
+	// The token helper works in the Anthropic format too.
 	const helper = `,"credential":{"mode":"helper"}`
-	r = mustCompile(t, emit.User, `"gateway":{"base_urls":{"anthropic":"https://gw/x/llm/call/c/","openai_responses":"https://gw/v1"}},"models":{"allow":["claude-x","gpt-y"],"default":"claude-x"}`+helper)
-	list := r.files[ProvidersFile]["providers"].([]any)
-	require.Len(t, list, 2)
+	r = mustCompile(t, emit.User, `"gateway":{"base_urls":{"anthropic":"https://gw/llm/call/c/"}},"models":{"default":"claude-x"}`+helper)
 	assert.Equal(t, object{
-		"name": "tyk-anthropic", "type": "openai", "wireApi": "completions", "baseUrl": "https://gw/x/ai/c/v1",
+		"name": "tyk-anthropic", "type": "anthropic", "baseUrl": "https://gw/llm/call/c",
 		"apiKeyCommand": `tyk-ai token --agent copilot --studio "https://studio.example.com"`,
-	}, list[1])
-	assert.Equal(t, []any{object{"id": "claude-x", "provider": "tyk-anthropic", "maxOutputTokens": 32000.0}, object{"id": "gpt-y", "provider": "tyk"}}, r.files[ProvidersFile]["models"])
-	assert.Equal(t, object{"model": "tyk-anthropic/claude-x"}, r.files[SettingsFile])
+	}, one(r))
 	assert.Contains(t, r.messages, claudeByHelper)
 	assert.Contains(t, r.warnings["gateway.base_urls.anthropic"], emit.WarnRequires, "the Portal shows it first")
 	r = mustCompile(t, emit.Machine, `"gateway":{"base_urls":{"anthropic":"https://gw/llm/call/c"}}`+helper)
 	assert.Contains(t, r.messages, claudeByHelper, "the admin does not see the user's settings")
+	r = mustCompile(t, emit.User, `"gateway":{"base_urls":{"anthropic":"https://gw/llm/call/c"}},"credential":{"mode":"static"}`)
+	assert.NotContains(t, r.messages, claudeByHelper)
 
 	r = mustCompile(t, emit.User, `"gateway":{"base_urls":{"openai":"https://gw/ai/c/v1"}},"models":{"default":"claude-x"}`+helper)
 	assert.Equal(t, []any{object{"id": "claude-x", "provider": "tyk-chat", "maxOutputTokens": 32000.0}}, r.files[ProvidersFile]["models"])
 
-	// An address that is not one of the gateway's is left out, with its models.
-	r = mustCompile(t, emit.User, `"gateway":{"base_urls":{"anthropic":"https://gw/a","openai_responses":"https://gw/v1"}},"models":{"allow":["claude-x","gpt-y"],"default":"claude-x"}`+helper)
-	assert.Equal(t, "tyk", one(r)["name"])
-	assert.Equal(t, []any{object{"id": "gpt-y", "provider": "tyk"}}, r.files[ProvidersFile]["models"])
-	assert.NotContains(t, r.files, SettingsFile)
-	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["gateway.base_urls.anthropic"])
-	assert.Contains(t, r.messages, "claude-x is left out")
-	r = mustCompile(t, emit.User, `"gateway":{"base_urls":{"anthropic":"https://gw/a"}},"models":{"default":"claude-x"}`+helper)
-	assert.Empty(t, r.files)
-	assert.Contains(t, r.warnings["credential.mode"], emit.WarnNotWritten)
-	assert.Contains(t, r.warnings["models.default"], emit.WarnNotWritten)
-
 	_, err := compile(t, emit.User, gw+`,"headers":{"project":true}`, func(in *emit.Input) { in.Project = "Ä" })
 	assert.ErrorContains(t, err, "cannot be sent in a header")
-}
-
-func TestTranslated(t *testing.T) {
-	for address, want := range map[string]string{
-		"https://gw.example.com/llm/call/claude":      "https://gw.example.com/ai/claude/v1",
-		"http://localhost:8081/anthropic/bedrock-eu":  "http://localhost:8081/ai/bedrock-eu/v1",
-		"https://example.com/gateway/llm/call/claude": "https://example.com/gateway/ai/claude/v1",
-		"https://api.anthropic.com":                   "",
-		"https://gw.example.com/llm/call":             "",
-		"https://gw.example.com/llm/call/claude/v1":   "",
-		"https://gw.example.com/llm/call/claude?a=b":  "",
-	} {
-		assert.Equal(t, want, translated(address), address)
-	}
 }
 
 // A managed default that is not in the user's providers.json stops the client.

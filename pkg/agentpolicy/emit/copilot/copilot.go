@@ -13,8 +13,6 @@ package copilot
 
 import (
 	"fmt"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
@@ -233,9 +231,6 @@ type compiler struct {
 	providers, servers settings
 }
 
-// anthropic is the wire format in which the client has no use for the token
-// helper: it sends the credential as X-Api-Key, where the gateway takes an App's
-// key but no sign-in token.
 const anthropic = "anthropic"
 
 // maxOutput is written for Claude over Chat Completions. Without it, the client
@@ -244,38 +239,15 @@ const anthropic = "anthropic"
 // many.
 const maxOutput = 32000
 
-// claudeByHelper is for the admin who picks the token helper, and for its users.
-var claudeByHelper = fmt.Sprintf("With the token helper, Claude in Copilot works without prompt caching, so long sessions cost more. After a tool call, Claude no longer has what it thought before, and models older than Claude 5 do not think at all. An answer, with its thinking, has at most %d tokens. The reason is that Copilot then has to use the gateway's /ai/ route, in the Chat Completions format: in the Anthropic format, the gateway does not take its sign-in. An App's key (the mode static) has none of these limits.", maxOutput)
-
-// gatewayRoute is an address of a gateway in the format anthropic.
-var gatewayRoute = regexp.MustCompile(`^(https?://.+)/(?:llm/call|anthropic)/([^/?#]+)$`)
-
-// translated is the gateway's route for address that translates Chat Completions,
-// "" if address is not one of the gateway's own.
-func translated(address string) string {
-	m := gatewayRoute.FindStringSubmatch(address)
-	if m == nil {
-		return ""
-	}
-	return m[1] + "/ai/" + m[2] + "/v1"
-}
+// claudeByHelper is for the admin who picks the token helper, and for its users:
+// in the Anthropic format, Copilot sends the token as X-Api-Key.
+const claudeByHelper = "For Claude with the token helper, the address must be the gateway's own for an Anthropic LLM (/llm/call/ and its name) or a Bedrock LLM (/anthropic/ and its name). The Microgateway must be version 2.4 or later: older ones refuse Copilot's sign-in there."
 
 // helperWithAnthropic reports whether the policy has an address in the format anthropic
 // and the token helper as credential.
 func (c *compiler) helperWithAnthropic() bool {
 	g, cred := c.policy.Gateway, c.policy.Credential
 	return g != nil && g.BaseURLs[anthropic] != "" && cred != nil && cred.Mode == agentpolicy.CredentialHelper
-}
-
-// Unusable says why Copilot can use none of the gateway addresses that policy
-// has, and what an administrator can change. It is "" if it can use one, or if
-// there is none.
-func Unusable(policy *agentpolicy.Policy) string {
-	c := &compiler{policy: policy}
-	if !c.helperWithAnthropic() || len(c.used()) > 0 {
-		return ""
-	}
-	return "Copilot cannot use the gateway's address in the policy with a sign-in. Ask your administrator to set an address of the gateway that ends in /llm/call/ and the provider's name, or the credential mode static."
 }
 
 // used are the providers that the policy has a gateway for, with its address.
@@ -286,13 +258,6 @@ func (c *compiler) used() []provider {
 			continue
 		}
 		p.address = strings.TrimRight(c.policy.Gateway.BaseURLs[p.format], "/")
-		if p.format == anthropic && c.helperWithAnthropic() {
-			p.address, p.kind, p.wire = translated(p.address), "openai", "completions"
-			p.label = "the Chat Completions format of the gateway's /ai/ route"
-			if p.address == "" {
-				continue
-			}
-		}
 		out = append(out, p)
 	}
 	return out
@@ -314,13 +279,8 @@ func (c *compiler) gateway() error {
 	const credField = "credential.mode"
 	g, cred, h, m := c.policy.Gateway, c.policy.Credential, c.policy.Headers, c.policy.Models
 	used := c.used()
-	noClaude := c.helperWithAnthropic() && !slices.ContainsFunc(used, func(p provider) bool { return p.claude })
-	switch {
-	case noClaude:
-		c.out.Partial("gateway.base_urls.anthropic", "It is left out. In this format, Copilot sends its credential as X-Api-Key, where the gateway takes an App's key, but not the sign-in of the mode helper. For an address of the gateway that ends in /llm/call/ or /anthropic/ and a provider's name, the settings use the gateway's /ai/ route instead.")
-	case c.helperWithAnthropic():
+	if c.helperWithAnthropic() {
 		c.out.Warn(emit.WarnRequires, "gateway.base_urls.anthropic", claudeByHelper)
-		c.out.Warn(emit.WarnRequires, "gateway.base_urls.anthropic", "What is in front of the gateway must also send it the path /ai/.")
 	}
 	if len(used) == 0 {
 		const missing = "It is part of the gateway's settings in Copilot, and the policy sets no gateway that Copilot can use."
@@ -368,14 +328,9 @@ func (c *compiler) gateway() error {
 	name := func(model string) {
 		if model != "" && !named[model] {
 			named[model] = true
-			if noClaude && strings.HasPrefix(model, "claude") {
-				// Not Partial, which the Portal folds away: the user misses it.
-				c.out.Warn(emit.WarnRequires, guessed, model+" is left out: it looks like a model for the Anthropic format, whose address is left out.")
-				return
-			}
 			p := at(used, model)
 			entry := settings{"id": model, "provider": p.name}
-			if p.wire == "completions" && (p.claude || strings.HasPrefix(model, "claude")) {
+			if p.wire == "completions" && strings.HasPrefix(model, "claude") {
 				entry["maxOutputTokens"] = maxOutput
 			}
 			models = append(models, entry)
@@ -395,9 +350,6 @@ func (c *compiler) gateway() error {
 	}
 	if len(models) == 0 {
 		c.out.Warn(emit.WarnRequires, used[0].field(), "The policy names no model for this address, and Copilot does not ask the gateway which ones it has. Name the models in the policy, or add them under models in "+ProvidersFile+".")
-		if c.helperWithAnthropic() && !noClaude {
-			c.out.Warn(emit.WarnRequires, "gateway.base_urls.anthropic", "Whoever adds a Claude model there also has to set its maxOutputTokens, or an answer ends after 2048 tokens.")
-		}
 		return nil
 	}
 	c.providers["models"] = models
@@ -488,7 +440,7 @@ func (c *compiler) defaultModel() {
 		// does not start a session.
 		c.out.Partial(field, "It is left out, because the model is one of the gateway, which is in the user's own settings. The setup in the Portal sets it there.")
 		return
-	case len(used) == 0 || c.helperWithAnthropic() && strings.HasPrefix(m.Default, "claude") && !at(used, m.Default).claude:
+	case len(used) == 0:
 		c.out.Partial(field, "It is left out, because Copilot cannot use the gateway's address for this model.")
 		return
 	default:
