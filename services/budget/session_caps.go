@@ -33,15 +33,15 @@ func (c SessionCaps) Lowest(of Session) (lowest SessionCapData, ok bool) {
 	if len(c) == 0 {
 		return SessionCapData{}, false
 	}
-	classes := []string{"", of.Autonomy}
-	if of.Autonomy == "" {
-		classes = classes[:1]
+	addOne := func(scope, id, class string) {
+		if v, has := c[sessionCapKey{scope, id, class}]; has && (!ok || v < lowest.Amount) {
+			lowest, ok = SessionCapData{Scope: scope, ScopeID: id, Amount: v, AutonomyClass: class}, true
+		}
 	}
 	add := func(scope, id string) {
-		for _, class := range classes {
-			if v, has := c[sessionCapKey{scope, id, class}]; has && (!ok || v < lowest.Amount) {
-				lowest, ok = SessionCapData{Scope: scope, ScopeID: id, Amount: v, AutonomyClass: class}, true
-			}
+		addOne(scope, id, "")
+		if of.Autonomy != "" {
+			addOne(scope, id, of.Autonomy)
 		}
 	}
 	if of.ProjectID != 0 {

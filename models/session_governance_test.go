@@ -70,7 +70,7 @@ func TestSessionAutonomy_Postgres(t *testing.T) {
 			return r
 		}
 		storeCalls(t, db,
-			call(2, "resumed", "", models.AutonomyInteractive, 9), call(2, "resumed", "", models.AutonomyAutonomous, 1), call(2, "resumed", "", "", 12),
+			call(2, "resumed", "", models.AutonomyInteractive, 9), call(2, "resumed", "", models.AutonomyAutonomous, 1), call(2, "resumed", "", "", 12), call(2, "resumed", "", models.AutonomyUnknown, 13),
 			call(3, "resumed", "", models.AutonomyAutonomous, 20), // another user's session of that name
 			call(2, "job", "", models.AutonomyAutonomous, 1), call(2, "below", "job", models.AutonomyUnknown, 2),
 			call(2, "quiet", "", "", 1), call(2, "started", "quiet", models.AutonomyAutonomous, 2))
@@ -80,7 +80,7 @@ func TestSessionAutonomy_Postgres(t *testing.T) {
 			want    models.Autonomy
 		}{
 			{2, "resumed", models.AutonomyInteractive}, {3, "resumed", models.AutonomyAutonomous}, {2, "job", models.AutonomyAutonomous},
-			{2, "below", models.AutonomyUnknown}, {2, "quiet", ""}, {2, "started", models.AutonomyAutonomous},
+			{2, "below", ""}, {2, "quiet", ""}, {2, "started", models.AutonomyAutonomous},
 		} {
 			got, err := models.SessionAutonomy(db, sessionUnit(t, db, 1, c.user, c.session).ID)
 			require.NoError(t, err)

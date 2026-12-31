@@ -96,7 +96,7 @@ type BudgetSyncPayload struct {
 	LogOnlyIdentityBudgets []budget.IdentityBudgetData `json:"log_only_identity_budgets,omitempty"`
 
 	// SessionCaps are the spend caps per coding session; with
-	// SessionCapsIncluded it is the complete set. An older control plane or a
+	// SessionCapsIncluded, they and SessionClassCaps are the complete set. An older control plane or a
 	// Community one sends neither.
 	SessionCaps         []budget.SessionCapData `json:"session_caps,omitempty"`
 	SessionCapsIncluded bool                    `json:"session_caps_included,omitempty"`

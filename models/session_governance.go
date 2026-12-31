@@ -94,12 +94,12 @@ func SessionGovernanceOf(db *gorm.DB, workUnitID uint, limit int) (SessionGovern
 
 // SessionAutonomy returns how the agent says the session with this work unit id
 // runs, "" when no call says so: like a Microgateway that holds the session against
-// its caps, by the latest of its own calls that names a class.
+// its caps, by the latest of its own calls that says it. AutonomyUnknown doesn't.
 func SessionAutonomy(db *gorm.DB, workUnitID uint) (Autonomy, error) {
 	var latest []Autonomy
 	err := db.Raw(`SELECT r.autonomy FROM work_units t JOIN llm_chat_records r ON `+sessionCallOnSQL+`
-		WHERE t.id = ? AND t.type = 'session' AND `+sessionCallWhereSQL+` AND r.autonomy <> ''
-		ORDER BY r.time_stamp DESC, r.id DESC LIMIT 1`, workUnitID).Scan(&latest).Error
+		WHERE t.id = ? AND t.type = 'session' AND `+sessionCallWhereSQL+` AND r.autonomy IN ?
+		ORDER BY r.time_stamp DESC, r.id DESC LIMIT 1`, workUnitID, []Autonomy{AutonomyInteractive, AutonomySupervised, AutonomyAutonomous}).Scan(&latest).Error
 	if err != nil || len(latest) == 0 {
 		return "", err
 	}

@@ -295,10 +295,12 @@ func TestSessionCaps_AutonomyClass(t *testing.T) {
 		// A request that doesn't say how it runs leaves the session's class.
 		quiet, underQuiet := as("quiet", "", "autonomous"), as("under-quiet", "quiet", "unknown")
 		x.spend(quiet, 0.6)
-		quiet.Autonomy = ""
-		assert.True(t, x.refused(quiet))
-		x.spend(quiet, 0.1)
-		assert.True(t, x.refused(underQuiet))
+		for _, nothing := range []string{"", "unknown"} {
+			quiet.Autonomy = nothing
+			assert.True(t, x.refused(quiet), "%q", nothing)
+			x.spend(quiet, 0.1)
+			assert.True(t, x.refused(underQuiet), "%q", nothing)
+		}
 		quiet.Autonomy = "interactive"
 		assert.False(t, x.refused(quiet), "a person went on with it")
 		assert.False(t, x.refused(underQuiet))
@@ -331,11 +333,11 @@ func TestSessionCaps_ClassNeverRaisesTheCap(t *testing.T) {
 	seed := rand.Uint64()
 	r := rand.New(rand.NewPCG(seed, 0))
 	compared := 0
-	for range 40 {
+	for range 8 {
 		general, both := newSessionTest(t, setupEdgeSyncTestDB(t)), newSessionTest(t, setupEdgeSyncTestDB(t))
 		general.caps(projectCap(1))
 		both.classCaps(1, []float64{0.2, 0.9, 1, 5}[r.IntN(4)])
-		for range 60 {
+		for range 300 {
 			s := inProject(1, 5, strconv.Itoa(r.IntN(3)))
 			s.ParentID = []string{"", "0", "1"}[r.IntN(3)]
 			named := s

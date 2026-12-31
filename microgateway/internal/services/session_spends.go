@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
@@ -85,6 +86,14 @@ type sessionSpend struct {
 	storedAt time.Time // last, as it is stored
 }
 
+// runs takes how the agent says it runs, if it does: "unknown" says no more than
+// nothing.
+func (e *sessionSpend) runs(autonomy string) {
+	if agentident.KnownAutonomy(autonomy) {
+		e.autonomy = autonomy
+	}
+}
+
 // edgeSessionSpends is shared by the budget sync handler, the budget service
 // and the analytics writer, like edgeIdentityBudgets.
 var edgeSessionSpends = NewSessionSpends()
@@ -138,7 +147,7 @@ func (s *SessionSpends) Reached(of budget.Session, caps budget.SessionCaps) bool
 		types := []string{e.agentType}
 		if i == 0 {
 			types = append(types, of.AgentType)
-			e.autonomy = cmp.Or(of.Autonomy, e.autonomy)
+			e.runs(of.Autonomy)
 		}
 		of.Autonomy = e.autonomy
 		for _, of.AgentType = range types {
@@ -169,7 +178,7 @@ func (s *SessionSpends) Record(of budget.Session, amount float64) {
 		}
 		if i == 0 {
 			e.agentType = cmp.Or(e.agentType, models.DiscoveredAgentTypeID(of.AgentType))
-			e.autonomy = cmp.Or(of.Autonomy, e.autonomy)
+			e.runs(of.Autonomy)
 			if len(chain) > 1 {
 				e.parent = cmp.Or(e.parent, chain[1].id)
 			}
