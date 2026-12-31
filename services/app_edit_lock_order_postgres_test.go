@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -62,6 +63,48 @@ func TestAppEditLockOrder_Postgres(t *testing.T) {
 	svc := setupIsolatedPostgresService(t)
 	t.Run("two edits", func(t *testing.T) { oppositeAppEdits(t, svc) })
 	t.Run("a project change", func(t *testing.T) { projectChangeDuringAppEdits(t, svc) })
+	t.Run("a change that moves the Apps' updated_at", func(t *testing.T) { touchDuringAppEdits(t, svc) })
+}
+
+// touchDuringAppEdits deletes a router, and refreshes a plugin instance, that
+// Apps being edited hold: both write to all of those Apps.
+func touchDuringAppEdits(t *testing.T, svc *Service) {
+	user := createTestAppUser(t, svc, "touch@example.test", "T")
+	plugin := createTestPlugin(t, svc.DB, "touch-kb")
+	prt := &models.PluginResourceType{PluginID: plugin.ID, Slug: "touch-kb", Name: "KB", AccessGrantedViaApp: true, IsActive: true}
+	require.NoError(t, svc.DB.Create(prt).Error)
+	client := withLoadedResourcePlugin(svc, plugin.ID, map[string][]*pb.ResourceInstanceProto{"touch-kb": {{Id: "a", Name: "0", IsActive: true}}})
+	defer func() { svc.AIStudioPluginManager = nil }()
+	var apps []uint
+	for range 2 {
+		app, err := svc.CreateApp("touch", "", user.ID, nil, nil, nil, nil, nil, nil)
+		require.NoError(t, err)
+		apps = append(apps, app.ID)
+	}
+	for i := range lockOrderRounds {
+		router := &models.ModelRouter{Name: fmt.Sprintf("touch-%d", i), Slug: fmt.Sprintf("touch-%d", i)}
+		require.NoError(t, svc.DB.Create(router).Error)
+		for _, id := range slices.Backward(apps) {
+			_, err := svc.UpdateApp(id, "touch", "", user.ID, nil, nil, nil, nil, nil, nil, WithModelRouters([]uint{router.ID}))
+			require.NoError(t, err)
+			require.NoError(t, svc.SetAppPluginResources(id, prt.ID, []string{"a"}))
+		}
+		client.instances["touch-kb"][0].Name = fmt.Sprint(i + 1)
+		edit := func(id uint) func() error {
+			return func() error {
+				if _, err := svc.UpdateApp(id, "touch", "", user.ID, nil, nil, nil, nil, nil, nil, WithModelRouters(nil)); err != nil {
+					return err
+				}
+				return svc.SetAppPluginResources(id, prt.ID, nil)
+			}
+		}
+		overlap(t, svc.DB, []string{"app_model_routers", "app_plugin_resources", "apps"}, edit(apps[0]), edit(apps[1]),
+			func() error { return router.Delete(svc.DB) },
+			func() error {
+				_, err := svc.updateAppInstanceDetails(prt.ID, client.instances["touch-kb"][0])
+				return err
+			})
+	}
 }
 
 // oppositeAppEdits edits two Apps with the same assets, named in opposite orders.

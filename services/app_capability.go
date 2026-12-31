@@ -256,9 +256,10 @@ func appCapabilityResources(db *gorm.DB, appID uint) (string, error) {
 // guardCapabilityDrift runs change, a change to the App's resources, and
 // clears the App's attested guardrail capability when the change altered
 // them and the actor is not a full administrator. It reports whether it
-// cleared it visibly (clearGuardrailCapability).
+// cleared it visibly (clearGuardrailCapability). Resources that changed also
+// move the App's updated_at, whoever the actor is (models.TouchApps).
 //
-// Both are one transaction with the App's row locked: an edge never gets the
+// All are one transaction with the App's row locked: an edge never gets the
 // new resources with the old capability, nor can an administrator attest in
 // between. If either fails, neither is saved. change must use tx for every
 // query, and must not call a plugin.
@@ -274,9 +275,6 @@ func (s *Service) guardCapabilityDrift(appID uint, o appOptions, change func(tx 
 		if err != nil {
 			return err
 		}
-		if app.GuardrailCapability == "" || (actor != nil && actor.fullAdmin) {
-			return change(tx)
-		}
 		before, err := appCapabilityResources(tx, appID)
 		if err != nil {
 			return err
@@ -289,6 +287,12 @@ func (s *Service) guardCapabilityDrift(appID uint, o appOptions, change func(tx 
 			return err
 		}
 		if before == after {
+			return nil
+		}
+		if err := models.TouchApps(tx, appID); err != nil {
+			return err
+		}
+		if app.GuardrailCapability == "" || (actor != nil && actor.fullAdmin) {
 			return nil
 		}
 		if visible, err = clearGuardrailCapability(tx, appID, by); err != nil {

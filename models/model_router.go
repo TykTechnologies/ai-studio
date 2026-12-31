@@ -227,6 +227,9 @@ func hardDeleteModelRouter(tx *gorm.DB, id uint) error {
 
 	// Withdraw the router from Apps and catalogues: a grant of a deleted
 	// router must not come back if the id is ever reused.
+	if err := touchAppsOf(tx, "app_model_routers", "model_router_id", id); err != nil {
+		return err
+	}
 	for _, table := range []string{"app_model_routers", "catalogue_model_routers"} {
 		if err := tx.Exec("DELETE FROM "+table+" WHERE model_router_id = ?", id).Error; err != nil {
 			return err

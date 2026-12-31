@@ -2,9 +2,11 @@ package models
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 type App struct {
@@ -162,6 +164,43 @@ func (a *App) Update(db *gorm.DB) error {
 	omit := make([]string, 0, len(AppGuardedColumns)+1)
 	omit = append(append(omit, AppGuardedColumns...), "agent_status")
 	return db.Omit(omit...).Save(a).Error
+}
+
+// TouchApps moves updated_at of the Apps a grant of which changed: the
+// changes-only credential sync (pkg/credsync) goes by it. No hooks, and
+// nothing else of the App is written.
+func TouchApps(tx *gorm.DB, ids ...uint) error {
+	for chunk := range slices.Chunk(ids, IDsPerQuery) {
+		if err := tx.Model(&App{}).Where("id IN ?", chunk).UpdateColumn("updated_at", time.Now()).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LockApps locks the rows of the live Apps with these ids, in id order, as
+// every change that takes several Apps does. Call it before their grants are
+// written. A no-op on SQLite, which has one writer.
+func LockApps(tx *gorm.DB, ids []uint) error {
+	if tx.Dialector.Name() != "postgres" || len(ids) == 0 {
+		return nil
+	}
+	var locked []uint
+	return tx.Model(&App{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id IN ?", ids).Order("id").Pluck("id", &locked).Error
+}
+
+// touchAppsOf is TouchApps for the Apps that hold id, by the join table, whose
+// grants of it are about to be deleted.
+func touchAppsOf(tx *gorm.DB, table, column string, id uint) error {
+	var ids []uint
+	if err := tx.Table(table).Where(column+" = ?", id).Order("app_id").Pluck("app_id", &ids).Error; err != nil {
+		return err
+	}
+	if err := LockApps(tx, ids); err != nil {
+		return err
+	}
+	return TouchApps(tx, ids...)
 }
 
 // Delete an app, its identity bindings (a soft-deleted App must not

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -404,7 +405,19 @@ func (s *Service) GetAppPluginResources(appID uint) ([]models.AppPluginResource,
 
 // ClearAppPluginResources removes all plugin resource associations for an app.
 func (s *Service) ClearAppPluginResources(appID uint) error {
-	return models.DeleteAppPluginResources(s.DB, appID)
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockApp(tx, appID); err != nil {
+			return err
+		}
+		var held int64
+		if err := tx.Model(&models.AppPluginResource{}).Where("app_id = ?", appID).Count(&held).Error; err != nil || held == 0 {
+			return err
+		}
+		if err := models.DeleteAppPluginResources(tx, appID); err != nil {
+			return err
+		}
+		return models.TouchApps(tx, appID)
+	})
 }
 
 // --- Group ↔ Plugin Resource Access Control ---
@@ -614,22 +627,52 @@ func (s *Service) refreshInstanceOfType(prt *models.PluginResourceType, instance
 		}
 
 		// Update all AppPluginResource rows that reference this instance
-		result := s.DB.Model(&models.AppPluginResource{}).
-			Where("plugin_resource_type_id = ? AND instance_id = ?", prt.ID, instanceID).
-			Updates(map[string]interface{}{
-				"instance_name":          inst.Name,
-				"instance_privacy_score": int(inst.PrivacyScore),
-				"instance_metadata":      inst.Metadata,
-			})
-
-		if result.Error != nil {
-			log.Printf("Warning: failed to refresh instance %s details: %v", instanceID, result.Error)
-		} else if result.RowsAffected > 0 {
-			log.Printf("Refreshed denormalized data for instance %s (%d rows updated)", instanceID, result.RowsAffected)
+		updated, err := s.updateAppInstanceDetails(prt.ID, inst)
+		if err != nil {
+			log.Printf("Warning: failed to refresh instance %s details: %v", instanceID, err)
+		} else if updated > 0 {
+			log.Printf("Refreshed denormalized data for instance %s (%d rows updated)", instanceID, updated)
 		}
 		return true
 	}
 	return false
+}
+
+// updateAppInstanceDetails writes an instance's details to the Apps that hold
+// it with others, and moves the updated_at of those Apps: edges get the
+// details with the App. It returns how many it changed.
+func (s *Service) updateAppInstanceDetails(typeID uint, inst *pb.ResourceInstanceProto) (updated int, err error) {
+	err = s.DB.Transaction(func(tx *gorm.DB) error {
+		var rows []models.AppPluginResource
+		if err := tx.Where("plugin_resource_type_id = ? AND instance_id = ?", typeID, inst.Id).Find(&rows).Error; err != nil {
+			return err
+		}
+		var apps []uint
+		for _, r := range rows {
+			if r.InstanceName != inst.Name || r.InstancePrivacyScore != int(inst.PrivacyScore) || !bytes.Equal(r.InstanceMetadata, inst.Metadata) {
+				apps = append(apps, r.AppID)
+			}
+		}
+		if len(apps) == 0 {
+			return nil
+		}
+		// The Apps before their grants, as every App edit does it (lockApp).
+		if err := models.LockApps(tx, apps); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.AppPluginResource{}).
+			Where("plugin_resource_type_id = ? AND instance_id = ?", typeID, inst.Id).
+			Updates(map[string]interface{}{
+				"instance_name":          inst.Name,
+				"instance_privacy_score": int(inst.PrivacyScore),
+				"instance_metadata":      inst.Metadata,
+			}).Error; err != nil {
+			return err
+		}
+		updated = len(apps)
+		return models.TouchApps(tx, apps...)
+	})
+	return updated, err
 }
 
 // AccessiblePluginResourceType is one plugin resource type with the active
