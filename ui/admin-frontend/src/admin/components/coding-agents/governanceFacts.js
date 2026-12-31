@@ -78,11 +78,11 @@ const Cap = ({ session, cap }) => (
   <>
     <Tooltip title={CAP_HINT} describeChild>
       <span tabIndex={0}>
-        {!session.usage_incomplete && `${usageCost(session.usage)} of `}
+        {!session.incomplete && `${usageCost(session.usage)} of `}
         {formatMoney(cap.amount)}
       </span>
     </Tooltip>
-    {session.usage_incomplete && <Line>Used: no longer known, because old calls are deleted</Line>}
+    {session.incomplete && <Line>Used: no longer known, because old calls are deleted</Line>}
   </>
 );
 

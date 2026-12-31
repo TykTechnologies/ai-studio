@@ -1,9 +1,11 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -24,6 +26,34 @@ func sessionCaps(db *gorm.DB, scope, scopeID string) ([]models.SessionCap, error
 	caps := []models.SessionCap{}
 	err := db.Where("scope = ? AND scope_id = ?", scope, scopeID).Find(&caps).Error
 	return caps, err
+}
+
+// SessionCapFor returns the cap that is set now for a session of a project (0 for
+// none) and agent type ("" for none), as its client names it: the lower one when
+// both have one, and nil when neither has. Microgateways choose the same one, in
+// their own code: TestSessionCapFor_AsStudioShowsIt compares the two.
+func (s *Service) SessionCapFor(ctx context.Context, projectID uint, agentType string) (*models.SessionCap, error) {
+	db := s.DB.WithContext(ctx)
+	var caps []models.SessionCap
+	if projectID != 0 {
+		found, err := sessionCaps(db, models.SessionCapProject, strconv.FormatUint(uint64(projectID), 10))
+		if err != nil {
+			return nil, err
+		}
+		caps = found
+	}
+	if id := models.DiscoveredAgentTypeID(agentType); id != "" {
+		found, err := sessionCaps(db, models.SessionCapAgentType, id)
+		if err != nil {
+			return nil, err
+		}
+		caps = append(caps, found...)
+	}
+	if len(caps) == 0 {
+		return nil, nil
+	}
+	lowest := slices.MinFunc(caps, func(a, b models.SessionCap) int { return cmp.Compare(a.Amount, b.Amount) })
+	return &lowest, nil
 }
 
 // SetSessionCaps replaces the caps of one project or agent type, and returns

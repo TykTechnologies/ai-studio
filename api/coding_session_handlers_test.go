@@ -211,12 +211,93 @@ func TestCodingSession_Governance(t *testing.T) {
 	assert.Empty(t, got.SessionCapNeeds)
 
 	// What was used is not known any more once calls can be deleted.
-	assert.False(t, detail(main.ID).UsageIncomplete)
+	assert.Equal(t, UsageGaps{}, detail(main.ID).UsageGaps)
 	day := models.UTCDay(main.StartedAt)
 	require.NoError(t, f.db.Create(&models.UsageDailyState{Day: day.AddDate(0, 0, -1)}).Error)
-	assert.False(t, detail(main.ID).UsageIncomplete, "older calls")
+	gaps := detail(main.ID).UsageGaps
+	assert.False(t, gaps.Incomplete, "older calls")
+	assert.True(t, day.Equal(*gaps.PurgedBefore), gaps.PurgedBefore)
 	require.NoError(t, f.db.Create(&models.UsageDailyState{Day: day}).Error)
-	assert.True(t, detail(main.ID).UsageIncomplete)
+	assert.True(t, detail(main.ID).Incomplete)
+}
+
+// Who may read the caps of the session's project (GET /projects/{id}/session-caps)
+// sees the session's, whichever way they hold that. Anyone else gets the same
+// answer with and without a cap.
+func TestCodingSession_CapPermissions(t *testing.T) {
+	withEnterpriseBudgets(t)
+	f := newWorkspaceFixture(t)
+	f.api.service.Projects = &roleSpy{db: f.db}
+	app, user := codingSessionCalls(t, f, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	var unit models.WorkUnit
+	require.NoError(t, f.db.First(&unit, "app_id = ? AND user_id = ? AND external_key = ?", app.ID, user.ID, "main").Error)
+	projectID := *unit.ProjectID
+	require.NoError(t, f.db.Model(&models.Project{}).Where("id = ?", projectID).UpdateColumn("workspace_id", f.w1).Error)
+	other := &models.Project{Name: "Gemini", BudgetCode: "GEMINI", WorkspaceID: f.w1}
+	require.NoError(t, f.db.Create(other).Error)
+
+	always := []authz.Permission{authz.Read("analytics"), authz.Read("agent-types")}
+	global := authz.GlobalGrants(authz.NewSet(always...))
+	in := func(workspace uint) authz.Grants {
+		return authz.Grants{Global: global.Global, Workspaces: map[uint]authz.Set{workspace: authz.NewSet(authz.Read("projects"))}}
+	}
+	callers := []struct {
+		name   string
+		grants authz.Grants
+		roles  map[uint]string
+		reads  bool
+	}{
+		{"projects read everywhere", authz.GlobalGrants(authz.NewSet(append(always, authz.Read("projects"))...)), nil, true},
+		{"projects read in its Workspace", in(f.w1), nil, true},
+		{"projects read in another Workspace", in(f.w2), nil, false},
+		{"Coordinator of the project", global, map[uint]string{projectID: authz.ProjectCoordinator}, true},
+		{"Lead of the project", global, map[uint]string{projectID: authz.ProjectLead}, true},
+		{"Coordinator of another project", global, map[uint]string{other.ID: authz.ProjectCoordinator}, false},
+		{"nothing", global, nil, false},
+	}
+	ask := func(i int, h gin.HandlerFunc, id uint, out any) int {
+		c, w := f.ctx(&callers[i].grants, "")
+		x, _ := authz.FromContext(c)
+		x.WithProjectRoles(func() (map[uint]string, error) { return callers[i].roles, nil })
+		c.Params = gin.Params{{Key: "id", Value: uintStr(id)}}
+		h(c)
+		if w.Code == http.StatusOK {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), out), w.Body.String())
+		}
+		return w.Code
+	}
+	for _, amount := range []float64{0, 5} { // no cap, then one
+		if amount > 0 {
+			require.NoError(t, f.db.Create(&models.SessionCap{Scope: models.SessionCapProject, ScopeID: uintStr(projectID), Amount: amount,
+				BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}).Error)
+		}
+		for i, c := range callers {
+			name := fmt.Sprintf("%s, cap %v", c.name, amount)
+			var caps SessionCapsResponse
+			assert.Equal(t, c.reads, ask(i, f.api.getProjectSessionCaps, projectID, &caps) == http.StatusOK, "the project's own route: %s", name)
+			var out CodingSessionResponse
+			require.Equal(t, http.StatusOK, ask(i, f.api.getCodingSession, unit.ID, &out), name)
+			got := out.Data.Governance
+			if !c.reads {
+				assert.Nil(t, got.SessionCap, name)
+				assert.Equal(t, []string{"projects:read"}, got.SessionCapNeeds, name)
+				continue
+			}
+			assert.Empty(t, got.SessionCapNeeds, name)
+			if amount == 0 {
+				assert.Nil(t, got.SessionCap, name)
+			} else {
+				assert.Equal(t, &SessionCap{Amount: amount}, got.SessionCap, name)
+			}
+		}
+	}
+
+	// The cap of a deleted project is gone, and nobody could read it.
+	require.NoError(t, models.DeleteSessionCaps(f.db, models.SessionCapProject, uintStr(projectID)))
+	require.NoError(t, f.db.Delete(&models.Project{}, projectID).Error)
+	var out CodingSessionResponse
+	require.Equal(t, http.StatusOK, ask(len(callers)-1, f.api.getCodingSession, unit.ID, &out))
+	assert.Empty(t, out.Data.Governance.SessionCapNeeds)
 }
 
 func TestProxyLogFilters(t *testing.T) {

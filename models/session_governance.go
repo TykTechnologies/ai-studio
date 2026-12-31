@@ -1,9 +1,7 @@
 package models
 
 import (
-	"errors"
 	"slices"
-	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -100,25 +98,4 @@ func addNew[T ~string](list []T, v T) []T {
 		return list
 	}
 	return append(list, v)
-}
-
-// SessionCapFor returns the spend cap that is set now for a session of a project
-// (nil for none) and agent type: the lower one when both have one, as
-// Microgateways enforce it, and nil when neither has.
-func SessionCapFor(db *gorm.DB, projectID *uint, agentType string) (*SessionCap, error) {
-	project := ""
-	if projectID != nil {
-		project = strconv.FormatUint(uint64(*projectID), 10)
-	}
-	var found SessionCap
-	// No cap has an empty scope_id.
-	err := db.Where("(scope = ? AND scope_id = ?) OR (scope = ? AND scope_id = ?)",
-		SessionCapProject, project, SessionCapAgentType, DiscoveredAgentTypeID(agentType)).Order("amount, id").First(&found).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &found, nil
 }

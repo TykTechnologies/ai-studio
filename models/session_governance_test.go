@@ -1,7 +1,6 @@
 package models_test
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,30 +58,5 @@ func TestSessionGovernanceOf_Postgres(t *testing.T) {
 		assert.Empty(t, plain.Policies)
 		assert.Empty(t, plain.Repositories)
 		assert.EqualValues(t, 1, plain.CallsWithoutPolicy)
-	})
-}
-
-func TestSessionCapFor_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		require.NoError(t, db.Create([]*models.SessionCap{
-			{Scope: models.SessionCapProject, ScopeID: "3", Amount: 5, BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}},
-			{Scope: models.SessionCapAgentType, ScopeID: "acme_bot", Amount: 2, BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}},
-			{Scope: models.SessionCapAgentType, ScopeID: "3", Amount: 1, BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}},
-		}).Error)
-		three, four := uint(3), uint(4)
-		for _, c := range []struct {
-			project *uint
-			agent   string
-			want    float64 // 0: none
-		}{{&three, "", 5}, {&three, "acme-bot", 2}, {nil, "acme-bot", 2}, {&three, "codex", 5}, {&four, "codex", 0}, {nil, "", 0}} {
-			got, err := models.SessionCapFor(db, c.project, c.agent)
-			require.NoError(t, err)
-			name := fmt.Sprint(c)
-			if c.want == 0 {
-				assert.Nil(t, got, name)
-			} else if assert.NotNil(t, got, name) {
-				assert.Equal(t, c.want, got.Amount, name)
-			}
-		}
 	})
 }

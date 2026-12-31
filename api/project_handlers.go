@@ -249,27 +249,33 @@ func (a *API) loadProjectFor(c *gin.Context, perm authz.Permission, role string)
 		writeProjectError(c, err)
 		return nil, false, false
 	}
-	if held := authz.ProjectRoleOf(c, p.ID); held != "" {
-		full = a.visibleIn(c, "projects", p.WorkspaceID) &&
-			(perm.Action() == authz.ActionRead || a.holdsIn(c, p.WorkspaceID, perm))
-		switch {
-		case c.IsAborted():
-			return nil, false, false
-		case full:
-			return p, true, true
-		case role != "" && authz.ProjectRoleSatisfies(held, role):
-			return p, false, true
-		}
+	if full, ok = a.mayOnProject(c, p, perm, role); ok {
+		return p, full, true
+	}
+	if c.IsAborted() {
+		return nil, false, false
+	}
+	if authz.ProjectRoleOf(c, p.ID) == "" && !a.requireVisible(c, "projects", p.WorkspaceID, projectNotFound) {
+		return nil, false, false
+	}
+	if !c.IsAborted() {
 		c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(perm))
-		return nil, false, false
 	}
-	if !a.requireVisible(c, "projects", p.WorkspaceID, projectNotFound) {
-		return nil, false, false
+	return nil, false, false
+}
+
+// mayOnProject is the rule of loadProjectFor for a project that is loaded: ok
+// reports that the caller may do the action, and full that their grants cover
+// it on their own. It writes nothing, except a 500 when the Default workspace
+// cannot be loaded (then both are false).
+func (a *API) mayOnProject(c *gin.Context, p *models.Project, perm authz.Permission, role string) (full, ok bool) {
+	full = a.visibleIn(c, "projects", p.WorkspaceID) &&
+		(perm.Action() == authz.ActionRead || a.holdsIn(c, p.WorkspaceID, perm))
+	if full || c.IsAborted() {
+		return full, full
 	}
-	if perm.Action() != authz.ActionRead && !a.requireInWorkspace(c, perm, p.WorkspaceID) {
-		return nil, false, false
-	}
-	return p, true, true
+	held := authz.ProjectRoleOf(c, p.ID)
+	return false, role != "" && held != "" && authz.ProjectRoleSatisfies(held, role)
 }
 
 // projectRoleLimit refuses what a project role does not cover (403

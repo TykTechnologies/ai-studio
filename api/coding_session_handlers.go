@@ -128,8 +128,9 @@ type CodingSessionGovernance struct {
 	// be lower.
 	SessionCap *SessionCap `json:"session_cap,omitempty"`
 	// SessionCapNeeds is the permissions the caller lacks to see whether the
-	// session has a cap: projects:read for a session in a project,
-	// agent-types:read for one with an agent type. It says nothing about whether
+	// session has a cap: projects:read for a session in a project, unless they
+	// hold it in the project's Workspace or are a Lead or Coordinator of the
+	// project, and agent-types:read for one with an agent type. It says nothing about whether
 	// there is a cap.
 	SessionCapNeeds []string `json:"session_cap_needs,omitempty"`
 }
@@ -137,10 +138,9 @@ type CodingSessionGovernance struct {
 // CodingSessionDetail is one session with the rules it ran under.
 type CodingSessionDetail struct {
 	CodingSession
-	// UsageIncomplete says that calls that could belong to the session are deleted
-	// by now, as in SessionUsageLookup: the usage can be too low, or missing.
-	UsageIncomplete bool                    `json:"usage_incomplete"`
-	Governance      CodingSessionGovernance `json:"governance"`
+	// UsageGaps is about Usage.
+	UsageGaps
+	Governance CodingSessionGovernance `json:"governance"`
 }
 
 // CodingSessionResponse is one session.
@@ -260,7 +260,7 @@ func (a *API) listCodingSessions(c *gin.Context) {
 }
 
 // @Summary Get a coding-agent session
-// @Description One session with its usage, which includes the sessions it started, and the rules it ran under (governance). usage_incomplete says that calls that could belong to it are deleted by now. session_id is only there with permission to read the proxy logs, and governance.session_cap only with permission to read the settings it can come from; governance.session_cap_needs names what is missing.
+// @Description One session with its usage, which includes the sessions it started, and the rules it ran under (governance). incomplete says that calls that could belong to it are deleted by now. session_id is only there with permission to read the proxy logs, and governance.session_cap only with permission to read the settings it can come from; governance.session_cap_needs names what is missing.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -282,27 +282,19 @@ func (a *API) getCodingSession(c *gin.Context) {
 		return
 	}
 	governance, err := a.codingSessionGovernance(c, unit)
+	if c.IsAborted() {
+		return // answered
+	}
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the rules the session ran under")
 		return
 	}
-	incomplete, err := a.sessionUsageIncomplete(c, unit.ID)
+	gaps, err := sessionUsageGaps(a.service.DB.WithContext(c.Request.Context()), []uint{unit.ID})
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read which calls are deleted")
 		return
 	}
-	c.JSON(http.StatusOK, CodingSessionResponse{Data: CodingSessionDetail{CodingSession: sessions[0], UsageIncomplete: incomplete, Governance: governance}})
-}
-
-// sessionUsageIncomplete is the rule of getSessionUsage for one session.
-func (a *API) sessionUsageIncomplete(c *gin.Context, id uint) (bool, error) {
-	db := a.service.DB.WithContext(c.Request.Context())
-	purgedBefore, err := models.SealedBefore(db)
-	if err != nil || purgedBefore.IsZero() {
-		return false, err
-	}
-	first, err := models.SessionsStartedAt(db, []uint{id})
-	return first.Before(purgedBefore), err
+	c.JSON(http.StatusOK, CodingSessionResponse{Data: CodingSessionDetail{CodingSession: sessions[0], UsageGaps: gaps, Governance: governance}})
 }
 
 func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (CodingSessionGovernance, error) {
@@ -323,10 +315,25 @@ func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (Co
 	if !budget.IsEnterpriseAvailable() || unit.UserID == 0 {
 		return out, nil // never capped
 	}
-	if out.SessionCapNeeds = sessionCapNeeds(c, unit); len(out.SessionCapNeeds) > 0 {
+	var project *models.Project // nil too for one that is deleted, and its cap with it
+	if unit.ProjectID != nil {
+		var found []models.Project
+		if err := db.Where("id = ?", *unit.ProjectID).Limit(1).Find(&found).Error; err != nil {
+			return out, err
+		}
+		if len(found) > 0 {
+			project = &found[0]
+		}
+	}
+	out.SessionCapNeeds = a.sessionCapNeeds(c, project, unit.AgentType)
+	if len(out.SessionCapNeeds) > 0 || c.IsAborted() {
 		return out, nil
 	}
-	limit, err := models.SessionCapFor(db, unit.ProjectID, unit.AgentType)
+	var projectID uint
+	if project != nil {
+		projectID = project.ID
+	}
+	limit, err := a.service.SessionCapFor(c.Request.Context(), projectID, unit.AgentType)
 	if limit != nil {
 		out.SessionCap = &SessionCap{Amount: limit.Amount}
 	}
@@ -334,16 +341,21 @@ func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (Co
 }
 
 // sessionCapNeeds returns what the caller lacks to read every setting that the
-// session's cap can come from. It does not depend on which of them has a cap:
-// showing only one could show the higher one, or tell that there is another.
-func sessionCapNeeds(c *gin.Context, unit *models.WorkUnit) (missing []string) {
-	need := func(applies bool, p authz.Permission) {
-		if applies && !authz.Can(c, p) {
+// cap of a session in the project (nil for none) and of the agent type can come
+// from, by the rules of the routes that read them. It does not depend on which of
+// them has a cap: showing only one could show the higher one, or tell that there
+// is another.
+func (a *API) sessionCapNeeds(c *gin.Context, project *models.Project, agentType string) (missing []string) {
+	if project != nil {
+		p := authz.Read("projects")
+		if _, ok := a.mayOnProject(c, project, p, projectSessionCapsRole); !ok {
 			missing = append(missing, p.String())
 		}
 	}
-	need(unit.ProjectID != nil, authz.Read("projects"))
-	need(unit.AgentType != "", authz.Read("agent-types"))
+	// Agent types are in no Workspace.
+	if p := authz.Read("agent-types"); agentType != "" && !authz.Can(c, p) {
+		missing = append(missing, p.String())
+	}
 	return missing
 }
 

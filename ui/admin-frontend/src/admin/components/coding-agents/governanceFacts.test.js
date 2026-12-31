@@ -53,7 +53,7 @@ describe("governanceFacts", () => {
 
   it("gives no amount used once calls of the session are deleted", () => {
     for (const usage of [[], [{ currency: "USD", cost: 1 }]]) {
-      expect(texts({}, { usage, usage_incomplete: true })["Session cap"]).toBe("$5.00Used: no longer known, because old calls are deleted");
+      expect(texts({}, { usage, incomplete: true })["Session cap"]).toBe("$5.00Used: no longer known, because old calls are deleted");
     }
   });
 
