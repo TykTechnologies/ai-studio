@@ -57,7 +57,26 @@ describe("AgentTypes", () => {
     await waitFor(() =>
       expect(apiClient.put).toHaveBeenCalledWith("/agent-types/claude_code", { min_version: "2.2.0", blocked_versions: ["2.2.1", "2.2.2"] }),
     );
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(apiClient.get.mock.calls.filter(([path]) => !path.endsWith("/session-caps"))).toHaveLength(2));
+    expect(apiClient.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets the session spend cap of a type", async () => {
+    const list = await apiClient.get();
+    apiClient.get.mockImplementation(async (path) => (path === "/agent-types/claude_code/session-caps" ? { data: { data: { caps: [] } } } : list));
+    renderPage();
+    await action("Claude Code", "Edit");
+    fireEvent.change(await screen.findByLabelText("Spend cap per coding session"), { target: { value: "4" } });
+    apiClient.put.mockImplementation(async (path) => {
+      if (path.endsWith("/session-caps")) throw new Error("refused");
+      return { data: {} };
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("The session spend cap was not saved: refused")).toBeInTheDocument();
+    apiClient.put.mockResolvedValue({ data: { data: { caps: [{ amount: 4 }] } } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(apiClient.put).toHaveBeenLastCalledWith("/agent-types/claude_code/session-caps", { caps: [{ amount: 4 }] });
   });
 
   it.each([

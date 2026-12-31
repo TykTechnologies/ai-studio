@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
@@ -29,6 +30,19 @@ func edgeRefusals(src EdgeBudgetSource) (map[uint32]string, map[uint32]budget.Bl
 		}
 	}
 	return blocks, budgets, err
+}
+
+// sessionCaps returns every spend cap per coding session.
+func (s *BudgetSyncService) sessionCaps() ([]budget.SessionCapData, error) {
+	var rows []models.SessionCap
+	if err := s.db.Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	caps := make([]budget.SessionCapData, len(rows))
+	for i, r := range rows {
+		caps[i] = budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount}
+	}
+	return caps, nil
 }
 
 // SetIdentityAlerts has the leader hand every budget per signed-in user and

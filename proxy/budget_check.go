@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
 
@@ -22,10 +24,18 @@ type IdentityLogOnlyChecker interface {
 	CheckIdentityBudgetLogOnly(userID uint, agentType string) (logOnly []*budget.Refusal, err error)
 }
 
+// SessionCapChecker is implemented by budget services that cap the spend of a
+// coding session (the Enterprise Microgateway). Studio's embedded gateway does
+// not.
+type SessionCapChecker interface {
+	CheckSessionCap(ctx context.Context, of budget.Session) error
+}
+
 // checkBudget is the budget check of a request on llm: the App's and the
-// LLM's budgets, then those of its verified user and agent type. It charges
-// nothing: spend is recorded once, with the request's analytics record. What
-// log-only budgets would have refused is recorded when no other one refuses.
+// LLM's budgets, then those of its verified user and agent type, then the
+// spend cap of its coding session. It charges nothing: spend is recorded once,
+// with the request's analytics record. What log-only budgets would have refused
+// is recorded when no other one refuses.
 func (p *Proxy) checkBudget(r *http.Request, app *models.App, llm *models.LLM) error {
 	var logOnly []*budget.Refusal
 	var err error
@@ -39,6 +49,9 @@ func (p *Proxy) checkBudget(r *http.Request, app *models.App, llm *models.LLM) e
 	}
 	identity, err := p.checkIdentityBudget(r)
 	if err != nil {
+		return err
+	}
+	if err := p.checkSessionCap(r, app); err != nil {
 		return err
 	}
 	p.logOnlyBudgets.note(r, app, llm, append(logOnly, identity...))
@@ -58,4 +71,28 @@ func (p *Proxy) checkIdentityBudget(r *http.Request) ([]*budget.Refusal, error) 
 		return c.CheckIdentityBudgetLogOnly(ident.BudgetIdentity())
 	}
 	return nil, c.CheckIdentityBudget(ident.BudgetIdentity())
+}
+
+// checkSessionCap runs after every budget, so a cap can only refuse what they
+// let through.
+func (p *Proxy) checkSessionCap(r *http.Request, app *models.App) error {
+	c, ok := p.budgetService.(SessionCapChecker)
+	if !ok {
+		return nil
+	}
+	of := budget.Session{AppID: app.ID}
+	if app.ProjectID != nil {
+		of.ProjectID = *app.ProjectID
+	}
+	if ident := AuthIdentityFromContext(r.Context()); ident != nil {
+		of.UserID, _ = ident.BudgetIdentity()
+		of.ID = ident.SessionID
+		if ident.AgentType != nil {
+			of.AgentType = ident.AgentType.ID // of any source
+		}
+	}
+	if call := agentident.CallFrom(r.Context()); call != nil && call.SessionID == of.ID {
+		of.ParentID = call.ParentSessionID
+	}
+	return c.CheckSessionCap(r.Context(), of)
 }

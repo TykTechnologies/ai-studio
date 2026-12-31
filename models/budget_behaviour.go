@@ -2,6 +2,8 @@ package models
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -138,8 +140,9 @@ type SessionCap struct {
 	ID      uint   `json:"id" gorm:"primaryKey"`
 	Scope   string `json:"scope" gorm:"size:16;not null;uniqueIndex:idx_session_caps_scope,priority:1"`
 	ScopeID string `json:"scope_id" gorm:"size:64;not null;uniqueIndex:idx_session_caps_scope,priority:2"`
-	// AutonomyClass is an Autonomy, "" for every session without a cap for its
-	// own class.
+	// AutonomyClass is "", the cap for every session. A cap for one class of
+	// sessions may only be stricter, because the client names the class; there
+	// are none yet.
 	AutonomyClass Autonomy `json:"autonomy_class" gorm:"size:16;not null;default:'';uniqueIndex:idx_session_caps_scope,priority:3"`
 	Amount        float64  `json:"amount" gorm:"not null"`
 	BudgetExhaustion
@@ -149,6 +152,45 @@ type SessionCap struct {
 
 // TableName pins the table name.
 func (SessionCap) TableName() string { return "session_caps" }
+
+// ErrSessionCap refuses a session cap that is not one.
+var ErrSessionCap = errors.New("invalid session cap")
+
+// Validate checks everything but whether the project or agent type exists.
+func (c *SessionCap) Validate() error {
+	switch {
+	case c.Scope != SessionCapProject && c.Scope != SessionCapAgentType, c.ScopeID == "":
+		return fmt.Errorf("%w: it needs a project or an agent type", ErrSessionCap)
+	case !(c.Amount > 0) || math.IsInf(c.Amount, 0):
+		return fmt.Errorf("%w: the amount must be a number above 0; remove the cap to have none", ErrSessionCap)
+	case c.AutonomyClass != "":
+		return fmt.Errorf("%w: a cap is for every session", ErrSessionCap)
+	}
+	return nil
+}
+
+// BeforeSave refuses an invalid cap, whoever writes it.
+func (c *SessionCap) BeforeSave(*gorm.DB) error { return c.Validate() }
+
+// SessionCapSet is the caps of one project or agent type in an audit record:
+// "any" is the amount for every session. It has no table.
+type SessionCapSet struct {
+	SessionCaps JSONMap `gorm:"type:text"`
+}
+
+// NewSessionCapSet is the set of caps.
+func NewSessionCapSet(caps []SessionCap) *SessionCapSet {
+	set := &SessionCapSet{SessionCaps: JSONMap{}}
+	for _, c := range caps {
+		set.SessionCaps["any"] = c.Amount
+	}
+	return set
+}
+
+// DeleteSessionCaps removes the caps of one project or agent type.
+func DeleteSessionCaps(db *gorm.DB, scope, scopeID string) error {
+	return db.Session(&gorm.Session{NewDB: true}).Where("scope = ? AND scope_id = ?", scope, scopeID).Delete(&SessionCap{}).Error
+}
 
 // BudgetLogOnlyHit counts the requests a log-only budget would have refused in
 // one budget period.

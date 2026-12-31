@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField } from "@mui/material";
 import { PrimaryButton } from "../../styles/sharedStyles";
+import SessionCaps, { useSessionCaps } from "../common/SessionCaps";
 import { agentTypeService } from "../../services/agentTypeService";
 import { apiError } from "./format";
 
@@ -22,6 +23,7 @@ const AgentTypeDialog = ({ agentType, onClose, onSaved }) => {
     min: agentType.min_version || "",
     blocked: (agentType.blocked_versions || []).join(", "),
   });
+  const caps = useSessionCaps(isNew ? "" : `/agent-types/${encodeURIComponent(agentType.id)}`);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const field = (name) => ({
@@ -43,6 +45,12 @@ const AgentTypeDialog = ({ agentType, onClose, onSaved }) => {
       else await agentTypeService.update(agentType.id, input);
     } catch (err) {
       setError(apiError(err, "Could not save the agent type."));
+      setSaving(false);
+      return;
+    }
+    const capsError = await caps.save();
+    if (capsError) {
+      setError(`The session spend cap was not saved: ${capsError}`);
       setSaving(false);
       return;
     }
@@ -75,11 +83,12 @@ const AgentTypeDialog = ({ agentType, onClose, onSaved }) => {
             )}
             <TextField {...field("min")} label="Minimum version" helperText="Calls of an older version are flagged. Empty for any." />
             <TextField {...field("blocked")} label="Blocked versions" helperText="Exact versions, separated by commas. Their calls are flagged, not stopped." />
+            <SessionCaps caps={caps} />
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={onClose}>Cancel</Button>
-          <PrimaryButton type="submit" disabled={saving}>
+          <PrimaryButton type="submit" disabled={saving || caps.invalid}>
             Save
           </PrimaryButton>
         </DialogActions>

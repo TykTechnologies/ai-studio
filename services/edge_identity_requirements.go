@@ -34,6 +34,13 @@ func (s *EdgeService) EdgesWithoutIdentityBudgets(ctx context.Context) ([]OlderP
 	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilityIdentityBudgets)
 }
 
+// EdgesWithoutSessionCaps lists the edges, other than disconnected ones, that
+// did not report models.EdgeCapabilitySessionCaps: they do not enforce spend
+// caps per coding session.
+func (s *EdgeService) EdgesWithoutSessionCaps(ctx context.Context) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilitySessionCaps)
+}
+
 // EdgesWithoutLogOnlyFilters lists the edges, as
 // EdgesWithoutIdentityRequirements does, that did not report
 // models.EdgeCapabilityLogOnlyFilters: while one of them is there, no edge of

@@ -2,6 +2,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -109,6 +110,21 @@ func (a *BudgetServiceAdapter) CheckIdentityBudgetLogOnly(userID uint, agentType
 		return s.CheckIdentityBudgetLogOnly(userID, agentType)
 	}
 	return nil, a.CheckIdentityBudget(userID, agentType)
+}
+
+// sessionCapService is implemented by budget services that cap the spend of
+// coding sessions (Enterprise).
+type sessionCapService interface {
+	CheckSessionCap(ctx context.Context, of budget.Session) error
+	RecordSessionUsage(of budget.Session, dollars float64)
+}
+
+// CheckSessionCap implements the proxy's SessionCapChecker.
+func (a *BudgetServiceAdapter) CheckSessionCap(ctx context.Context, of budget.Session) error {
+	if s, ok := a.budgetService.(sessionCapService); ok {
+		return s.CheckSessionCap(ctx, of)
+	}
+	return nil
 }
 
 // AnalyzeBudgetUsage analyzes budget usage for an app and LLM combination

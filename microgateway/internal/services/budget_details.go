@@ -16,14 +16,18 @@ import (
 
 // budgetDetails is what the control plane last said of the budgets behind
 // refusals (Enterprise): which budget each block is of, and the settings of
-// budgets. A value is never changed once it is in a BudgetDetails.
+// budgets. It also has the spend caps per coding session. A value is never changed
+// once it is in a BudgetDetails.
 type budgetDetails struct {
 	Apps    map[uint32]budget.BlockingBudget `json:"apps,omitempty"`
 	LLMs    map[uint32]budget.BlockingBudget `json:"llms,omitempty"`
 	Members map[uint32]uint                  `json:"members,omitempty"`
 	Budgets []budget.EdgeBudgetSettings      `json:"budgets,omitempty"`
 
-	settings map[budgetOwner]budget.EdgeBudgetSettings // Budgets
+	SessionCaps []budget.SessionCapData `json:"session_caps,omitempty"`
+
+	sessionCaps sessionCaps                               // SessionCaps
+	settings    map[budgetOwner]budget.EdgeBudgetSettings // Budgets
 }
 
 type budgetOwner struct {
@@ -51,6 +55,7 @@ func (b *BudgetDetails) store(d budgetDetails) {
 	for _, s := range d.Budgets {
 		d.settings[budgetOwner{s.Scope, s.ScopeID}] = s
 	}
+	d.sessionCaps = newSessionCaps(d.SessionCaps)
 	b.p.Store(&d)
 }
 
@@ -130,8 +135,8 @@ type detailsSync struct {
 	read bool
 	// stored is what the database has.
 	stored string
-	// apps, llms and settings are set once a sync has brought them.
-	apps, llms, settings bool
+	// apps, llms, settings and sessionCaps are set once a sync has brought them.
+	apps, llms, settings, sessionCaps bool
 }
 
 func (h *BudgetSyncHandler) budgetDetails() *BudgetDetails {
@@ -154,6 +159,9 @@ func (h *BudgetSyncHandler) syncBudgetDetails(p *BudgetSyncPayload) {
 	}
 	if p.Settings != nil {
 		d.Members, d.Budgets, h.detailsSync.settings = p.Settings.Members, p.Settings.Budgets, true
+	}
+	if p.SessionCapsIncluded {
+		d.SessionCaps, h.detailsSync.sessionCaps = p.SessionCaps, true
 	}
 	h.budgetDetails().store(d)
 	h.storeBudgetDetails(d)
@@ -202,6 +210,9 @@ func (h *BudgetSyncHandler) loadBudgetDetails(db *gorm.DB) error {
 	}
 	if !h.detailsSync.settings {
 		d.Members, d.Budgets = stored.Members, stored.Budgets
+	}
+	if !h.detailsSync.sessionCaps {
+		d.SessionCaps = stored.SessionCaps
 	}
 	h.budgetDetails().store(d)
 	h.detailsSync.read, h.detailsSync.stored = true, row.Data

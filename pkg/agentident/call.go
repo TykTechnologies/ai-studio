@@ -30,8 +30,8 @@ const maxTurnMetadata = 4096
 
 // Call is where one request belongs in its agent's session, as the harness
 // says itself. A field the harness does not send is empty; nothing is
-// guessed. Like everything in this package it is untrusted information,
-// never a gate.
+// guessed. Like everything in this package it is untrusted: it never grants or
+// raises a limit; may stop a session earlier (models.SessionCap).
 type Call struct {
 	Agent string `json:"agent"` // agent type id
 	// SessionID is the harness's own session id (Agent.SessionID).

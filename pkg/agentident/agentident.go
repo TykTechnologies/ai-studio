@@ -7,8 +7,8 @@
 // the same detection.
 //
 // Everything here is untrusted client input. A detected agent labels a
-// request (authidentity.AgentTypeDetected, never verified); it must never
-// grant or refuse anything.
+// request (authidentity.AgentTypeDetected, never verified); it never grants or
+// raises a limit; may stop a session earlier.
 //
 // The signals were verified against recorded traffic in
 // testdata/agent_tracing/harness.

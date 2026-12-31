@@ -229,8 +229,8 @@ func discoverAgentTypes(tx *gorm.DB, missing []AgentTypeSighting, now time.Time)
 }
 
 // PurgeDiscoveredAgentTypes deletes the discovered types that were not seen for
-// DiscoveredAgentTypeRetention, and returns how many. One a policy pack is
-// assigned to stays.
+// DiscoveredAgentTypeRetention, and returns how many. One with a policy pack or a
+// session cap stays.
 func PurgeDiscoveredAgentTypes(db *gorm.DB, now time.Time) (n int, err error) {
 	err = db.Transaction(func(tx *gorm.DB) (err error) {
 		n, err = dropStaleAgentTypes(tx, -1, now.Add(-DiscoveredAgentTypeRetention))
@@ -240,12 +240,14 @@ func PurgeDiscoveredAgentTypes(db *gorm.DB, now time.Time) (n int, err error) {
 }
 
 // dropStaleAgentTypes deletes up to n discovered types (-1: all) last seen
-// before cutoff, the longest unseen first. One a policy pack is assigned to stays.
+// before cutoff, the longest unseen first. One with a policy pack or a session cap
+// stays.
 func dropStaleAgentTypes(tx *gorm.DB, n int, cutoff time.Time) (int, error) {
 	stale := func() *gorm.DB {
 		return tx.Where("status = ? AND last_seen_at < ?", AgentTypeStatusDiscovered, cutoff).
 			Where("id NOT IN (SELECT agent_type FROM agent_policy_assignments)").
-			Where("id NOT IN (SELECT agent_type FROM agent_policy_group_assignments)")
+			Where("id NOT IN (SELECT agent_type FROM agent_policy_group_assignments)").
+			Where("id NOT IN (SELECT scope_id FROM session_caps WHERE scope = ?)", SessionCapAgentType)
 	}
 	// The rows are locked before the DELETE looks at the assignments again: one
 	// made in the meantime (PolicyPackService.Assign locks the type) then
