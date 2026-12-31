@@ -320,12 +320,12 @@ If the client sends a W3C `traceparent`, its trace id is the turn and is never s
 
 #### Turns of Claude Code
 
-With its [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers) on, Claude Code names the prompt that each call belongs to. That prompt is then the turn, for its sub-agents too. These are the turns that [Coding sessions](./coding-agents.md#coding-sessions) shows.
+With its [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers) on, Claude Code names the prompt that each call belongs to. That prompt is then the turn, for its sub-agents too. A coding session shows the same turns, with the exceptions below, under **Turns** on its [Context cost](./coding-agent-context-cost.md#look-at-a-session) tab, if the context ledger is on.
 
 - **A turn is not always something a person typed.** Claude Code can start one itself, for example when a sub-agent in the background finishes.
 - **Compaction and side requests**, such as the one for a title, name no prompt. They belong to the turn that started last before them, or else to the turn of the first prompt.
 - **A turn can look very long.** A compaction joins the turn before it even if that ended long ago, so a turn can show a duration of a day.
-- **One turn more than in Coding sessions:** if a session starts with side requests and no prompt follows within `AGENT_TRACING_TURN_IDLE_TIMEOUT`, they keep a turn of their own. Until then this turn is `in_progress` and is not exported.
+- **One turn more than under Context cost:** if a session starts with side requests and no prompt follows within `AGENT_TRACING_TURN_IDLE_TIMEOUT`, they keep a turn of their own. Until then this turn is `in_progress` and is not exported.
 - **A side request that overlaps the next prompt** can appear one turn apart in the two views. The session's totals are the same.
 - **A resumed session** finds its earlier turns for 7 days, or for `AGENT_TRACING_METADATA_RETENTION_DAYS` if that is shorter.
 
@@ -453,7 +453,7 @@ A call's gateway decisions are child spans of it, shown as chips in the transcri
 | Decision | What it records |
 |---|---|
 | Attempt, fallback | Each provider attempt of an `/ai/` or failover call, and why the gateway moved to the next one |
-| Guardrail | A guardrail that found something: blocked (`denied`), quarantined, redacted or a tool definition removed (`modified`), or only logged or alerted (`allowed`). It names the guardrail and lists the detectors and where they matched, for example `injection.instruction_override in tool_result (search_kb); quarantine`, with one such part per action taken, strongest first. The matched text is never recorded. Compliance events hold the full finding and the judge's verdict. The event's **Compliance event** link opens them on the Compliance page's Filter Events tab (with `compliance:read`; otherwise the request id is shown to search for). A guardrail that finds nothing records nothing |
+| Guardrail | A guardrail that found something: blocked (`denied`), quarantined, redacted or a tool definition removed (`modified`), or only logged or alerted (`allowed`). It names the guardrail and lists the detectors and where they matched, for example `injection.instruction_override in tool_result (search_kb); quarantine`, with one such part per action taken, strongest first. The matched text is never recorded. Compliance events hold the full finding, the judge's verdict and the request id. The event's **Compliance event** link opens them on the Compliance page's Filter Events tab (with `compliance:read`; otherwise the request id is shown to search for). A guardrail that finds nothing records nothing |
 | Filter | A script filter that blocked the call, by name |
 | Budget, rate limit | A budget or [rate limit](rate-limiting.md) rule that refused the call, by name (rate limits: Microgateways) |
 
@@ -589,6 +589,7 @@ Calls that join a turn after it was exported are stored in AI Studio but not exp
 This happens when:
 
 - **a turn pauses for longer than the timeout**, for example during a long tool run or while the agent waits for a permission, and the client names its turns (Claude Code's prompt ID, Codex's turn ID or a client trace). The later calls join the turn that was already exported. With other clients they start a new turn, which is exported;
+- **a Claude Code sub-agent works on in the background** after the main agent has answered. The answer ends the turn, so the turn is exported, and the sub-agent's later calls join it. This happens with default settings;
 - **a call comes after the final answer**, such as Claude Code's `/compact`;
 - **a client uses a turn ID again.**
 

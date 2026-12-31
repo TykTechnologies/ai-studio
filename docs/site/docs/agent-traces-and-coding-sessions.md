@@ -12,7 +12,7 @@ AI Studio shows the work of coding agents on two pages of the **Agents** menu. *
 | Why did the agent do that? Which tool failed, and what happened next? | [Agent traces](./agent-tracing.md#reading-traces) |
 | Which provider attempt answered, and what did a guardrail or filter do? | Agent traces |
 | What did the prompt and the answer say? | Agent traces, if [content capture](./agent-tracing.md#content-capture) was on for the call |
-| What did an agent do that isn't a coding agent? | Agent traces |
+| What did an agent do that sends no session ID? | Agent traces |
 
 ## How they differ
 
@@ -42,7 +42,7 @@ You need both `analytics` read and `traces` read, and the Enterprise Edition wit
 - **Open coding session** at the top opens the session, or a list if there are several.
 - **Open coding session** in the details of a model call opens the session at that call. If the gateway tried several providers, it opens the last attempt.
 
-A trace has no link if none of its calls belong to a coding session. That is normal for agents that aren't coding agents.
+A trace has no link if none of its calls belong to a coding session. That is normal for calls without a session ID. Coding sessions lists every client that sends one, not only coding agents.
 
 You can share a link to a step: the address of a trace takes `?span=` with the step's ID, 16 lowercase hexadecimal digits. This also works in sessions with more than 5,000 steps. If it doesn't open the step, the page says why:
 
@@ -68,7 +68,7 @@ Some calls can't be linked:
 
 - **Calls from before the upgrade to 2.4** have no coding session, so their traces link to nothing.
 - **Calls through a Microgateway older than 2.4** can have a trace, but no coding session. Upgrade the Microgateway to get one for later calls.
-- **Calls whose usage records were deleted** because they reached the end of their retention. Older calls are linked through their proxy log, so those also lose the link when the log is deleted.
+- **Calls whose usage records were deleted** because they reached the end of their retention.
 
 ## Why the two can show different things
 
@@ -83,8 +83,8 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 | **OpenCode turns** | Coding sessions has none. In a trace, each trace ID that OpenCode sends is a turn, so there can be more turns than prompts: 2 prompts with one background sub-agent gave 4 |
 | **Codex sub-agents** | Coding sessions marks their calls as **Sub-agent**, in the turn of the user's prompt. The trace shows them under the main agent, in a turn of their own |
 | **Codex's name** | `codex` in Coding sessions, `codex_cli` in traces |
-| **GitHub Copilot** | Only Coding sessions reads its session ID (`X-Client-Session-Id`) |
-| **Claude Code turns** | The same in both, with [a few exceptions](./agent-tracing.md#turns-of-claude-code) |
+| **GitHub Copilot and Goose** | By default, only Coding sessions reads their own session IDs (`X-Client-Session-Id` and `Agent-Session-Id`) |
+| **Claude Code turns** | Nearly the same as **Turns** under [Context cost](./coding-agent-context-cost.md#look-at-a-session), with [a few exceptions](./agent-tracing.md#turns-of-claude-code). In the list of calls, compaction and side requests have no turn |
 
 ## Privacy
 
