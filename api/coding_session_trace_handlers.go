@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -115,10 +116,11 @@ func (a *API) traceExpired(at time.Time) bool {
 }
 
 // addCallTraces adds the trace of each call, or why it has none, when the
-// caller may read traces and tracing is on.
-func (a *API) addCallTraces(c *gin.Context, calls []CodingSessionCall) error {
+// caller may read traces and tracing is on. The list does not depend on it: if
+// the traces cannot be read, the calls go without.
+func (a *API) addCallTraces(c *gin.Context, calls []CodingSessionCall) {
 	if !a.agentTracing().Running() || !authz.Can(c, authz.Read("traces")) {
-		return nil
+		return
 	}
 	ids := make([]uint, len(calls))
 	for i, r := range calls {
@@ -126,7 +128,8 @@ func (a *API) addCallTraces(c *gin.Context, calls []CodingSessionCall) error {
 	}
 	traces, err := models.CallTraces(a.service.DB.WithContext(c.Request.Context()), traceScope(c), ids)
 	if err != nil {
-		return err
+		log.Error().Err(err).Msg("the traces of a coding session's calls could not be read")
+		return
 	}
 	for i := range calls {
 		r := &calls[i]
@@ -141,7 +144,6 @@ func (a *API) addCallTraces(c *gin.Context, calls []CodingSessionCall) error {
 			r.TraceMissingReason = TraceUnavailable
 		}
 	}
-	return nil
 }
 
 // @Summary List the agent traces of a coding-agent session (Enterprise)

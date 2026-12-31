@@ -274,10 +274,7 @@ func (a *API) listCodingSessionCalls(c *gin.Context) {
 			out[i].RequestID = r.RequestID
 		}
 	}
-	if err := a.addCallTraces(c, out); err != nil {
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to find the calls' traces")
-		return
-	}
+	a.addCallTraces(c, out)
 	c.JSON(http.StatusOK, CodingSessionCallList{Data: out, Meta: CodingSessionPageMeta{TotalCount: total, Page: page, PageSize: size}})
 }
 

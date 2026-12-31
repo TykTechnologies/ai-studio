@@ -261,6 +261,15 @@ func TestTraceLinks_TracingOffAndCommunity(t *testing.T) {
 	}
 }
 
+// The list of calls does not need the traces.
+func TestTraceLinks_CallsWithoutReadableTraces(t *testing.T) {
+	f := newTraceLinkFixture(t)
+	_, want := f.callList(f.only)
+	require.NoError(t, f.db.Exec("DROP TABLE agent_trace_spans").Error)
+	_, got := f.callList(f.both)
+	assert.JSONEq(t, want, got)
+}
+
 func TestTraceLinks_QueriesDoNotGrowWithTheCalls(t *testing.T) {
 	f := newTraceLinkFixture(t)
 	f.trace(1, 2, 3)
