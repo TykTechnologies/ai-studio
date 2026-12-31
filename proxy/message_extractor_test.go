@@ -108,9 +108,9 @@ func TestExtractMessages_OpenAISameAsWholeRequest(t *testing.T) {
 	}
 }
 
-// Only the spelling the vendor reads counts: a key in another letter case is
-// ignored, before or after the real one, so it can't hide the messages.
-func TestExtractMessages_OtherLetterCaseIsIgnored(t *testing.T) {
+// A key the extractors read, spelled in another letter case, is refused beside
+// the real one, before or after it, and alone.
+func TestExtractMessages_OtherLetterCaseIsRefused(t *testing.T) {
 	t.Parallel()
 	p := New(nil, nil, &Config{})
 	const (
@@ -118,59 +118,79 @@ func TestExtractMessages_OtherLetterCaseIsIgnored(t *testing.T) {
 		turn   = `{"role":"user","parts":[{"text":"hi"}]}`
 		google = `"contents":[` + turn + `]`
 	)
-	hi, sys := []string{"human: hi"}, []string{"system: sys", "human: hi"}
-	// both puts the variant after and before the real member.
-	both := func(real, variant string) []string { return []string{real + "," + variant, variant + "," + real} }
-	type shape struct {
-		format, around string // around has %s where the members go
-		members        []string
-		want           []string
-	}
-	var shapes []shape
-	add := func(want []string, around, real string, variants []string, formats ...string) {
+	var bodies [][2]string // format, body
+	// add puts each variant after, before and instead of the real member, where
+	// around has %s.
+	add := func(around, real string, variants []string, formats ...string) {
 		for _, f := range formats {
+			_, err := p.messageExtractorRegistry.Extract(f, nil, []byte(strings.Replace(around, "%s", real, 1)))
+			require.NoError(t, err, "%s %s", f, around)
 			for _, v := range variants {
-				shapes = append(shapes, shape{f, around, both(real, v), want})
+				for _, members := range []string{real + "," + v, v + "," + real, v} {
+					bodies = append(bodies, [2]string{f, strings.Replace(around, "%s", members, 1)})
+				}
 			}
 		}
 	}
-	add(hi, `{%s}`, `"messages":[`+msg+`]`, []string{`"Messages":[]`, `"MESSAGES":null`, `"me\u017f\u017fages":[]`, `"mESSAGES":"x"`,
-		`"Messages":[{"role":"user","content":"other"}]`}, "openai", "anthropic")
-	add(hi, `{"messages":[{"role":"user",%s}]}`, `"content":"hi"`, []string{`"Content":""`, `"CONTENT":null`, `"cOntent":7`}, "openai", "anthropic")
-	add(hi, `{"messages":[{"content":"hi",%s}]}`, `"role":"user"`, []string{`"Role":"assistant"`, `"ROLE":7`}, "openai", "anthropic")
-	add(hi, `{"messages":[{"role":"user","content":[{"type":"text",%s}]}]}`, `"text":"hi"`, []string{`"Text":""`, `"TEXT":7`}, "openai", "anthropic")
-	add(hi, `{"messages":[{"role":"user","content":[{"text":"hi",%s}]}]}`, `"type":"text"`, []string{`"Type":"image_url"`, `"TYPE":7`}, "openai", "anthropic")
-	add(sys, `{%s,`+chatHi+`}`, `"system":"sys"`, []string{`"System":""`, `"SYSTEM":null`}, "anthropic")
-	add(hi, `{%s}`, google, []string{`"Contents":[]`, `"CONTENTS":null`, `"cOntents":"x"`}, "google_ai", "vertex")
-	add(hi, `{"contents":[{"role":"user",%s}]}`, `"parts":[{"text":"hi"}]`, []string{`"Parts":[]`, `"PARTS":null`}, "google_ai", "vertex")
-	add(hi, `{"contents":[{"parts":[{"text":"hi"}],%s}]}`, `"role":"user"`, []string{`"Role":"model"`, `"ROLE":7`}, "google_ai", "vertex")
-	add(hi, `{"contents":[{"role":"user","parts":[{%s}]}]}`, `"text":"hi"`, []string{`"Text":""`, `"TEXT":7`}, "google_ai", "vertex")
-	add(sys, `{%s,`+google+`}`, `"systemInstruction":{"parts":[{"text":"sys"}]}`, []string{`"SystemInstruction":{}`, `"systeminstruction":null`}, "google_ai", "vertex")
-	add(sys, `{"systemInstruction":{%s},`+google+`}`, `"parts":[{"text":"sys"}]`, []string{`"Parts":[]`, `"PARTS":null`}, "google_ai", "vertex")
-	add(sys, `{"systemInstruction":{"parts":[{%s}]},`+google+`}`, `"text":"sys"`, []string{`"Text":""`}, "google_ai", "vertex")
+	add(`{%s}`, `"messages":[`+msg+`]`, []string{`"Messages":[]`, `"MESSAGES":null`, `"me\u017f\u017fages":[]`, `"mESSAGES":"x"`,
+		`"Messages":[{"role":"user","content":"other"}]`}, "openai", "ollama", "anthropic")
+	add(`{"messages":[{"role":"user",%s}]}`, `"content":"hi"`, []string{`"Content":""`, `"CONTENT":null`, `"cOntent":7`}, "openai", "ollama", "anthropic")
+	add(`{"messages":[{"content":"hi",%s}]}`, `"role":"user"`, []string{`"Role":"assistant"`, `"ROLE":7`}, "openai", "ollama", "anthropic")
+	add(`{"messages":[{"role":"user","content":[{"type":"text",%s}]}]}`, `"text":"hi"`, []string{`"Text":""`, `"TEXT":7`}, "openai", "ollama", "anthropic")
+	add(`{"messages":[{"role":"user","content":[{"text":"hi",%s}]}]}`, `"type":"text"`, []string{`"Type":"image_url"`, `"TYPE":7`}, "openai", "ollama", "anthropic")
+	add(`{%s,`+chatHi+`}`, `"system":"sys"`, []string{`"System":""`, `"SYSTEM":null`}, "anthropic")
+	add(`{%s}`, google, []string{`"Contents":[]`, `"CONTENTS":null`, `"cOntents":"x"`}, "google_ai", "vertex")
+	add(`{"contents":[{"role":"user",%s}]}`, `"parts":[{"text":"hi"}]`, []string{`"Parts":[]`, `"PARTS":null`}, "google_ai", "vertex")
+	add(`{"contents":[{"parts":[{"text":"hi"}],%s}]}`, `"role":"user"`, []string{`"Role":"model"`, `"ROLE":7`}, "google_ai", "vertex")
+	add(`{"contents":[{"role":"user","parts":[{%s}]}]}`, `"text":"hi"`, []string{`"Text":""`, `"TEXT":7`}, "google_ai", "vertex")
+	add(`{%s,`+google+`}`, `"systemInstruction":{"parts":[{"text":"sys"}]}`, []string{`"SystemInstruction":{}`, `"systeminstruction":null`}, "google_ai", "vertex")
+	add(`{"systemInstruction":{%s},`+google+`}`, `"parts":[{"text":"sys"}]`, []string{`"Parts":[]`, `"PARTS":null`}, "google_ai", "vertex")
+	add(`{"systemInstruction":{"parts":[{%s}]},`+google+`}`, `"text":"sys"`, []string{`"Text":""`}, "google_ai", "vertex")
 	// The single-object form is decoded by other types.
-	add(hi, `{"contents":{"role":"user",%s}}`, `"parts":{"text":"hi"}`, []string{`"Parts":[]`}, "google_ai", "vertex")
-	add(hi, `{"contents":{"parts":{%s}}}`, `"text":"hi"`, []string{`"Text":""`}, "google_ai", "vertex")
-	for _, s := range shapes {
-		for _, members := range s.members {
-			body := strings.Replace(s.around, "%s", members, 1)
-			got, err := p.messageExtractorRegistry.Extract(s.format, nil, []byte(body))
-			if assert.NoError(t, err, "%s %s", s.format, body) {
-				assert.Equal(t, s.want, extractedText(got), "%s %s", s.format, body)
-			}
-		}
+	add(`{"contents":{"role":"user",%s}}`, `"parts":{"text":"hi"}`, []string{`"Parts":[]`}, "google_ai", "vertex")
+	add(`{"contents":{"parts":{%s}}}`, `"text":"hi"`, []string{`"Text":""`}, "google_ai", "vertex")
+	for _, b := range bodies {
+		_, err := p.messageExtractorRegistry.Extract(b[0], nil, []byte(b[1]))
+		assert.ErrorIs(t, err, errUnreadableMessages, "%s %s", b[0], b[1])
 	}
+}
 
-	// With no other spelling there are no messages, to the vendor either.
-	for format, body := range map[string]string{
-		"openai":    `{"Messages":[` + msg + `]}`,
-		"anthropic": `{"Messages":[` + msg + `],"System":"sys"}`,
-		"google_ai": `{"Contents":[` + turn + `]}`,
-		"vertex":    `{"Contents":[` + turn + `]}`,
+// Only the keys the extractors read are held to a spelling. Tool arguments,
+// schemas and metadata are the client's own, and may use any name.
+func TestExtractMessages_FreeFormKeysMayUseAnyLetterCase(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	const (
+		free   = `{"Messages":[],"Role":"x","Content":"x","Contents":[],"Parts":[],"System":"x","Type":"x","Text":"x","SystemInstruction":{}}`
+		schema = `{"type":"object","properties":` + free + `}`
+	)
+	for _, tc := range []struct {
+		name, format, body string
+		want               []string
+	}{
+		{"openai", "openai", `{"metadata":` + free + `,"tools":[{"type":"function","function":{"name":"f","parameters":` + schema + `}}],` +
+			`"response_format":{"type":"json_schema","json_schema":` + schema + `},"messages":[{"role":"user","content":"hi"},` +
+			`{"role":"assistant","content":[{"type":"file","file":` + free + `}],"tool_calls":[{"function":{"name":"f","arguments":` + free + `}}]}]}`,
+			[]string{"human: hi", "ai: "}},
+		{"ollama", "ollama", `{"options":` + free + `,"format":` + schema + `,"messages":[{"role":"user","content":"hi"},` +
+			`{"role":"assistant","content":"","tool_calls":[{"function":{"name":"f","arguments":` + free + `}}]}]}`,
+			[]string{"human: hi", "ai: "}},
+		{"anthropic", "anthropic", `{"metadata":` + free + `,"tools":[{"name":"f","input_schema":` + schema + `}],"messages":[{"role":"user","content":"hi"},` +
+			`{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"f","input":` + free + `}]}]}`,
+			[]string{"human: hi", "ai: "}},
+		{"google", "google_ai", `{"labels":` + free + `,"tools":[{"functionDeclarations":[{"name":"f","parameters":` + schema + `}]}],` +
+			`"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"functionCall":{"name":"f","args":` + free + `}}]},` +
+			`{"role":"user","parts":[{"functionResponse":{"name":"f","response":` + free + `}}]}]}`,
+			[]string{"human: hi", "ai: ", "human: "}},
+		// Another name of the field, not another letter case of it.
+		{"google system_instruction", "google_ai", `{"system_instruction":{"parts":[{"text":"sys"}]},"contents":[{"parts":[{"text":"hi"}]}]}`,
+			[]string{"human: hi"}},
 	} {
-		got, err := p.messageExtractorRegistry.Extract(format, nil, []byte(body))
-		require.NoError(t, err, format)
-		assert.Empty(t, got, format)
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := p.messageExtractorRegistry.Extract(tc.format, nil, []byte(tc.body))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, extractedText(got))
+		})
 	}
 }
 
@@ -188,13 +208,12 @@ var unreadableChats = []struct{ name, format, body string }{
 	{"a part has no type", "openai", `{"messages":[{"role":"user","content":[{"text":"SECRET"}]}]}`},
 	{"a part's text is an object", "openai", `{"messages":[{"role":"user","content":[{"type":"text","text":{"value":"SECRET"}}]}]}`},
 	{"ollama", "ollama", `{"messages":[{"role":"user","content":["SECRET"]}]}`},
-	// Ollama reads any spelling, so which one it takes is not left to a guess.
-	{"ollama, Messages after", "ollama", `{` + chatHi + `,"Messages":[]}`},
-	{"ollama, Messages before", "ollama", `{"Messages":null,` + chatHi + `}`},
-	{"ollama, Messages alone", "ollama", `{"Messages":[{"role":"user","content":"SECRET"}]}`},
-	{"ollama, Content after", "ollama", `{"messages":[{"role":"user","content":"SECRET","Content":null}]}`},
-	{"ollama, Content before", "ollama", `{"messages":[{"role":"user","Content":"","content":"SECRET"}]}`},
-	{"ollama, Role", "ollama", `{"messages":[{"role":"user","Role":"system","content":"SECRET"}]}`},
+	{"Messages after", "openai", `{` + chatHi + `,"Messages":[]}`},
+	{"Messages before", "openai", `{"Messages":null,` + chatHi + `}`},
+	{"Messages alone", "openai", `{"Messages":[{"role":"user","content":"SECRET"}]}`},
+	{"Content beside content", "ollama", `{"messages":[{"role":"user","content":"SECRET","Content":null}]}`},
+	{"Text beside text", "anthropic", `{"messages":[{"role":"user","content":[{"type":"text","text":"SECRET","Text":""}]}]}`},
+	{"Contents alone", "google_ai", `{"Contents":[{"parts":[{"text":"SECRET"}]}]}`},
 	{"anthropic messages", "anthropic", `{"messages":"SECRET"}`},
 	{"anthropic role", "anthropic", `{"messages":[{"role":["user"],"content":"SECRET"}]}`},
 	{"anthropic content", "anthropic", `{"messages":[{"role":"user","content":{"type":"text","text":"SECRET"}}]}`},
@@ -232,11 +251,18 @@ func TestRequestFilters_UnreadableMessagesPassLogOnly(t *testing.T) {
 		primary.Failover = models.LLMFailover{}
 	})
 	h.setFilters(logOnly(redactGuardrail(guardrails.ScopeAllUser)))
-	const body = `{"model":"gpt-4o","messages":[{"role":"user","content":{"type":"text","text":"hi"}}]}`
-	resp, out := h.post("/llm/rest/primary/v1/chat/completions", body)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
-	require.Len(t, h.primaryVendor.calls(), 1)
-	h.logged(notChecked)
+	for i, body := range []string{
+		`{"model":"gpt-4o","messages":[{"role":"user","content":{"type":"text","text":"hi"}}]}`,
+		`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}],"Messages":[]}`,
+	} {
+		h.setFilters(logOnly(redactGuardrail(guardrails.ScopeAllUser))) // forgets earlier events
+		resp, out := h.post("/llm/rest/primary/v1/chat/completions", body)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
+		calls := h.primaryVendor.calls()
+		require.Len(t, calls, i+1)
+		assert.Equal(t, body, string(calls[i].Body))
+		h.logged(notChecked)
+	}
 }
 
 // notChats are the bodies that carry no messages. They reach the filters

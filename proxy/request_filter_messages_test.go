@@ -48,9 +48,6 @@ func TestScriptFilters_SeeMessagesBesideOddFields(t *testing.T) {
 		"reasoning_effort": `{"model":"gpt-4o","reasoning_effort":50,` + msgs + `}`,
 		"max_tokens":       `{"model":"gpt-4o","max_tokens":"100",` + msgs + `}`,
 		"user":             `{"model":"gpt-4o","user":42,` + msgs + `}`,
-		"Messages after":   `{"model":"gpt-4o",` + msgs + `,"Messages":[]}`,
-		"Messages before":  `{"model":"gpt-4o","Messages":[],` + msgs + `}`,
-		"Content after":    `{"model":"gpt-4o","messages":[{"role":"user","content":"my SECRET is here","Content":""}]}`,
 		"tool call arguments": `{"model":"gpt-4o","messages":[{"role":"user","content":"my SECRET is here"},` +
 			`{"role":"assistant","content":null,"tool_calls":[{"id":"a","type":"function","function":{"name":"x","arguments":{"a":1}}}]}]}`,
 	}
@@ -73,6 +70,23 @@ func TestScriptFilters_SeeMessagesBesideOddFields(t *testing.T) {
 			assert.NotContains(t, sent, "SECRET", "%s %s", path, name)
 		}
 	}
+}
+
+// A key in another letter case can't hide the messages from a script: the
+// request is refused, also when that key is the only one.
+func TestScriptFilters_OtherLetterCaseIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAI, serveStatus(500), func(primary, _ *models.LLM) {
+		primary.Failover = models.LLMFailover{}
+		primary.Filters = []*models.Filter{blockSecretInMessages()}
+	})
+	const msgs = `[{"role":"user","content":"my SECRET is here"}]`
+	for _, members := range []string{`"messages":` + msgs + `,"Messages":[]`, `"Messages":[],"messages":` + msgs, `"Messages":` + msgs} {
+		resp, out := h.post("/llm/call/primary/v1/chat/completions", `{"model":"gpt-4o",`+members+`}`)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, members)
+		assert.Contains(t, string(out), "could not be read for screening", members)
+	}
+	assert.Empty(t, h.primaryVendor.calls())
 }
 
 // Requests without messages reach a script with an empty list and pass.
