@@ -60,15 +60,18 @@ func TestBudgetUsageTracker_AfterPurge(t *testing.T) {
 		require.NoError(t, s.Seal(ctx, day, retention.Settled{ThroughID: last}))
 	}
 	require.NoError(t, db.Exec("UPDATE usage_daily_state SET sealed_at = ?", now.Add(-time.Hour)).Error)
+	var expired int64
+	require.NoError(t, db.Model(&models.LLMChatRecord{}).Where("time_stamp < ?", models.UTCDay(now).AddDate(0, 0, -limits.Minimum)).Count(&expired).Error)
+	require.Positive(t, expired)
 	purge := func(rows int64) {
 		t.Helper()
 		runs, err := s.Purge(ctx, func() bool { return true })
 		require.NoError(t, err)
 		require.Len(t, runs, 1)
 		require.Empty(t, runs[0].Error)
-		require.GreaterOrEqual(t, runs[0].RowsRemoved, rows)
+		require.Equal(t, rows, runs[0].RowsRemoved)
 	}
-	purge(20)
+	purge(expired)
 	same := func() {
 		t.Helper()
 		assert.Equal(t, before, usage(running))

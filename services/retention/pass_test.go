@@ -834,6 +834,29 @@ func TestPurge_SameProblem_Postgres(t *testing.T) {
 	})
 }
 
+// A run that removed something has its own row, also when it fails like the one
+// before it, which removed nothing.
+func TestPurge_SameProblemAfterRemoving_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		wrong := ago(60)
+		old(t, db, wrong, 4)
+		seal(t, s, wrong)
+		sealedAgo(t, db, time.Hour)
+		require.NoError(t, db.Exec("UPDATE usage_daily_state SET records = 5").Error)
+		nothing := result{chats, models.RetentionBatch, 0, models.RetentionFailed}
+		first := purge(t, s)
+		require.Equal(t, []result{nothing}, results(first))
+
+		old(t, db, ago(55), 3)
+		second := purge(t, s)
+		require.Equal(t, []result{{chats, models.RetentionBatch, 3, models.RetentionFailed}}, results(second))
+		assert.Equal(t, first[0].Error, second[0].Error)
+		assert.NotEqual(t, first[0].ID, second[0].ID)
+		assert.Equal(t, []result{nothing, results(second)[0]}, storedRuns(t, db))
+	})
+}
+
 func TestProblem(t *testing.T) {
 	assert.Equal(t, problem("2026-01-02 needs a repair: 5 were summed"), problem("2026-01-02 needs a repair: 17 were summed"))
 	assert.NotEqual(t, problem("2026-01-02 needs a repair"), problem("2026-01-03 needs a repair"))

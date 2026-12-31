@@ -77,7 +77,9 @@ func (s *Service) runPass(ctx context.Context, leads func() bool, trail func() a
 	runs, err := s.Purge(ctx, leads)
 	ctx, stopped := context.WithoutCancel(ctx), ctx.Err() != nil
 	for _, run := range runs {
-		if run.Outcome != models.RetentionInterrupted { // whose process is gone, with its metrics
+		if run.Outcome == models.RetentionInterrupted { // it isn't known how long it took
+			metrics.RecordRetentionRows(ctx, string(run.Dataset), run.Method, run.RowsRemoved)
+		} else {
 			metrics.RecordRetentionRun(ctx, string(run.Dataset), run.Method, run.Outcome, run.RowsRemoved, float64(run.DurationMS)/1000)
 		}
 		if run.Outcome == models.RetentionFailed {
@@ -134,7 +136,7 @@ func auditRun(ctx context.Context, trail func() audit.Service, run Run) {
 		rec.Diff = models.RawJSON(b)
 	}
 	if err := svc.Record(ctx, rec); err != nil {
-		logger.Debugf("Retention: the audit record of run %s was dropped: %v", id, err)
+		logger.Warnf("Retention: the audit record of run %s was dropped: %v", id, err)
 	}
 }
 

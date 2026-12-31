@@ -296,6 +296,26 @@ func TestPurge_EndedMeanwhile_Postgres(t *testing.T) {
 	})
 }
 
+// It removes one more batch instead: that is in the run that is returned.
+func TestPurge_RemovesMeanwhile_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		keep(db, chats, nil)
+		require.NoError(t, db.Create(&models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, Outcome: models.RetentionRunning}).Error)
+		pool, err := db.DB()
+		require.NoError(t, err)
+		looked := false
+		require.NoError(t, db.Callback().Query().After("*").Register("test:removes", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*[]models.RetentionRun); ok && !looked {
+				looked = true
+				_, err := pool.Exec("UPDATE retention_runs SET rows_removed = 7")
+				assert.NoError(t, err)
+			}
+		}))
+		assert.Equal(t, []result{{logs, models.RetentionBatch, 7, models.RetentionInterrupted}}, results(purge(t, s)))
+	})
+}
+
 // The run of a crash is closed by then, so it is returned also when nothing may be
 // deleted: it would never get its audit record.
 func TestPurge_InterruptedThenHeld(t *testing.T) {
@@ -461,10 +481,10 @@ func TestPurge_Metrics(t *testing.T) {
 	for range 3 {
 		storeEvent(t, db, logs, ago(50), ago(50))
 	}
-	// Already counted by the process that crashed.
+	// Of a process that crashed before it counted them.
 	require.NoError(t, db.Create(&models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, RowsRemoved: 100, Outcome: models.RetentionRunning}).Error)
 	pass()
-	assert.Equal(t, "3", metric(removed))
+	assert.Equal(t, "103", metric(removed))
 	assert.Equal(t, "1", metric(took))
 	pass()
 	assert.Equal(t, "1", metric(took), "nothing was due")
@@ -568,9 +588,10 @@ func TestPurge_ConsumersUnaffected_Postgres(t *testing.T) {
 		before := roll(running)
 		require.Greater(t, len(before), 5*30)
 
-		assert.Len(t, purge(t, s), 2)
-		assert.Less(t, count(t, db, &models.LLMChatRecord{}), int64(40))
-		assert.Less(t, count(t, db, &models.ProxyLog{}), int64(40))
+		var due int64
+		require.NoError(t, db.Model(&models.ProxyLog{}).Where("time_stamp < ?", ago(36)).Count(&due).Error)
+		require.Positive(t, due)
+		assert.Equal(t, []result{{logs, models.RetentionBatch, due, models.RetentionDone}, {chats, models.RetentionBatch, due, models.RetentionDone}}, results(purge(t, s)))
 		assert.Equal(t, before, roll(running))
 		for _, table := range []string{"spend_rollup_hours", "spend_anomaly_state", "performance_rollup_hours", "performance_router_hours", "performance_rollup_state"} {
 			require.NoError(t, db.Exec("DELETE FROM "+table).Error)

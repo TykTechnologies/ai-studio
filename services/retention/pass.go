@@ -110,7 +110,14 @@ func (s *Service) interrupted(ctx context.Context) ([]Run, error) {
 		if closed.Error != nil {
 			return runs, closed.Error
 		}
-		if closed.RowsAffected > 0 && r.RowsRemoved > 0 {
+		if closed.RowsAffected == 0 {
+			continue
+		}
+		// Again, as that leader can have removed more since the first look.
+		if err := db.First(&r, r.ID).Error; err != nil {
+			return runs, err
+		}
+		if r.RowsRemoved > 0 {
 			runs = append(runs, Run{RetentionRun: r})
 		}
 	}

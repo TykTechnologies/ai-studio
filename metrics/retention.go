@@ -28,14 +28,22 @@ func initRetention(meter failSoftMeter) {
 	)
 }
 
+// RecordRetentionRows counts the rows that a run removed.
+func RecordRetentionRows(ctx context.Context, dataset, method string, rows int64) {
+	if !initialized.Load() {
+		return
+	}
+	retentionRowsRemoved.Add(ctx, rows, otelmetric.WithAttributes(attribute.String("dataset", dataset), attribute.String("method", method)))
+}
+
 // RecordRetentionRun records a run on dataset, whatever its outcome.
 func RecordRetentionRun(ctx context.Context, dataset, method, outcome string, rows int64, seconds float64) {
 	if !initialized.Load() {
 		return
 	}
-	of := []attribute.KeyValue{attribute.String("dataset", dataset), attribute.String("method", method)}
-	retentionRowsRemoved.Add(ctx, rows, otelmetric.WithAttributes(of...))
-	retentionRunSeconds.Record(ctx, seconds, otelmetric.WithAttributes(append(of, attribute.String("outcome", outcome))...))
+	RecordRetentionRows(ctx, dataset, method, rows)
+	retentionRunSeconds.Record(ctx, seconds, otelmetric.WithAttributes(
+		attribute.String("dataset", dataset), attribute.String("method", method), attribute.String("outcome", outcome)))
 }
 
 // RecordRetentionFailure counts a failed run on dataset.
