@@ -5,7 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import testTheme from "../../utils/testTheme";
 import { SessionDetailProvider, useSessionDetail } from "./SessionDetailContext";
 import TimelineView from "./TimelineView";
-import { buildLanes, buildTimelineRows, currentTurn, findGaps, openingView, packRows, panView, turnRules, turnWindows, visibleTimelineRows, zoomView } from "./timelineModel";
+import { buildLanes, buildTimelineRows, currentTurn, findGaps, openingView, packRows, panView, timelineRowOf, turnRules, turnWindows, viewForTurn, viewShowing, visibleTimelineRows, zoomView } from "./timelineModel";
 
 const T0 = Date.parse("2026-10-20T10:00:00Z");
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -57,6 +57,52 @@ const viewOf = () => {
   const v = screen.getByTestId("timeline-view");
   return { from: Number(v.getAttribute("data-view-from")), to: Number(v.getAttribute("data-view-to")) };
 };
+
+describe("bringing the selected step into view", () => {
+  // 60 one-second turns, 10 s apart: the timeline opens zoomed to the first.
+  const many = Array.from({ length: 60 }, (_, i) => ({
+    ...llm1,
+    span_id: (i + 1).toString(16).padStart(16, "0"),
+    trace_id: i.toString(16).padStart(32, "0"),
+    start_time: at(i * 10),
+    end_time: at(i * 10 + 1),
+  }));
+  const d = { ...detail, session: { ...detail.session, last_activity_at: at(591) } };
+
+  it("pans to a step outside the view, and leaves the view alone afterwards", () => {
+    renderTimeline(many, d);
+    expect(screen.getAllByTestId("timeline-bar")).toHaveLength(1);
+    act(() => ctx.dispatch({ type: "select", id: many[40].span_id }));
+    expect(bar(many[40].span_id)).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Next turn" }));
+    expect(bar(many[41].span_id)).toBeInTheDocument();
+    expect(bar(many[40].span_id)).toBeUndefined();
+  });
+
+  it("scrolls the rows to a step below the fold", () => {
+    const one = many.map((s) => ({ ...s, trace_id: A }));
+    renderTimeline(one, d);
+    expect(bar(one[59].span_id)).toBeUndefined();
+    act(() => ctx.dispatch({ type: "select", id: one[59].span_id }));
+    expect(bar(one[59].span_id)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps a view that shows the step, and opens its turn from an overview", () => {
+    const windows = turnWindows(many);
+    const bounds = { from: T0, to: T0 + 591_000 };
+    const view = { from: T0 + 95_000, to: T0 + 115_000 };
+    expect(viewShowing(view, many[10], windows, bounds)).toBe(view);
+    expect(viewShowing(bounds, many[10], windows, bounds)).toEqual(viewForTurn(windows[10], bounds));
+  });
+
+  it("finds the row of a bar and of a tick on it", () => {
+    const rows = buildTimelineRows(spans, agents);
+    const row = rows.findIndex((r) => r.type === "row" && r.spans[0].span_id === llm2.span_id);
+    expect(timelineRowOf(rows, llm2.span_id)).toBe(row);
+    expect(timelineRowOf(rows, deny.span_id)).toBe(row);
+    expect(timelineRowOf(rows, "ffffffffffffffff")).toBe(-1);
+  });
+});
 
 describe("timeline model", () => {
   it("assigns lanes: root first, sub-agents indented under their parent, inferred labelled", () => {

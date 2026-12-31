@@ -268,6 +268,35 @@ describe("TranscriptView", () => {
     expect(feed.scrollTop).toBe(0);
   });
 
+  it("scrolls to the step a link opened the session at, once its spans load", () => {
+    const at = (sec) => new Date(Date.parse(spans[0].start_time) + sec * 1000).toISOString();
+    const many = Array.from({ length: 200 }, (_, i) => ({ ...spans[0], parts: [], span_id: (i + 1).toString(16).padStart(16, "0"), start_time: at(i), end_time: at(i) }));
+    const last = many[199].span_id;
+    const scrollTo = jest.fn();
+    const before = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = scrollTo;
+    // jsdom lays nothing out: give the feed room to scroll.
+    const height = jest.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1_000_000);
+    const page = (list) => (
+      <MemoryRouter>
+        <ThemeProvider theme={testTheme}>
+          <SessionDetailProvider detail={detail()} spans={list} resources={[]} initialState={{ selectedId: last, drawerSpanId: last }}>
+            <TranscriptView height={600} />
+          </SessionDetailProvider>
+        </ThemeProvider>
+      </MemoryRouter>
+    );
+    try {
+      const { rerender } = render(page([]));
+      expect(scrollTo).not.toHaveBeenCalled();
+      rerender(page(many));
+      expect(Math.max(...scrollTo.mock.calls.map(([to]) => to.top))).toBeGreaterThan(150 * 96);
+    } finally {
+      height.mockRestore();
+      Element.prototype.scrollTo = before;
+    }
+  });
+
   it("does not call an inferred sub-agent declared", () => {
     const d = detail();
     d.agents = d.agents.map((a) => (a.id === "agent-sub" ? { ...a, declared: false } : a));

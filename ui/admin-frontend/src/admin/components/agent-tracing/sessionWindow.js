@@ -77,6 +77,19 @@ export const turnAt = (turns, t) => {
 };
 
 /**
+ * The window that holds a step starting at t: the turns around it. A step
+ * later than its turn's recorded end is still in, and where the window has
+ * more spans than are loaded, it starts at the step.
+ */
+export const windowForStep = (turns, t) => {
+  const around = windowAround(turns, turnAt(turns, t));
+  if (!around) return null;
+  const range = { from: Math.min(around.from, t), to: Math.max(around.to, t + 1) };
+  const spans = turns.filter((x) => x.from < range.to && x.to >= range.from).reduce((n, x) => n + x.spans, 0);
+  return spans > WINDOW_MAX_SPANS ? { ...range, from: t } : range;
+};
+
+/**
  * Where a large session opens: around its first turn with a problem, else
  * on its latest turns, the two places a diagnosis starts.
  */

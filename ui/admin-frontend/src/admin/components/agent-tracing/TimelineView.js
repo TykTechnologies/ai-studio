@@ -5,7 +5,7 @@ import { useTheme } from "@mui/material/styles";
 import Unverified from "../common/Unverified";
 import { useSessionDetail } from "./SessionDetailContext";
 import { KIND_LABELS, durationMs, isProblem, sessionBounds, spanTimes } from "./spanModel";
-import { ZOOM_OPEN_TURNS, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, turnRules, turnWindows, viewForSpan, viewForTurn, visibleTimelineRows, zoomView } from "./timelineModel";
+import { ZOOM_OPEN_TURNS, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, timelineRowOf, turnRules, turnWindows, viewForSpan, viewForTurn, viewShowing, visibleTimelineRows, zoomView } from "./timelineModel";
 import { formatDuration, formatTokens } from "./sessionFilters";
 import useWindowDrag from "./useWindowDrag";
 
@@ -87,6 +87,16 @@ const TimelineView = ({ height = 520 }) => {
   const windows = useMemo(() => turnWindows(spans), [spans]);
   const opening = useMemo(() => openingView(spans, bounds, windows), [spans, bounds, windows]);
   useEffect(() => setView(opening), [opening]);
+  // A step selected here or in another view is brought into view, once per
+  // selection (and again when spans load), so panning away from it works.
+  const [follow, setFollow] = useState(null);
+  const followed = useRef(null);
+  useEffect(() => {
+    const selected = selectedId && index.byId.get(selectedId)?.span;
+    if (!selected) return;
+    setView((v) => viewShowing(v, selected, windows, bounds));
+    setFollow({ id: selectedId });
+  }, [selectedId, index, windows, bounds, opening]);
   // Share the visible window so the strip can show where the view is.
   useEffect(() => {
     dispatch({ type: "viewport", viewport: { from: view.from, to: view.to } });
@@ -108,6 +118,12 @@ const TimelineView = ({ height = 520 }) => {
   useEffect(() => {
     list.current?.resetAfterIndex(0);
   }, [shown]);
+  useEffect(() => {
+    if (!follow || followed.current === follow) return;
+    followed.current = follow;
+    const i = timelineRowOf(shown, follow.id);
+    if (i >= 0) list.current?.scrollToItem(i, "smart");
+  }, [follow, shown]);
 
   const span = view.to - view.from || 1;
   const total = bounds.to - bounds.from || 1;

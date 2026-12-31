@@ -6,6 +6,8 @@ import {
   turnAt,
   turnsOf,
   windowAround,
+  windowForStep,
+  WINDOW_MAX_SPANS,
   WINDOWED_SPANS,
 } from "./sessionWindow";
 
@@ -45,6 +47,27 @@ describe("turnsOf", () => {
     expect(turns[1].to).toBe(T0 + 120_000);
     expect(turns[1].problem).toBe(true);
     expect(turns[2].to).toBe(T0 + 600_000);
+  });
+});
+
+describe("windowForStep", () => {
+  it("opens on the whole turns around the step", () => {
+    const turns = turnsOf(detailOf(ten()));
+    expect(windowForStep(turns, T0 + 5 * 60_000 + 3_000)).toEqual(windowAround(turns, 5));
+  });
+
+  it("reaches a step that starts after its turn's recorded end", () => {
+    const turns = turnsOf(detailOf([trace(0)]));
+    expect(windowForStep(turns, T0 + 20_000)).toEqual({ from: T0, to: T0 + 20_001 });
+  });
+
+  it("starts at the step in a turn with more spans than are loaded", () => {
+    const turns = turnsOf(detailOf([trace(0, { totals: { span_count: WINDOW_MAX_SPANS + 1 } })]));
+    expect(windowForStep(turns, T0 + 9_000)).toEqual({ from: T0 + 9_000, to: T0 + 10_001 });
+  });
+
+  it("has no window without turns", () => {
+    expect(windowForStep([], T0)).toBeNull();
   });
 });
 
