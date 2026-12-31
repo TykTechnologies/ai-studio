@@ -2,6 +2,7 @@ package segments
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -55,6 +56,26 @@ func (d *Doc) Raw(ptr string) []byte {
 		return nil
 	}
 	return d.body[n.start:n.end]
+}
+
+// PathBytes is the total length of the JSON Pointers of the body's strings
+// (Segment.Path).
+func (d *Doc) PathBytes() int { return d.root.pathBytes(0) }
+
+func (n *node) pathBytes(path int) (sum int) {
+	switch n.kind {
+	case nodeString:
+		return path
+	case nodeObject:
+		for i, k := range n.keys {
+			sum += n.vals[i].pathBytes(path + 1 + len(k))
+		}
+	case nodeArray:
+		for i, v := range n.vals {
+			sum += v.pathBytes(path + 1 + len(strconv.Itoa(i)))
+		}
+	}
+	return sum
 }
 
 // Units is ExtractUnitsWith on the Doc's body.

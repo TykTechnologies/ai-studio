@@ -464,8 +464,7 @@ func FuzzScriptMessages(f *testing.F) {
 	})
 }
 
-// A client can send a message in very many small parts: the time must grow with
-// the size of the request, not with its square.
+// One message of many text parts, read and changed.
 func BenchmarkScriptMessages_ManyParts(b *testing.B) {
 	p := New(nil, nil, &Config{})
 	for _, parts := range []int{40_000, 160_000} {

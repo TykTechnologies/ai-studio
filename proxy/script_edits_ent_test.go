@@ -370,3 +370,23 @@ output := {block: false, messages: msgs}`
 		})
 	}
 }
+
+// A request over maxPathBytes is refused for script filters, like one that
+// repeats a key. A log-only filter lets it through.
+func TestScriptFilters_MaxPathBytes(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":"a"}],"x":{"` + strings.Repeat("x", 100_000) + `":{` + members(1000) + `}}}`)
+	filter := scriptFilter("f", `output := {block: false}`)
+	llm := &models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{filter}}
+	run := func() ([]byte, error) {
+		r := httptest.NewRequest("POST", "/llm/rest/primary/v1/chat/completions", nil)
+		return New(nil, nil, &Config{}).runRequestFilters(llm, r, body, "openai", "m")
+	}
+	_, err := run()
+	require.ErrorContains(t, err, "could not be read for screening")
+	assert.Less(t, len(err.Error()), 200, "the names are not in the error")
+
+	filter.Mode = models.FilterModeLogOnly
+	out, err := run()
+	require.NoError(t, err)
+	assert.Equal(t, body, out)
+}

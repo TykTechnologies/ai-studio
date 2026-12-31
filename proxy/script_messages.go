@@ -39,7 +39,14 @@ type scriptMessages struct {
 	// shape is the format whose reconstructor rebuilds the body when the
 	// messages can't be written in place; "" when none can.
 	shape string
+	// unreadable: the names of the body's fields are over maxPathBytes, and
+	// messages are only those of the format's extractor.
+	unreadable bool
 }
+
+// maxPathBytes is the limit for the paths of a body's strings together
+// (segments.Doc.PathBytes). It is well above what ordinary requests have.
+func maxPathBytes(body []byte) int { return 32<<20 + 8*len(body) }
 
 type scriptMessage struct {
 	role   llms.ChatMessageType
@@ -69,6 +76,10 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 	if raw := doc.Raw(""); len(raw) == 0 || raw[0] != '{' {
 		v.setBase(base)
 		return v // no request of any kind
+	}
+	if v.unreadable = doc.PathBytes() > maxPathBytes(body); v.unreadable {
+		v.setBase(base)
+		return v
 	}
 	switch format = strings.ToLower(format); format {
 	case requestFilterFormatOpenAIDecisions, requestFilterFormatSystemOne:
@@ -191,6 +202,7 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 	last := -1
 	if shapeDoc, err := doc.As(shape); err == nil && !(google && list == "input") {
 		if units, err := shapeDoc.Units(segments.Options{}); err == nil {
+			hidden := map[string]bool{} // by the path of a part
 			for _, u := range units {
 				// A tool result inside a message is not in the view; a tool
 				// message (OpenAI) is.
@@ -199,7 +211,7 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 				}
 				last = max(last, u.Message)
 				for _, l := range u.Leaves {
-					if c := contentOf(l.Path); c != "" || strings.HasSuffix(l.Path, "/refusal") || inToolOrThinking(doc, l.Path) {
+					if c := contentOf(l.Path); c != "" || strings.HasSuffix(l.Path, "/refusal") || inToolOrThinking(doc, l.Path, hidden) {
 						continue
 					}
 					extra[u.Message] = append(extra[u.Message], scriptMessage{role: roleOfUnit(u.Role), text: l.Text, leaves: []segments.Segment{l}})
@@ -353,15 +365,22 @@ func typedContents(doc *segments.Doc) bool {
 }
 
 // inToolOrThinking reports a string of a part, of a type its format does not
-// define, that is by its type a tool's call or result, or thinking.
-func inToolOrThinking(doc *segments.Doc, path string) bool {
+// define, that is by its type a tool's call or result, or thinking. known
+// keeps the answer for each part.
+func inToolOrThinking(doc *segments.Doc, path string, known map[string]bool) bool {
 	t := strings.SplitN(path, "/", 6) // "", messages, i, content, k, rest
 	if len(t) < 6 || t[3] != "content" {
 		return false
 	}
-	var typ string
-	_ = json.Unmarshal(doc.Raw(strings.Join(t[:5], "/")+"/type"), &typ)
-	return strings.Contains(typ, "tool") || strings.Contains(typ, "thinking") || strings.Contains(typ, "reasoning")
+	part := strings.Join(t[:5], "/")
+	hidden, ok := known[part]
+	if !ok {
+		var typ string
+		_ = json.Unmarshal(doc.Raw(part+"/type"), &typ)
+		hidden = strings.Contains(typ, "tool") || strings.Contains(typ, "thinking") || strings.Contains(typ, "reasoning")
+		known[part] = hidden
+	}
+	return hidden
 }
 
 func roleOfUnit(role string) llms.ChatMessageType {
@@ -684,6 +703,7 @@ func (v *scriptMessages) apply(messages []map[string]interface{}, body []byte) (
 		return nil, errNotInPlace
 	}
 	var edits []segments.Edit
+	search := maxSearch
 	for i, m := range v.messages {
 		role, _ := messages[i]["role"].(string)
 		text, ok := messages[i]["content"].(string)
@@ -696,7 +716,7 @@ func (v *scriptMessages) apply(messages []map[string]interface{}, body []byte) (
 		if !v.inPlace {
 			return nil, errNotInPlace
 		}
-		e, err := m.editLeaves(text, v.doc)
+		e, err := m.editLeaves(text, v.doc, &search)
 		if err != nil {
 			return nil, err
 		}
@@ -771,7 +791,7 @@ func scriptRoleName(role llms.ChatMessageType) string {
 // each. Where the old parts end in text is not known otherwise: it goes into
 // the first text part and the others are removed, as some vendors refuse an
 // empty part.
-func (m scriptMessage) editLeaves(text string, doc *segments.Doc) ([]segments.Edit, error) {
+func (m scriptMessage) editLeaves(text string, doc *segments.Doc, search *int) ([]segments.Edit, error) {
 	switch len(m.leaves) {
 	case 0:
 		return nil, errNotInPlace
@@ -794,7 +814,7 @@ func (m scriptMessage) editLeaves(text string, doc *segments.Doc) ([]segments.Ed
 		}
 		before += len(l.Text)
 	}
-	if texts := m.split(text); texts != nil {
+	if texts := m.split(text, search); texts != nil {
 		edits := make([]segments.Edit, len(texts))
 		for i, l := range m.leaves {
 			edits[i] = segments.Edit{Path: l.Path, Old: l.Text, New: texts[i]}
@@ -829,11 +849,15 @@ func (m scriptMessage) editLeaves(text string, doc *segments.Doc) ([]segments.Ed
 	return []segments.Edit{{Path: m.parts, Value: value}}, err
 }
 
+// maxSearch is how much text split may search for all messages of a request:
+// the parts of each message times the length of its text.
+const maxSearch = 1 << 26
+
 // split cuts text where the message's parts met, which it finds by the
 // characters on both sides, or on one. nil when it can't, or a part is empty,
-// or searching so long a text for so many parts would take seconds.
-func (m scriptMessage) split(text string) []string {
-	if len(m.leaves)*len(text) > 1<<30 {
+// or the search would take more than is left of the request's maxSearch.
+func (m scriptMessage) split(text string, search *int) []string {
+	if *search -= len(m.leaves) * len(text); *search < 0 {
 		return nil
 	}
 	var out []string
