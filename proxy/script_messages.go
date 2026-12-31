@@ -34,6 +34,8 @@ type scriptMessages struct {
 	// inPlace is false when only the format's reconstructor can write the
 	// messages back.
 	inPlace bool
+	// doc is the parsed body when inPlace.
+	doc *segments.Doc
 	// shape is the format whose reconstructor rebuilds the body when the
 	// messages can't be written in place; "" when none can.
 	shape string
@@ -59,15 +61,10 @@ func (v *scriptMessages) contents() []llms.MessageContent {
 // format's extractor found.
 func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, base []llms.MessageContent) *scriptMessages {
 	v := &scriptMessages{shape: strings.ToLower(format)}
-	units, err := segments.Generic(body)
-	doc, docErr := segments.Parse(segments.FormatOpenAI, body) // the format only matters to Units
-	if err != nil || docErr != nil {
+	doc, err := segments.Parse(segments.FormatOpenAI, body) // the format only matters to Units
+	if err != nil {
 		v.setBase(base)
 		return v // not JSON, or a repeated key
-	}
-	var leaves []segments.Segment
-	for _, u := range units {
-		leaves = append(leaves, u.Leaves...)
 	}
 	if raw := doc.Raw(""); len(raw) == 0 || raw[0] != '{' {
 		v.setBase(base)
@@ -84,7 +81,16 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 		v.setBase(base)
 		v.complete = readsWhole(format, "", doc, func(path string) bool { return openAIInputText.MatchString(path) })
 	default:
-		v.inPlace = true
+		units, err := segments.Generic(body)
+		if err != nil {
+			v.setBase(base)
+			return v
+		}
+		var leaves []segments.Segment
+		for _, u := range units {
+			leaves = append(leaves, u.Leaves...)
+		}
+		v.inPlace, v.doc = true, doc
 		shape, whole := v.readChat(r, format, doc, leaves)
 		seen := map[string]bool{}
 		for _, m := range v.messages {
@@ -124,10 +130,9 @@ func (v *scriptMessages) readPrompt(format string, doc *segments.Doc, leaves []s
 	if format != segments.FormatBedrock && format != "huggingface" { // which have no reconstructor: an error
 		v.shape = ""
 	}
-	fields := promptFields(format, "", doc)
-	hasInput := fields["input"] != nil && format != "huggingface"
+	hasInput := doc.Raw("/input") != nil && format != "huggingface"
 	for _, l := range leaves {
-		if root, _, _ := strings.Cut(l.Path[1:], "/"); fields[root] == nil || hasInput && !inputText.MatchString(l.Path) {
+		if root, _, _ := strings.Cut(l.Path[1:], "/"); isSetting(format, "", root) || hasInput && !inputText.MatchString(l.Path) {
 			continue
 		}
 		role := llms.ChatMessageTypeHuman
@@ -177,7 +182,9 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 	// The texts of each place, and what the segmenter found besides them.
 	at := map[string][]segments.Segment{}
 	for _, l := range leaves {
-		at[contentOf(l.Path)] = append(at[contentOf(l.Path)], l)
+		if c := contentOf(l.Path); c != "" {
+			at[c] = append(at[c], l)
+		}
 	}
 	extra := map[int][]scriptMessage{}
 	last := -1
@@ -289,6 +296,9 @@ func chatContents(doc *segments.Doc, shape, list, parts string) []chatContent {
 // content itself, or the list whose element has it as "text". "" for a string
 // that is neither.
 func contentOf(path string) string {
+	if path == "" {
+		return ""
+	}
 	t := strings.Split(path, "/")[1:]
 	n := 0 // the tokens that name the place
 	switch t[0] {
@@ -382,15 +392,20 @@ var settings = map[string]string{
 
 const googleSettings = " generationConfig generation_config safetySettings safety_settings labels taskType outputDimensionality "
 
-// promptFields returns the top-level fields of the body that are not settings
-// of format or shape. A setting that holds text for the model, such as a JSON
-// schema, is none.
+// isSetting reports that the top-level field name is a setting of format or
+// shape. Scripts never see one as a message, whatever it holds.
+func isSetting(format, shape, name string) bool {
+	return strings.Contains(settings[""]+settings[format]+settings[shape], " "+name+" ")
+}
+
+// promptFields returns the top-level fields of the body that may hold text for
+// the model: those that are no settings of format or shape, and the settings
+// that do, such as a JSON schema.
 func promptFields(format, shape string, doc *segments.Doc) map[string]json.RawMessage {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(doc.Body(), &fields)
 	maps.DeleteFunc(fields, func(name string, raw json.RawMessage) bool {
-		named := " " + name + " "
-		if !strings.Contains(settings[""]+settings[format]+settings[shape], named) {
+		if !isSetting(format, shape, name) {
 			return false
 		}
 		var v any
@@ -407,10 +422,33 @@ func promptFields(format, shape string, doc *segments.Doc) map[string]json.RawMe
 				}
 			}
 		}
-		decoded, _ := json.Marshal(v) // without escapes in its keys
-		return !bytes.Contains(bytes.ToLower(decoded), []byte("schema"))
+		return !hasSchema(v)
 	})
 	return fields
+}
+
+// hasSchema reports a member of v, at any depth, that is a schema by its name,
+// as an object or as text: its descriptions are text for the model.
+func hasSchema(v any) bool {
+	switch v := v.(type) {
+	case []any:
+		return slices.ContainsFunc(v, hasSchema)
+	case map[string]any:
+		for k, e := range v {
+			name := strings.ToLower(k)
+			switch e := e.(type) {
+			case string:
+				if e != "" && strings.HasSuffix(name, "schema") {
+					return true
+				}
+			case []any, map[string]any:
+				if strings.Contains(name, "schema") || hasSchema(e) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 var (
@@ -455,7 +493,7 @@ func readsWhole(format, shape string, doc *segments.Doc, read func(path string) 
 				if item && k == "type" && e == "message" {
 					continue // any other type is a call, an output, reasoning
 				}
-				if (k == "type" && e == "refusal") || !whole(path+"/"+strings.NewReplacer("~", "~0", "/", "~1").Replace(k), e) {
+				if (k == "type" && e == "refusal") || !whole(path+"/"+pointerEscapes.Replace(k), e) {
 					return false
 				}
 			}
@@ -552,7 +590,7 @@ func (v *scriptMessages) apply(messages []map[string]interface{}, body []byte) (
 		if !v.inPlace {
 			return nil, errNotInPlace
 		}
-		e, err := m.editLeaves(text, body)
+		e, err := m.editLeaves(text, v.doc)
 		if err != nil {
 			return nil, err
 		}
@@ -568,6 +606,11 @@ func (v *scriptMessages) rebuild(reg *MessageReconstructorRegistry, messages []m
 	switch v.shape {
 	case "":
 		return body, nil
+	case requestFilterFormatOpenAIDecisions, requestFilterFormatSystemOne:
+		var err error
+		if messages, err = v.withoutAdded(messages); err != nil {
+			return nil, err
+		}
 	case segments.FormatGoogleAI, segments.FormatVertex:
 		// The reconstructor writes systemInstruction; Google refuses both.
 		var fields map[string]json.RawMessage
@@ -580,6 +623,31 @@ func (v *scriptMessages) rebuild(reg *MessageReconstructorRegistry, messages []m
 		}
 	}
 	return reg.Reconstruct(v.shape, messages, body)
+}
+
+// withoutAdded leaves out the user messages that a script added to those of a
+// decision request, which has one: the evidence. An unchanged evidence is left
+// out too, so that it stays as the client wrote it. When it changed, and there
+// are several messages it can be now, the edit has no safe way into the body.
+func (v *scriptMessages) withoutAdded(messages []map[string]interface{}) ([]map[string]interface{}, error) {
+	evidence := slices.IndexFunc(v.messages, func(m scriptMessage) bool { return m.role == llms.ChatMessageTypeHuman })
+	users, kept := 0, evidence < 0
+	others := make([]map[string]interface{}, 0, len(messages))
+	for _, m := range messages {
+		if m["role"] != "user" && m["role"] != "human" {
+			others = append(others, m)
+			continue
+		}
+		users++
+		kept = kept || m["content"] == v.messages[evidence].text
+	}
+	switch {
+	case kept:
+		return others, nil
+	case users > 1:
+		return nil, errEditLost(evidence)
+	}
+	return messages, nil
 }
 
 func scriptRoleName(role llms.ChatMessageType) string {
@@ -597,7 +665,7 @@ func scriptRoleName(role llms.ChatMessageType) string {
 // each. Where the old parts end in text is not known otherwise: it goes into
 // the first text part and the others are removed, as some vendors refuse an
 // empty part.
-func (m scriptMessage) editLeaves(text string, body []byte) ([]segments.Edit, error) {
+func (m scriptMessage) editLeaves(text string, doc *segments.Doc) ([]segments.Edit, error) {
 	switch len(m.leaves) {
 	case 0:
 		return nil, errNotInPlace
@@ -618,10 +686,6 @@ func (m scriptMessage) editLeaves(text string, body []byte) ([]segments.Edit, er
 			edits[i] = segments.Edit{Path: l.Path, Old: l.Text, New: texts[i]}
 		}
 		return edits, nil
-	}
-	doc, err := segments.Parse(segments.FormatOpenAI, body)
-	if err != nil {
-		return nil, err
 	}
 	var parts []json.RawMessage
 	if err := json.Unmarshal(doc.Raw(m.parts), &parts); err != nil {

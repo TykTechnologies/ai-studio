@@ -3400,16 +3400,16 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 			if filter.LogOnly() {
 				shown, body := view, bodyBytes
 				found := len(scriptInput.Messages) > 0
-				scripted.EditNotApplied = func(out *scripting.ScriptOutput) string {
+				scripted.Rewritten = func(out *scripting.ScriptOutput) (string, string) {
 					if !shown.usesMessages(out, body, found) {
-						return ""
+						return out.Payload, ""
 					}
-					_, err := p.writeScriptMessages(r, format, shown, out.Messages, body)
-					if err == nil {
-						return ""
+					written, err := p.writeScriptMessages(r, format, shown, out.Messages, body)
+					if err != nil {
+						noteEditNotApplied(r, llm, filter, format, shown, out.Messages, err, true)
+						return "", scriptEditNotApplied
 					}
-					noteEditNotApplied(r, llm, filter, format, shown, out.Messages, err, true)
-					return scriptEditNotApplied
+					return string(written), ""
 				}
 			}
 			in = &scripted

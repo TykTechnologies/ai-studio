@@ -262,3 +262,111 @@ output := {block: false, messages: msgs}`, "", requestFilterFormatSystemOne, "/v
 	require.NoError(t, err)
 	assert.Equal(t, strings.ReplaceAll(body, "SECRET", "[R]"), out)
 }
+
+// What a log-only filter says it would have done is what an enforcing one
+// does: nothing when the request would go out as it came.
+func TestScriptEdits_LogOnlySaysWhatEnforcingDoes(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveStatus(http.StatusOK), serveStatus(500), func(primary, _ *models.LLM) {
+		primary.Vendor = models.OLLAMA
+		primary.Failover = models.LLMFailover{}
+	})
+	const generate, chat = `{"model":"m","prompt":"my SECRET","stream":false}`, `{"model":"m","messages":[{"role":"user","content":"my SECRET"}],"stream":false}`
+	for name, tc := range map[string]struct {
+		path, body, script string
+		rewrites           bool
+	}{
+		"added message is ignored":         {"/api/generate", generate, onlyAdd, false},
+		"added message is sent":            {"/api/chat", chat, onlyAdd, true},
+		"payload beside the same messages": {"/api/chat", chat, `output := {block: false, messages: input.messages, payload: "{\"model\":\"m\",\"messages\":[],\"stream\":false}"}`, true},
+		"nothing changed":                  {"/api/chat", chat, `output := {block: false, messages: input.messages, payload: input.raw_input}`, false},
+	} {
+		sent := func(f *models.Filter) string {
+			h.setFilters(f)
+			before := len(h.primaryVendor.calls())
+			resp, out := h.post("/llm/call/primary"+tc.path, tc.body)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", name, out)
+			require.Len(t, h.primaryVendor.calls(), before+1)
+			return string(h.primaryVendor.calls()[before].Body)
+		}
+		assert.Equal(t, tc.rewrites, sent(scriptFilter("hide", tc.script)) != tc.body, name)
+
+		h.complianceEvents()
+		require.NoError(t, h.db.Where("event_type = ?", scripting.LogOnlyEvent).Delete(&models.ComplianceEvent{}).Error)
+		assert.Equal(t, tc.body, sent(logOnly(scriptFilter("hide", tc.script))), name)
+		h.complianceEvents()
+		var n int64
+		require.NoError(t, h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", scripting.LogOnlyEvent).Count(&n).Error)
+		assert.Equal(t, tc.rewrites, n == 1, "%s: %d events", name, n)
+	}
+}
+
+// A decision request has one evidence. A user message that a script only added
+// is ignored; beside an evidence that changed too, nothing tells which one is
+// the evidence, and the request is refused.
+func TestScriptEdits_AddedMessageIsNoEvidence(t *testing.T) {
+	const (
+		add = `msgs := []
+for m in input.messages { msgs = append(msgs, m) }
+msgs = append(msgs, {role: "user", content: "ADDED"})
+output := {block: false, messages: msgs}`
+		addFirst = `msgs := [{role: "user", content: "ADDED"}]
+for m in input.messages { msgs = append(msgs, m) }
+output := {block: false, messages: msgs}`
+		redact = `text := import("text")
+msgs := []
+for m in input.messages { msgs = append(msgs, {role: m.role, content: text.replace(m.content, "SECRET", "[R]", -1)}) }
+`
+		redactAdd = redact + `msgs = append(msgs, {role: "user", content: "ADDED"})
+output := {block: false, messages: msgs}`
+		redactAddFirst = redact + `msgs = append([{role: "human", content: "ADDED"}], msgs...)
+output := {block: false, messages: msgs}`
+		replace = `output := {block: false, messages: [input.messages[0], {role: "user", content: "[R]"}]}`
+	)
+	for _, tc := range []struct{ name, format, path, evidence, noEvidence, instructions string }{
+		{"decisions", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"model":"m","input":"my SECRET","questions":[{"type":"noul","instructions":"i"}]}`,
+			`{"model":"m","questions":[{"type":"noul","instructions":"i"}]}`, `{"model":"m","input":"a","questions":[{"type":"noul","instructions":"SECRET?"}]}`},
+		{"decisions, message", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"model":"m","input":[{"role":"user","content":[{"type":"input_text","text":"my SECRET"}]}],"questions":[{"type":"noul","instructions":"i"}]}`,
+			`{"model":"m","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:x"}]}],"questions":[{"type":"noul","instructions":"i"}]}`, `{"model":"m","input":[{"role":"user","content":"a"}],"questions":[{"type":"noul","instructions":"SECRET?"}]}`},
+		{"system one", requestFilterFormatSystemOne, "/v1/systemone", `{"model":"m","state":"my SECRET","questions":{"q":{"type":"noul","instructions":"i"}}}`,
+			`{"model":"m","questions":{"q":{"type":"noul","instructions":"i"}}}`, `{"model":"m","state":"a","questions":{"q":{"type":"noul","instructions":"SECRET?"}}}`},
+		{"system one, object", requestFilterFormatSystemOne, "/v1/systemone", `{"model":"m","state":{"note":"my SECRET"},"questions":{"q":{"type":"noul","instructions":"i"}}}`,
+			`{"model":"m","state":null,"questions":{"q":{"type":"noul","instructions":"i"}}}`, `{"model":"m","state":{"a":1},"questions":{"q":{"type":"noul","instructions":"SECRET?"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for name, script := range map[string]string{"after": add, "before": addFirst} {
+				for _, body := range []string{tc.evidence, tc.noEvidence} {
+					logs := captureLogs(t)
+					out, err := runEdit(t, script, "", tc.format, tc.path, body)
+					require.NoError(t, err, "%s: %s", name, body)
+					assert.JSONEq(t, body, out, name)
+					assert.Empty(t, notAppliedLines(t, logs.String()))
+				}
+			}
+			for name, script := range map[string]string{"after": redactAdd, "before": redactAddFirst} {
+				_, err := runEdit(t, script, "", tc.format, tc.path, tc.evidence)
+				pb := policyBlockOf(err)
+				require.NotNil(t, pb, name)
+				assert.Equal(t, scriptEditNotApplied, pb.Code, name)
+
+				logs := captureLogs(t)
+				out, err := runEdit(t, script, models.FilterModeLogOnly, tc.format, tc.path, tc.evidence)
+				require.NoError(t, err, name)
+				assert.Equal(t, tc.evidence, out, name)
+				lines := notAppliedLines(t, logs.String())
+				require.Len(t, lines, 1, name)
+				assert.Equal(t, "user", lines[0]["message_role"])
+				assert.Equal(t, 1.0, lines[0]["message_index"])
+				assert.NotContains(t, logs.String(), "SECRET")
+
+				out, err = runEdit(t, script, "", tc.format, tc.path, tc.instructions)
+				require.NoError(t, err, name)
+				assert.JSONEq(t, strings.ReplaceAll(tc.instructions, "SECRET", "[R]"), out, "%s: the evidence is as it was", name)
+			}
+			out, err := runEdit(t, replace, "", tc.format, tc.path, tc.evidence)
+			require.NoError(t, err)
+			assert.Contains(t, out, "[R]", "one user message is the evidence")
+			assert.NotContains(t, out, "SECRET")
+		})
+	}
+}

@@ -78,11 +78,10 @@ type ScriptInput struct {
 	// a shadow guardrail runs inline. Not script-visible.
 	RecordEvents func(ctx context.Context, filterName string, out *ScriptOutput) `json:"-"`
 
-	// EditNotApplied, when set, returns why the messages in a script's output
-	// can't be written into the request, "" when they can. A filter in
-	// log-only mode records it as what would have refused the request. Not
-	// script-visible.
-	EditNotApplied func(out *ScriptOutput) string `json:"-"`
+	// Rewritten, when set, returns the request that a script's output makes of
+	// this one, or the reason to refuse it. A filter in log-only mode records
+	// from it what it would have done. Not script-visible.
+	Rewritten func(out *ScriptOutput) (body, refusal string) `json:"-"`
 
 	// Checked holds, on a stream, how much of CurrentBuffer each guardrail
 	// has evaluated so far; the guardrails keep it. Not script-visible.

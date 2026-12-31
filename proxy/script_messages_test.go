@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -124,6 +126,7 @@ var scriptViews = []struct {
 	{"chat_template_kwargs", "openai", "/x", `{"chat_template_kwargs":{"a":"t"},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
 	{"prediction", "openai", "/x", `{"prediction":{"type":"content","content":"p"},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
 	{"cachedContent", "google_ai", "/x", `{"cachedContent":"c","contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, false},
+	{"a setting that only mentions a schema", "ollama", "/api/generate", `{"model":"schema-llama","metadata":{"schema_version":"SCHEMA 1"},"prompt":"a SECRET"}`, []string{"user: a SECRET"}, true},
 	{"google schema", "google_ai", "/x", `{"generationConfig":{"responseSchema":{"description":"d"}},"contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, false},
 	{"google settings", "google_ai", "/x", `{"generationConfig":{"temperature":1},"contents":[{"parts":[{"text":"a"}]}]}`, []string{"user: a"}, true},
 	{"previous_response_id", requestFilterFormatOpenAIResponses, "/v1/responses", `{"previous_response_id":"r","input":"a"}`, []string{"user: a"}, false},
@@ -142,7 +145,14 @@ var scriptViews = []struct {
 	{"ollama prompt beside messages", "ollama", "/x", `{"prompt":"b","messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
 	{"token array", "ollama", "/v1/completions", `{"model":"m","prompt":[1,2]}`, nil, false},
 	{"huggingface table", "huggingface", "/x", `{"inputs":{"query":"SECRET","table":{"Stars":["1"]}}}`, []string{"user: SECRET", "user: 1"}, false},
-	{"huggingface labels", "huggingface", "/x", `{"inputs":"SECRET","parameters":{"candidate_labels":["b"]}}`, []string{"user: SECRET", "user: b"}, false},
+	{"huggingface labels", "huggingface", "/x", `{"inputs":"SECRET","parameters":{"candidate_labels":["b"]}}`, []string{"user: SECRET"}, false},
+	// Settings are never messages, whatever they hold: a schema in one, or a
+	// text, only makes the view incomplete.
+	{"schema in a prompt's settings", "ollama", "/v1/completions", `{"model":"m SCHEMA","user":"u","metadata":{"input_schema":{"description":"d"}},"prompt":"SECRET"}`, []string{"user: SECRET"}, false},
+	{"schema text in a prompt's settings", "ollama", "/v1/completions", `{"model":"m","metadata":{"schema":"d"},"prompt":"SECRET"}`, []string{"user: SECRET"}, false},
+	{"ollama generate schema", "ollama", "/api/generate", `{"model":"m","format":{"type":"object","properties":{"a":{"description":"d"}}},"prompt":"SECRET"}`, []string{"user: SECRET"}, false},
+	{"google schema beside no messages", "google_ai", "/x", `{"generationConfig":{"responseSchema":{"description":"d"}},"content":{"parts":[{"text":"SECRET"}]}}`, []string{"user: SECRET"}, false},
+	{"huggingface settings", "huggingface", "/x", `{"inputs":"SECRET","parameters":{"aggregation_strategy":"simple"}}`, []string{"user: SECRET"}, false},
 	{"decision question names", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"input":"SECRET","questions":[{"name":"n","instructions":"i"}]}`, []string{"system: i", "user: SECRET"}, false},
 	{"key of an unknown part", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"text","text":"a","facts":{"b":1}}]}]}`, []string{"user: a"}, false},
 	{"converse model fields", "bedrock", "/x", `{"additionalModelRequestFields":{"a":"b"},"messages":[{"role":"user","content":[{"text":"a"}]}]}`, []string{"user: a"}, false},
@@ -277,6 +287,30 @@ func TestScriptMessages_Rebuild(t *testing.T) {
 	assert.ErrorContains(t, err, "no message reconstructor", "as before")
 }
 
+// Whatever a client sends, reading it and writing it back unchanged neither
+// panics nor changes a byte.
+func FuzzScriptMessages(f *testing.F) {
+	for _, tc := range scriptViews {
+		f.Add(tc.format, tc.path, []byte(tc.body))
+	}
+	p := New(nil, nil, &Config{})
+	f.Fuzz(func(t *testing.T, format, path string, body []byte) {
+		r := &http.Request{URL: &url.URL{Path: path}}
+		v := p.readScriptMessages(r, format, body, nil)
+		same := make([]map[string]interface{}, 0, len(v.messages))
+		other := make([]map[string]interface{}, 0, len(v.messages))
+		for _, m := range v.messages {
+			same = append(same, map[string]interface{}{"role": scriptRoleName(m.role), "content": m.text})
+			other = append(other, map[string]interface{}{"role": scriptRoleName(m.role), "content": "x"})
+		}
+		out, err := v.apply(same, body)
+		if err != nil || !bytes.Equal(out, body) {
+			t.Errorf("unchanged messages: %q, %v", out, err)
+		}
+		_, _ = v.apply(other, body)
+	})
+}
+
 func BenchmarkScriptMessages(b *testing.B) {
 	p := New(nil, nil, &Config{})
 	content, _ := json.Marshal(strings.Repeat("some \"text\" ", 100))
@@ -284,5 +318,24 @@ func BenchmarkScriptMessages(b *testing.B) {
 	b.SetBytes(int64(len(body)))
 	for b.Loop() {
 		p.readScriptMessages(nil, "openai", body, nil)
+	}
+}
+
+// Each message's parts are merged into one, the most costly of the edits.
+func BenchmarkScriptMessages_MergeParts(b *testing.B) {
+	p := New(nil, nil, &Config{})
+	part, _ := json.Marshal(map[string]string{"type": "text", "text": strings.Repeat("some \"text\" ", 25)})
+	content := strings.TrimSuffix(strings.Repeat(string(part)+",", 4), ",")
+	body := []byte(`{"messages":[` + strings.Repeat(`{"role":"user","content":[`+content+`]},`, 750) + `{"role":"user","content":"x"}]}`)
+	v := p.readScriptMessages(nil, "openai", body, nil)
+	out := make([]map[string]interface{}, len(v.messages))
+	for i, m := range v.messages {
+		out[i] = map[string]interface{}{"role": scriptRoleName(m.role), "content": "[X]"}
+	}
+	b.SetBytes(int64(len(body)))
+	for b.Loop() {
+		if _, err := v.apply(out, body); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

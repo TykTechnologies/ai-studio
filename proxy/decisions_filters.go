@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -304,8 +303,7 @@ func (r *SystemOneMessageReconstructor) Reconstruct(messages []map[string]interf
 		for i, q := range so.Questions {
 			// Untouched instructions keep their original JSON shape.
 			if instructions[i] != decisions.StateText(q.Question.Instructions) {
-				name := strings.NewReplacer("~", "~0", "/", "~1").Replace(q.Name)
-				if err := set("/questions/"+name, "instructions", instructions[i]); err != nil {
+				if err := set("/questions/"+pointerEscapes.Replace(q.Name), "instructions", instructions[i]); err != nil {
 					return nil, err
 				}
 			}

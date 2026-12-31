@@ -99,16 +99,21 @@ func scriptWouldBe(f *models.Filter, in *ScriptInput, out *ScriptOutput) *Script
 		return nil
 	}
 	action, verb := "", ""
+	rewritten := false
+	if in.Rewritten != nil && !out.Block {
+		body, refusal := in.Rewritten(out)
+		if refusal != "" {
+			events := append([]ComplianceEventOutput(nil), out.ComplianceEvents...)
+			return &ScriptOutput{Block: true, ComplianceEvents: append(events, NotAppliedEvent(f, refusal, requestIDOf(in)))}
+		}
+		rewritten = otherText(in, body)
+	} else {
+		rewritten = rewrites(in, out)
+	}
 	switch {
 	case out.Block:
 		action, verb = guardrails.ActionBlock, "blocked"
-	case rewrites(in, out):
-		if in.EditNotApplied != nil {
-			if reason := in.EditNotApplied(out); reason != "" {
-				events := append([]ComplianceEventOutput(nil), out.ComplianceEvents...)
-				return &ScriptOutput{Block: true, ComplianceEvents: append(events, NotAppliedEvent(f, reason, requestIDOf(in)))}
-			}
-		}
+	case rewritten:
 		action, verb = WouldBeRewrite, "rewritten"
 	default:
 		return out
@@ -151,7 +156,12 @@ func rewrites(in *ScriptInput, out *ScriptOutput) bool {
 	if len(out.Messages) > 0 && !tool && !in.IsChat {
 		return !sameMessages(in.Messages, out.Messages)
 	}
-	return out.Payload != "" && out.Payload != in.RawInput && !sameJSON(out.Payload, in.RawInput)
+	return otherText(in, out.Payload)
+}
+
+// otherText reports whether text, "" for none, differs from the input's.
+func otherText(in *ScriptInput, text string) bool {
+	return text != "" && text != in.RawInput && !sameJSON(text, in.RawInput)
 }
 
 // sameMessages reports whether out is the messages the script was given: a
