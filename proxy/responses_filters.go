@@ -66,6 +66,9 @@ func responsesSlots(body []byte) (map[string]any, []responsesSlot, error) {
 	if err := dec.Decode(&obj); err != nil || obj == nil {
 		return nil, nil, errors.New("not a JSON object")
 	}
+	if err := checkLetterCase(obj, "instructions", "prompt", "input"); err != nil {
+		return nil, nil, err
+	}
 	var slots []responsesSlot
 
 	switch v := obj["instructions"].(type) {
@@ -80,6 +83,9 @@ func responsesSlots(body []byte) (map[string]any, []responsesSlot, error) {
 		prompt, ok := p.(map[string]any)
 		if !ok {
 			return nil, nil, errors.New("prompt must be an object")
+		}
+		if err := checkLetterCase(prompt, "variables"); err != nil {
+			return nil, nil, fmt.Errorf("prompt: %w", err)
 		}
 		if vars, ok := prompt["variables"]; ok && vars != nil {
 			m, ok := vars.(map[string]any)
@@ -144,6 +150,9 @@ func responsesSlots(body []byte) (map[string]any, []responsesSlot, error) {
 // responsesItemSlots lists the prompt texts of one input item. names maps
 // the request's tool call ids to the names of the tools called.
 func responsesItemSlots(item map[string]any, names map[string]string) ([]responsesSlot, error) {
+	if err := checkLetterCase(item, "type", "role", "content", "output", "arguments", "input"); err != nil {
+		return nil, err
+	}
 	typ, _ := item["type"].(string)
 	if _, ok := item["type"]; ok && typ == "" {
 		return nil, errors.New("type must be a string")
@@ -334,6 +343,9 @@ var responsesItemTextFields = map[string][]responsesTextField{
 // expected is an error (fail closed).
 func responsesFieldSlots(obj map[string]any, path []string, role llms.ChatMessageType) ([]responsesSlot, error) {
 	key, isArray := strings.CutSuffix(path[0], "[]")
+	if err := checkLetterCase(obj, key); err != nil {
+		return nil, err
+	}
 	v, ok := obj[key]
 	if !ok || v == nil {
 		return nil, nil
@@ -441,6 +453,9 @@ func responsesPartSlots(parts []any, role llms.ChatMessageType) ([]responsesSlot
 
 // responsesPartText is a content part's text, if it is a text part.
 func responsesPartText(part map[string]any) (string, bool, error) {
+	if err := checkLetterCase(part, "type", "text", "refusal"); err != nil {
+		return "", false, err
+	}
 	typ, _ := part["type"].(string)
 	field := "text"
 	switch {

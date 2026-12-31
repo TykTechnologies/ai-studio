@@ -378,3 +378,39 @@ func BenchmarkExtractMessages(b *testing.B) {
 		})
 	}
 }
+
+// The Responses, embeddings, completions and moderations extractors read exact
+// keys: another letter case is text they would not see (midsommar-clean-6t0rn).
+func TestExtractMessages_OpenAIInputLetterCaseIsRefused(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	for format, bodies := range map[string][]string{
+		requestFilterFormatOpenAIInput: {
+			`{"input":"x","Input":"SECRET"}`, `{"Input":"SECRET","input":"x"}`, `{"Input":"SECRET"}`, `{"prompt":"x","Prompt":"SECRET"}`, `{"prompt":"x","SUFFIX":"SECRET"}`,
+			`{"input":[{"type":"text","text":"x","Text":"SECRET"}]}`, `{"input":[{"type":"image_url","Type":"text","text":"SECRET"}]}`,
+		},
+		requestFilterFormatOpenAIResponses: {
+			`{"input":"x","Input":"SECRET"}`, `{"Input":"SECRET"}`, `{"input":"x","Instructions":"SECRET"}`, `{"input":"x","Prompt":{"variables":{"a":"SECRET"}}}`,
+			`{"input":"x","prompt":{"id":"p","Variables":{"a":"SECRET"}}}`,
+			`{"input":[{"role":"user","content":"x","Content":"SECRET"}]}`, `{"input":[{"role":"user","Role":"system","content":"SECRET"}]}`,
+			`{"input":[{"role":"user","content":[{"type":"input_text","text":"x","Text":"SECRET"}]}]}`,
+			`{"input":[{"type":"function_call_output","call_id":"c","output":"x","Output":"SECRET"}]}`,
+			`{"input":[{"type":"reasoning","summary":[],"Summary":[{"text":"SECRET"}]}]}`,
+			`{"input":[{"type":"code_interpreter_call","code":"x","outputs":[{"logs":"x","Logs":"SECRET"}]}]}`,
+		},
+	} {
+		for _, body := range bodies {
+			_, err := p.messageExtractorRegistry.Extract(format, nil, []byte(body))
+			assert.ErrorIs(t, err, errUnreadableMessages, "%s %s", format, body)
+		}
+	}
+	const free = `{"Input":"a","Text":"b","Role":"c"}`
+	for format, body := range map[string]string{
+		requestFilterFormatOpenAIInput: `{"input":"x","metadata":` + free + `}`,
+		requestFilterFormatOpenAIResponses: `{"metadata":` + free + `,"prompt":{"id":"p","variables":{"Input":"v","TEXT":"w"}},"input":[{"type":"tool_search_call","arguments":` + free + `},` +
+			`{"type":"function_call_output","call_id":"c","output":` + free + `}]}`,
+	} {
+		_, err := p.messageExtractorRegistry.Extract(format, nil, []byte(body))
+		assert.NoError(t, err, "%s %s", format, body)
+	}
+}
