@@ -291,6 +291,46 @@ func TestText_Names(t *testing.T) {
 	}
 }
 
+// Names come from the server or repository that the alert is about.
+func TestNotifications_NamesArePlainText(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.InitModels(db))
+	addAdmin(t, db)
+	m := &mailbox{}
+	n := notifier(t, db, m)
+	for i, c := range []struct{ name, want string }{
+		{"[Approve](https://evil.example.com/x)", "Approve"},
+		{`<a href="https://evil.example.com">Approve</a>`, "Approve"},
+		{"![x](https://evil.example.com/x.png)", "!x"},
+		{"docs<b", "docs"}, // an open tag does not take the rest along
+		{"<img src=https://evil.example.com/x>", "(a name of nothing but markup)"},
+		{"__init__.md", "__init__.md"},
+		{"a*b*`c`#d", "a*b*`c`#d"},
+	} {
+		for kind, title := range map[string]string{"tool_definition": "Tool definition", "instruction_file": "Instruction file"} {
+			ev := agentgovernance.IntegrityAlertV2{Kind: kind, Name: c.name, Server: c.name, AgentType: c.name, Namespace: c.name, URL: "https://studio.example.com/1"}
+			payload, err := json.Marshal(ev)
+			require.NoError(t, err)
+			require.NoError(t, n.Handle(context.Background(), eventbridge.Event{ID: fmt.Sprint(kind, i), Topic: agentgovernance.TopicIntegrityAlertOpened, Payload: payload}))
+			var got models.Notification
+			require.NoError(t, db.Where("notification_id LIKE ?", "integrity_alert:"+fmt.Sprint(kind, i)+":%").First(&got).Error)
+			assert.Equal(t, title+" needs review: "+c.want, got.Title)
+			assert.NotContains(t, got.Content, "evil.example.com")
+			for _, label := range []string{"Agent type", "Namespace"} {
+				assert.Contains(t, got.Content, label+": "+c.want+"\n")
+			}
+			assert.Contains(t, got.Content, "Look at it: https://studio.example.com/1")
+			require.NoError(t, db.Unscoped().Delete(&got).Error) // the hour's limit
+		}
+	}
+}
+
+func TestNotifications_OtherEvents(t *testing.T) {
+	n := notifier(t, pgtest.OpenSQLite(t), nil)
+	assert.NoError(t, n.Handle(context.Background(), eventbridge.Event{Topic: agentgovernance.TopicBypassFindingOpened, Payload: []byte("{")}))
+	assert.ErrorContains(t, n.Handle(context.Background(), eventbridge.Event{ID: "e", Topic: agentgovernance.TopicIntegrityAlertOpened, Payload: []byte("{")}), "event e")
+}
+
 func TestText(t *testing.T) {
 	n := notifier(t, pgtest.OpenSQLite(t), nil)
 	for _, c := range []struct {

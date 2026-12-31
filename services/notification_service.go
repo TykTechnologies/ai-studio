@@ -214,6 +214,13 @@ var (
 	mdItalicUnder = regexp.MustCompile(`(^|[\s(])_([^_\s](?:[^_]*[^_\s])?)_([\s).,;:!?]|$)`)
 )
 
+// PlainText is a name from outside for a notification's title or content that
+// does not go through SendOne or NotifyWithOptions: without tags and links, but
+// with every other character that it has.
+func PlainText(name string) string {
+	return stripMarkup(EscapeMarkdown(name))
+}
+
 // stripMarkup removes HTML tags and Markdown decoration from text destined
 // for an in-app notification, keeping the words. It is deliberately blunt:
 // notifications never carry legitimate markup, and a user-chosen object

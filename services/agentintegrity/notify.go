@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentgovernance"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
@@ -176,10 +177,17 @@ func (n *Notifications) notify(ctx context.Context, m *models.Notification) (ema
 // fact is a line of the text.
 type fact struct{ Label, Value string }
 
-// text is the title and the text about an event. All names go through
-// agentgovernance.DisplayName.
+// show is a name as a notification can have it, which is plain text. Each name is
+// cleaned on its own, so that none can take a part of the text around it along.
+func show(name string) string {
+	if out := services.PlainText(agentgovernance.DisplayName(name)); out != "" || name == "" {
+		return out
+	}
+	return "(a name of nothing but markup)"
+}
+
+// text is the title and the text about an event. All names go through show.
 func (n *Notifications) text(ev agentgovernance.IntegrityAlertV2) (title, body string, err error) {
-	show := agentgovernance.DisplayName
 	file, hides := ev.Kind == string(models.IntegrityInstructionFile), contextledger.Hides(ev.Flags)
 	tooMany := slices.Contains(ev.Flags, agentgovernance.FlagTooMany)
 	var headline, advice string
