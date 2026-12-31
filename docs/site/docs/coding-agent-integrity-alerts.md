@@ -18,7 +18,7 @@ A coding agent does what its instructions say. Some of them come from others: an
 |---|---|---|
 | Hides text from a reader | Yes, at first sight | Yes, at first sight, also in the file's path |
 | Differs from the approved version | Yes | Only with the [setting below](#alert-for-every-file-that-is-not-approved) |
-| Changes during a session | No alert of its own | Only in some cases, see [Limits](#limits) |
+| Changes during a session | No alert of its own | Only in [some cases](#changes-during-a-session) |
 | New, and nobody approved it | No. It waits on the tab **Tool definitions** | Only with the setting below |
 
 **Hidden text** means characters that change the order in which text is shown, letters that are never shown, and several other invisible characters in a row. The usual ones in emoji and in scripts such as Arabic or Hindi don't count.
@@ -59,6 +59,15 @@ Some tools have a different description in each project. Select **Stop watching*
 - All versions are still recorded, and the list says who stopped watching and when.
 - Codex's own tool `functions/exec` isn't watched from the start, because Codex describes it differently to its sub-agents.
 
+### Changes during a session
+
+**Most changes of an instruction file during a session open no alert.** If somebody edits the `CLAUDE.md` in the project's main folder while a session runs, you usually get none, also not when the session is resumed or compacted. AI Studio can't tell for certain that the text it gets then is the file. These changes do open one:
+
+- **Claude Code:** a file that it adds while it works, such as the `CLAUDE.md` of a subfolder or a rules file, when it sends the file again with another text. Also when it reports that an instruction file of the session has changed on disk.
+- **Codex:** when it sends its files again after a compaction, and they have changed. When you resume a session, they open none.
+
+A Microgateway compares only with what it remembers of a session. After a restart, on another replica, or when its memory for sessions is full, it doesn't notice a change.
+
 ### Alert for every file that is not approved
 
 Instruction files are changed often, so an edit between two sessions opens no alert. If you want to approve every version, a full administrator can switch on **Alert for every instruction file that is not approved** on the tab **Settings**. Approve the versions you know first. It includes the files of every project and every edit, but not a text that may be pasted.
@@ -90,10 +99,6 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 **Instruction files:**
 
 - **Only Claude Code and Codex.** The files of OpenCode and other agents are not checked. AI Studio recognizes what Claude Code 2.1.358 and Codex 0.180.0 send. Another version can send them differently, and its files are then not found.
-- **Most changes during a session open no alert.** If somebody edits the `CLAUDE.md` in the project's main folder while a session runs, you usually get none, also not when the session is resumed or compacted. AI Studio can't tell for certain that the text it gets then is the file. These changes do open one:
-  - **Claude Code:** a file that it adds while it works, such as the `CLAUDE.md` of a subfolder or a rules file, when it sends the file again with another text. Also when it reports that an instruction file of the session has changed on disk.
-  - **Codex:** when it sends its files again after a compaction, and they have changed. When you resume a session, they open none.
-- **A Microgateway compares only with what it remembers of a session.** After a restart, on another replica, or when its memory for sessions is full, it doesn't notice a change.
 - **Claude Code's memory file (`MEMORY.md`) and its skills** open an alert only if they hide text, never for a change. Claude Code rewrites the memory itself, and the text of a skill contains what it was called with. Other files of the memory are not checked.
 - **Codex sends all project files as one text.** AI Studio can't say which file it was, and approving covers the whole set. Codex cuts this text at 32 KB, so neither the agent nor AI Studio gets the rest. The alert then says **May be cut by the agent**.
 - **Files that an agent reads with a tool** are not checked, unless they are instruction files that Claude Code adds by itself.
