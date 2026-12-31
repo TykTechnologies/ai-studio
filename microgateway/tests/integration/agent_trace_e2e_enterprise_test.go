@@ -145,8 +145,8 @@ type edgeE2E struct {
 }
 
 // newEdgeE2E boots the microgateway with an LLM, a guarded LLM whose
-// request filter blocks everything, and a Studio tool, all granted to one
-// App; capture on, with the edge content pipeline the hub's snapshot
+// request filter blocks everything (but edits one text), and a Studio
+// tool, all granted to one App; capture on, with the edge content pipeline the hub's snapshot
 // configures (redacted, header ceiling redacted) and the hub's fingerprint
 // key (decision D4).
 func newEdgeE2E(t *testing.T) *edgeE2E {
@@ -200,7 +200,10 @@ func newEdgeE2E(t *testing.T) *edgeE2E {
 	guarded := &mgwdb.LLM{Name: "Guarded", Slug: "guarded", Vendor: "openai", Endpoint: vendorSrv.URL,
 		APIKeyEncrypted: keyEnc, DefaultModel: "gpt-4", IsActive: true}
 	require.NoError(t, db.Create(guarded).Error)
-	filter := &mgwdb.Filter{Name: "guard", Script: `output := {block: true, message: "policy says no"}`, IsActive: true}
+	filter := &mgwdb.Filter{Name: "guard", Script: `output := {block: true, message: "policy says no"}
+if input.messages[0].content == "HIDE THIS" {
+    output = {block: false, messages: [{role: "user", content: "hidden"}, {role: "user", content: "more"}]}
+}`, IsActive: true}
 	require.NoError(t, db.Create(filter).Error)
 	require.NoError(t, db.Create(&mgwdb.LLMFilter{LLMID: guarded.ID, FilterID: filter.ID, IsActive: true}).Error)
 

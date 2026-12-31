@@ -103,6 +103,12 @@ func scriptWouldBe(f *models.Filter, in *ScriptInput, out *ScriptOutput) *Script
 	case out.Block:
 		action, verb = guardrails.ActionBlock, "blocked"
 	case rewrites(in, out):
+		if in.EditNotApplied != nil {
+			if reason := in.EditNotApplied(out); reason != "" {
+				events := append([]ComplianceEventOutput(nil), out.ComplianceEvents...)
+				return &ScriptOutput{Block: true, ComplianceEvents: append(events, NotAppliedEvent(f, reason, requestIDOf(in)))}
+			}
+		}
 		action, verb = WouldBeRewrite, "rewritten"
 	default:
 		return out
@@ -118,6 +124,21 @@ func scriptWouldBe(f *models.Filter, in *ScriptInput, out *ScriptOutput) *Script
 		Description: fmt.Sprintf("filter %q would have %s the %s", f.Name, verb, subject(in)),
 		Metadata:    eventScope(f, in, map[string]interface{}{"action": action}),
 	})}
+}
+
+// NotAppliedEvent is the event of a script whose edit of the messages can't be
+// written into the request, which refuses it.
+func NotAppliedEvent(f *models.Filter, reason, requestID string) ComplianceEventOutput {
+	meta := map[string]interface{}{FilterIDKey: f.ID, "reason": reason, "blocked": true}
+	if requestID != "" {
+		meta["request_id"] = requestID
+	}
+	return ComplianceEventOutput{
+		EventType:   FilterErrorEvent,
+		Severity:    "warning",
+		Description: fmt.Sprintf("filter %q changed messages in a way that can't be written into the request; the gateway refuses such a request", f.Name),
+		Metadata:    meta,
+	}
 }
 
 // rewrites reports whether the call site would have changed the text: LLM

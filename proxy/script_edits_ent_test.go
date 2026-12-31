@@ -1,0 +1,225 @@
+//go:build enterprise
+
+package proxy
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
+	"github.com/TykTechnologies/midsommar/v2/scripting"
+)
+
+// These scripts redact a text, or only add a message, and return another
+// number of messages than they were shown.
+const (
+	redactAndAdd = `text := import("text")
+msgs := [{role: "system", content: "be careful"}]
+for m in input.messages { msgs = append(msgs, {role: m.role, content: text.replace(m.content, "SECRET", "[R]", -1)}) }
+output := {block: false, messages: msgs}`
+	onlyAdd = `msgs := [{role: "system", content: "be careful"}]
+for m in input.messages { msgs = append(msgs, m) }
+output := {block: false, messages: msgs}`
+)
+
+// lostEdits are the routes where such an edit has no way into the body.
+// addRefused: those that refuse any other number of messages, as before.
+var lostEdits = []struct {
+	name, format, path, body string
+	role                     string
+	index                    float64
+	addRefused               bool
+}{
+	{"ollama generate", "ollama", "/api/generate", `{"system":"s","prompt":"SECRET"}`, "user", 1, false},
+	{"ollama completions", "ollama", "/v1/completions", `{"prompt":"SECRET"}`, "user", 0, false},
+	{"ollama responses", "ollama", "/v1/responses", `{"input":[{"role":"user","content":"a"},{"role":"assistant","content":"SECRET"}]}`, "assistant", 1, false},
+	{"anthropic complete", "anthropic", "/v1/complete", `{"prompt":"SECRET"}`, "user", 0, false},
+	{"google embeddings", "google_ai", "/v1beta/models/m:embedContent", `{"content":{"parts":[{"text":"SECRET"}]}}`, "user", 0, false},
+	{"google interactions", "google_ai", "/v1beta/interactions", `{"system_instruction":"SECRET","input":"a"}`, "system", 0, false},
+	{"openai decisions", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"model":"m","input":"a","questions":[{"type":"noul","instructions":"SECRET?"}]}`, "system", 0, false},
+	{"system one", requestFilterFormatSystemOne, "/v1/systemone", `{"model":"m","state":"a","questions":{"q":{"type":"noul","instructions":"SECRET?"}}}`, "system", 0, false},
+	{"converse", "bedrock", "/model/m/converse", `{"messages":[{"role":"user","content":[{"text":"SECRET"}]}]}`, "user", 0, true},
+	{"hugging face", "huggingface", "/x", `{"inputs":"SECRET"}`, "user", 0, true},
+	{"responses", requestFilterFormatOpenAIResponses, "/v1/responses", `{"input":"SECRET"}`, "user", 0, true},
+	{"embeddings", requestFilterFormatOpenAIInput, "/v1/embeddings", `{"input":["a","SECRET"]}`, "user", 1, true},
+}
+
+func runEdit(t *testing.T, script, mode, format, path, body string) (string, error) {
+	t.Helper()
+	filter := scriptFilter("hide secrets", script)
+	filter.ID, filter.Mode = 42, mode
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary"+path, strings.NewReader(body))
+	ctx := requestid.WithID(r.Context(), "tyai_0123456789abcdef0123456789abcdef", "")
+	llm := &models.LLM{Name: "my llm", Vendor: models.OPENAI, Filters: []*models.Filter{filter}}
+	llm.ID = 7
+	out, err := New(nil, nil, &Config{}).runRequestFilters(llm, r.WithContext(ctx), []byte(body), format, "m")
+	return string(out), err
+}
+
+// notAppliedLines are the log lines about an edit that was not applied.
+func notAppliedLines(t *testing.T, logs string) (out []map[string]any) {
+	t.Helper()
+	for _, line := range strings.Split(logs, "\n") {
+		var fields map[string]any
+		if strings.Contains(line, scriptEditNotApplied) && json.Unmarshal([]byte(line), &fields) == nil {
+			out = append(out, fields)
+		}
+	}
+	return out
+}
+
+// An edit that can't be written into the request refuses it, rather than
+// sending the text the script took out. One log line lets the script's owner
+// find it; the line and the error hold no text of the request.
+func TestScriptEdits_NotAppliedRefuses(t *testing.T) {
+	for _, tc := range lostEdits {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			out, err := runEdit(t, redactAndAdd, "", tc.format, tc.path, tc.body)
+			require.Error(t, err)
+			assert.Empty(t, out)
+			pb := policyBlockOf(err)
+			require.NotNil(t, pb)
+			assert.Equal(t, scriptEditNotApplied, pb.Code)
+			assert.Contains(t, err.Error(), "hide secrets")
+			assert.Contains(t, err.Error(), "tyai_0123456789abcdef0123456789abcdef")
+			assert.NotContains(t, err.Error(), "SECRET")
+
+			lines := notAppliedLines(t, logs.String())
+			require.Len(t, lines, 1, logs.String())
+			line := lines[0]
+			assert.NotContains(t, logs.String(), "SECRET")
+			assert.NotContains(t, logs.String(), "[R]")
+			for k, want := range map[string]any{
+				"level": "warn", "filter_name": "hide secrets", "filter_id": 42.0, "llm": "my llm", "llm_id": 7.0, "app_id": 0.0,
+				"request_id": "tyai_0123456789abcdef0123456789abcdef", "format": tc.format, "path": "/llm/rest/primary" + tc.path,
+				"reason": scriptEditNotApplied, "message_index": tc.index, "message_role": tc.role, "request_sent": false,
+			} {
+				assert.Equal(t, want, line[k], k)
+			}
+			assert.Equal(t, line["messages_shown"].(float64)+1, line["messages_returned"])
+		})
+	}
+}
+
+// In log-only mode the request goes on, and the same line says so.
+func TestScriptEdits_NotAppliedLogOnly(t *testing.T) {
+	for _, tc := range lostEdits {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			out, err := runEdit(t, redactAndAdd, models.FilterModeLogOnly, tc.format, tc.path, tc.body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.body, out)
+			lines := notAppliedLines(t, logs.String())
+			require.Len(t, lines, 1, logs.String())
+			assert.Equal(t, true, lines[0]["request_sent"])
+			assert.Equal(t, tc.role, lines[0]["message_role"])
+			assert.NotContains(t, logs.String(), "SECRET")
+		})
+	}
+}
+
+// A script that only adds messages is treated as before.
+func TestScriptEdits_OnlyAdded(t *testing.T) {
+	for _, tc := range lostEdits {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			out, err := runEdit(t, onlyAdd, "", tc.format, tc.path, tc.body)
+			if tc.addRefused {
+				require.Error(t, err)
+				lines := notAppliedLines(t, logs.String())
+				require.Len(t, lines, 1)
+				assert.NotContains(t, lines[0], "message_index")
+				return
+			}
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.body, out)
+			assert.Empty(t, notAppliedLines(t, logs.String()))
+		})
+	}
+}
+
+// Edits that have a way into the body are not refused.
+func TestScriptEdits_Applied(t *testing.T) {
+	const redact = `text := import("text")
+msgs := []
+for m in input.messages { msgs = append(msgs, {role: m.role, content: text.replace(m.content, "SECRET", "[R]", -1)}) }
+output := {block: false, messages: msgs}`
+	const dropLast = `output := {block: false, messages: input.messages[:len(input.messages)-1]}`
+	for _, tc := range lostEdits {
+		out, err := runEdit(t, redact, "", tc.format, tc.path, tc.body)
+		require.NoError(t, err, tc.name)
+		assert.JSONEq(t, strings.ReplaceAll(tc.body, "SECRET", "[R]"), out, tc.name)
+	}
+	for _, body := range []string{
+		`{"messages":[{"role":"user","content":"hi"},{"role":"user","content":"SECRET"}]}`,
+		`{"messages":[{"role":"user","content":"SECRET"},{"role":"user","content":"SECRET"}]}`,
+	} {
+		out, err := runEdit(t, dropLast, "", "openai", "/v1/chat/completions", body)
+		require.NoError(t, err)
+		assert.Equal(t, 1, strings.Count(out, `"role"`), out)
+	}
+}
+
+// A payload that is used in place of the messages is no lost edit.
+func TestScriptEdits_PayloadUsed(t *testing.T) {
+	script := redactAndAdd[:len(redactAndAdd)-1] + `, payload: text.replace(input.raw_input, "SECRET", "[P]", -1)}`
+	for _, mode := range []string{"", models.FilterModeLogOnly} {
+		logs := captureLogs(t)
+		out, err := runEdit(t, script, mode, "ollama", "/api/generate", `{"prompt":"SECRET"}`)
+		require.NoError(t, err)
+		if mode == "" {
+			assert.JSONEq(t, `{"prompt":"[P]"}`, out)
+		}
+		assert.Empty(t, notAppliedLines(t, logs.String()))
+	}
+}
+
+// Administrators find the refusal among the compliance events, under the same
+// reason, and a log-only filter's as what it would have done.
+func TestScriptEdits_ComplianceEvent(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveStatus(http.StatusOK), serveStatus(500), func(primary, _ *models.LLM) {
+		primary.Vendor = models.OLLAMA
+		primary.Failover = models.LLMFailover{}
+	})
+	const path, body = "/llm/call/primary/api/generate", `{"model":"m","prompt":"my SECRET","stream":false}`
+	event := func() (ev models.ComplianceEvent, meta map[string]any) {
+		require.Eventually(t, func() bool {
+			h.complianceEvents()
+			return h.db.Where("metadata LIKE ?", "%"+scriptEditNotApplied+"%").First(&ev).Error == nil
+		}, 10*time.Second, 10*time.Millisecond)
+		require.NoError(t, json.Unmarshal([]byte(ev.Metadata), &meta))
+		assert.NotContains(t, ev.Metadata+ev.Description, "SECRET")
+		assert.NotEmpty(t, meta["request_id"])
+		return ev, meta
+	}
+
+	h.setFilters(scriptFilter("hide", redactAndAdd))
+	resp, out := h.post(path, body)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(out), scriptEditNotApplied)
+	assert.NotContains(t, string(out), "SECRET")
+	assert.Empty(t, h.primaryVendor.calls())
+	ev, meta := event()
+	assert.Equal(t, scripting.FilterErrorEvent, ev.EventType)
+	assert.Equal(t, "hide", ev.FilterName)
+	assert.Equal(t, true, meta["blocked"])
+
+	h.setFilters(logOnly(scriptFilter("hide", redactAndAdd)))
+	resp, _ = h.post(path, body)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, h.primaryVendor.calls(), 1)
+	assert.Equal(t, body, string(h.primaryVendor.calls()[0].Body))
+	_, meta = event()
+	assert.Equal(t, true, meta[scripting.LogOnlyKey])
+	assert.Equal(t, "block", meta[scripting.WouldBeActionKey])
+}

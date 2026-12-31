@@ -13,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
+	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
@@ -520,6 +521,15 @@ func (v *scriptMessages) changed(messages []map[string]interface{}) bool {
 	return !slices.EqualFunc(v.messages, messages, func(m scriptMessage, out map[string]interface{}) bool {
 		return out["role"] == scriptRoleName(m.role) && out["content"] == m.text
 	})
+}
+
+// usesMessages reports whether a script's messages count, and not its payload.
+// A new payload counts beside messages that change nothing, or that the
+// format's extractor doesn't find (found false): scripts got none there, so
+// their payload was used.
+func (v *scriptMessages) usesMessages(out *scripting.ScriptOutput, body []byte, found bool) bool {
+	newPayload := out.Payload != "" && out.Payload != string(body)
+	return len(out.Messages) > 0 && (!newPayload || found && v.changed(out.Messages))
 }
 
 // apply writes the messages a script returned back into body, which v was read
