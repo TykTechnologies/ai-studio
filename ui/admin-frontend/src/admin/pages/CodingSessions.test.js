@@ -8,6 +8,7 @@ import CodingSessions from "./CodingSessions";
 import CodingSessionDetail from "./CodingSessionDetail";
 import { GOVERNED_FACTS, factsIn, governedSession } from "../components/coding-agents/governanceTestFixture";
 import apiClient from "../utils/apiClient";
+import { expectNoRemovedNotice, mockRemoved } from "../utils/retentionTestHelpers";
 
 jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
 let mockGranted = () => true;
@@ -851,5 +852,37 @@ describe("CodingSessionDetail with the context ledger", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
       expect(await within(dialog).findByRole("table", { name: "Context of the call" })).toBeInTheDocument();
     });
+  });
+});
+
+describe("Chat records removed by retention", () => {
+  const removed = (day) => mockRemoved(apiClient, { llm_chat_records: `${day}T00:00:00Z`, proxy_logs: "2026-12-30T00:00:00Z", compliance_events: null });
+
+  it("is said above the list when the period reaches back to them", async () => {
+    removed("2026-12-02");
+    renderAt("/admin/coding-sessions?start=2026-12-01&end=2026-12-20");
+    expect(await screen.findByText(/^Chat records from before 2026-12-02 \(UTC\) were removed by retention. They are missing from/)).toBeInTheDocument();
+    expect(screen.queryByText(/Proxy logs/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2026-12-02" } });
+    await waitFor(() => expect(screen.queryByText(/removed by retention/)).not.toBeInTheDocument());
+  });
+
+  // The session began on 22 December at 10:00.
+  it("is said for a session that began before, and only then", async () => {
+    removed("2026-12-23");
+    const { unmount } = renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText(/^Chat records from before 2026-12-23 .* This session began before that/)).toBeInTheDocument();
+    unmount();
+    apiClient.get.mockClear();
+    removed("2026-12-22");
+    renderAt("/admin/coding-sessions/5");
+    await screen.findByText("Overview");
+    await expectNoRemovedNotice(apiClient);
+  });
+
+  it("leaves the list as it is when it can't be read", async () => {
+    renderAt("/admin/coding-sessions?start=2026-12-01&end=2026-12-20"); // answers 404
+    expect(await screen.findByRole("table", { name: "Coding sessions" })).toBeInTheDocument();
+    await expectNoRemovedNotice(apiClient);
   });
 });

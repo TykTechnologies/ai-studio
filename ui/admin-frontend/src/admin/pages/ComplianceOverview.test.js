@@ -1,9 +1,10 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import ComplianceOverview from "./ComplianceOverview";
 import apiClient from "../utils/apiClient";
 import { PermissionDeniedError, EnterpriseFeatureError } from "../utils/apiErrors";
+import { expectNoRemovedNotice, mockRemoved } from "../utils/retentionTestHelpers";
 
 jest.mock("../utils/apiClient");
 
@@ -44,6 +45,8 @@ jest.mock("../components/common/DateRangePicker", () => ({ onStartDateChange, on
       ["2023-01-01", "2024-01-01"],
       ["2023-01-01", "2024-01-02"],
       ["2024-03-11", "2024-03-10"],
+      ["2025-11-20", "2025-11-22"],
+      ["2025-11-20", "2025-12-05"],
     ].map(([start, end]) => (
       <button
         key={start + end}
@@ -369,5 +372,101 @@ describe("ComplianceOverview checks the date range before applying it", () => {
     fireEvent.click(screen.getByText("update range"));
     await waitFor(() => expect(summaryRanges()).toContain("2023-01-01..2024-01-01"));
     expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+});
+
+// The page shows figures from all three data sets, and trends against the period
+// before, of the same length: 366 days here, so from 2021-12-31 on.
+describe("ComplianceOverview says when records were removed by retention", () => {
+  const none = { llm_chat_records: null, proxy_logs: null, compliance_events: null };
+  const open = async (removed, start, end) => {
+    jest.clearAllMocks();
+    apiClient.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === "/compliance/available" ? { available: true } : {} })
+    );
+    mockRemoved(apiClient, { ...none, ...removed });
+    renderAt("/admin/compliance");
+    await screen.findByTestId("summary-cards");
+    if (!start) return; // the last 7 days
+    fireEvent.click(screen.getByText(`set ${start}..${end}`));
+    fireEvent.click(screen.getByText("update range"));
+    await screen.findByText(start, { selector: "[data-testid=policy-start]" });
+  };
+  const year = ["2023-01-01", "2024-01-01"];
+
+  test.each([
+    ["llm_chat_records", "Chat records"],
+    ["proxy_logs", "Proxy logs"],
+    ["compliance_events", "Compliance events"],
+  ])("only %s, also when they are only in the period before", async (dataset, name) => {
+    await open({ [dataset]: "2022-01-01T00:00:00Z" }, ...year);
+    const notice = await screen.findByText(/removed by retention/);
+    expect(notice).toHaveTextContent(
+      `${name} from before 2022-01-01 (UTC) were removed by retention. This page covers 2023-01-01 to 2024-01-01, its trends compare with the days from 2021-12-31 on, and budgets count from the start of their budget period, so figures and trends can be incomplete.`
+    );
+  });
+
+  test("one notice for several data sets", async () => {
+    await open({ llm_chat_records: "2023-05-01T00:00:00Z", proxy_logs: "2023-06-01T00:00:00Z" }, ...year);
+    const notice = await screen.findByText(/removed by retention/);
+    expect(notice).toHaveTextContent("Chat records from before 2023-05-01 (UTC) were removed by retention. Proxy logs from before 2023-06-01 (UTC)");
+    expect(notice).not.toHaveTextContent("Compliance events");
+  });
+
+  test("nothing when none were, or only earlier ones", async () => {
+    const before = "2021-12-31T00:00:00Z";
+    await open({ llm_chat_records: before, proxy_logs: before, compliance_events: before }, ...year);
+    await expectNoRemovedNotice(apiClient);
+  });
+
+  // A budget on these days counts from 23 October at the earliest, 31 days before
+  // the end; the period before begins on 17 November.
+  test("chat records go by the budget period, the others don't", async () => {
+    const days = ["2025-11-20", "2025-11-22"];
+    await open({ llm_chat_records: "2025-11-10T00:00:00Z" }, ...days);
+    expect(await screen.findByText(/removed by retention/)).toHaveTextContent("Chat records from before 2025-11-10 (UTC)");
+    cleanup();
+    await open({ proxy_logs: "2025-11-10T00:00:00Z", compliance_events: "2025-11-10T00:00:00Z" }, ...days);
+    await expectNoRemovedNotice(apiClient);
+  });
+
+  test("a past range: nothing for chat records removed exactly 31 days before its end, the notice for one day later", async () => {
+    const days = ["2025-11-20", "2025-11-22"]; // it ends at midnight after the 22nd
+    await open({ llm_chat_records: "2025-10-23T00:00:00Z" }, ...days);
+    await expectNoRemovedNotice(apiClient);
+    cleanup();
+    await open({ llm_chat_records: "2025-10-24T00:00:00Z" }, ...days);
+    expect(await screen.findByText(/removed by retention/)).toBeInTheDocument();
+  });
+
+  // With the clock at noon, 31 days back is noon of 17 February.
+  describe("up to now", () => {
+    beforeEach(() => {
+      jest.useFakeTimers("modern");
+      jest.setSystemTime(new Date("2026-03-20T12:00:00Z"));
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    test.each([
+      ["2026-02-12", "36 days ago, the shortest retention period"],
+      ["2026-02-17", "31 days ago, where the longest budget period can begin"],
+    ])("the default view shows nothing for chat records from before %s: %s", async (day) => {
+      await open({ llm_chat_records: `${day}T00:00:00Z` });
+      await expectNoRemovedNotice(apiClient);
+    });
+
+    test("the default view shows the notice for chat records from before one day later, 30 days ago", async () => {
+      await open({ llm_chat_records: "2026-02-18T00:00:00Z" });
+      expect(await screen.findByText(/removed by retention/)).toHaveTextContent("Chat records from before 2026-02-18 (UTC)");
+    });
+
+    // Its end alone would put the start of the budget period after these.
+    test("a range that ends in the future counts from now", async () => {
+      jest.setSystemTime(new Date("2025-11-22T12:00:00Z"));
+      await open({ llm_chat_records: "2025-10-23T00:00:00Z" }, "2025-11-20", "2025-12-05");
+      expect(await screen.findByText(/removed by retention/)).toBeInTheDocument();
+    });
   });
 });
