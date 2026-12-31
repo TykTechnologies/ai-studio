@@ -2,6 +2,7 @@ package retention
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -318,6 +319,42 @@ func TestPurge_CheckedAgain_Postgres(t *testing.T) {
 		skipDeletes(t, db, "OLD.id > 0")
 		assert.Equal(t, failed, results(purge(t, s)))
 	})
+}
+
+// Only the time limit gives a check up: not an error, nor Studio stopping. The next
+// pass checks again.
+func TestPurge_CheckInterrupted_Postgres(t *testing.T) {
+	for _, stops := range []bool{false, true} {
+		pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+			s, _ := purger(t, db, nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			first := true
+			require.NoError(t, db.Callback().Row().Before("*").Register("test:interrupt", func(tx *gorm.DB) {
+				if !first || !strings.HasPrefix(tx.Statement.SQL.String(), "SELECT COUNT(*) FROM (SELECT 1 FROM llm_chat_records") {
+					return
+				}
+				if first = false; stops {
+					cancel()
+				} else {
+					_ = tx.AddError(errors.New("no answer"))
+				}
+			}))
+			skipDeletes(t, db, "OLD.id = 2")
+			old(t, db, ago(50), 3)
+			outcome := models.RetentionFailed
+			if stops {
+				outcome = models.RetentionStopped
+			}
+			runs, err := s.Purge(ctx, always)
+			require.NoError(t, err)
+			require.Equal(t, []result{{chats, models.RetentionBatch, 2, outcome}}, results(runs))
+			assert.Equal(t, !stops, strings.Contains(runs[0].Error, "no answer"))
+			runs = purge(t, s)
+			require.Equal(t, []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
+			assert.Equal(t, "expired chat records that were not deleted: 1", runs[0].Error)
+		})
+	}
 }
 
 // A run that wasn't checked, as a day needed a repair, doesn't count as checked.
