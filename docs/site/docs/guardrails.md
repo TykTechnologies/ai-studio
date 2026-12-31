@@ -179,7 +179,24 @@ Each definition is classified as its whole JSON object, and decoded. A list rese
 
 Unset, the action is `remove` on a filter whose action is `block` or `quarantine`, and `log` otherwise. Tool definitions are scanned on requests only, and the setting is off by default. Compliance events name them with `kinds` `tool_definition` and the tool in `tool_names`. The HTTP classifier receives a definition as role `system` with `kind: "tool_definition"` and `tool_name`; providers that do not handle tool segments receive it as user text, Azure AI Content Safety Prompt Shields as a document.
 
-**Codex and namespaces.** Codex groups its own tools and those of its MCP servers in namespaces. The namespace's name and description are scanned, and each tool in it. A flagged tool is removed from its namespace, and a namespace left empty is removed too. With some models Codex finds MCP tools by searching; the tools a search returns are scanned when Codex sends them to the model, and a search may end up with none. Built-in tools and MCP server entries (`type: mcp`) are not scanned as tool definitions.
+**Codex and namespaces.** Codex groups tools in namespaces, its own and, [with some models](#mcp-tools-of-coding-agents), those of its MCP servers. The namespace's name and description are scanned, and each tool in it. A flagged tool is removed from its namespace, and a namespace left empty is removed too. With some models Codex finds MCP tools by searching; the tools a search returns are scanned when Codex sends them to the model, and a search may end up with none. Built-in tools and MCP server entries (`type: mcp`) are not scanned as tool definitions.
+
+#### MCP tools of coding agents
+
+A guardrail can only scan the definitions that an agent sends. Not every agent sends those of its MCP tools:
+
+| Agent | Definitions of MCP tools | Scanned |
+|---|---|---|
+| Codex, with a model for which it uses its `exec` tool, such as `gpt-5.6-luna` | Not sent. The request has only the MCP server's name and its instructions, and the model can still call the tools | No |
+| Codex, with a model without `exec`, such as `gpt-5.4` | All, in every request | Yes |
+| Codex, with a model with which it finds MCP tools by searching, such as `gpt-5.5` | The tools that a search returns | Yes, those |
+| Claude Code, as it is set by default | Each one once the model has loaded the tool, before its first call | Yes, but not the tools that the model never loads |
+
+What the agents send was tested with Codex CLI 0.180.0 and Claude Code 2.1.358, except for the row about searching. Other versions and models can differ.
+
+So for Codex, don't rely on this scan to find a poisoned MCP tool. Allow only MCP servers that you have checked, with the [`mcp` section of a policy](./coding-agent-policies.md#mcp-servers). Give each one its name and its URL or command: with the name alone, Codex allows any remote server that has this name. In the Enterprise Edition, lock that section, so that users can't add other servers.
+
+#### Refused and blocked requests
 
 A Responses request with tool-definition scanning on is refused when its tool definitions have a repeated key or a key in unusual case, as in the other formats.
 
