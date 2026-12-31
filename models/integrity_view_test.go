@@ -153,7 +153,7 @@ func TestListIntegrityAlerts_NotWatched_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []uint{plain, hides, server}, names(models.IntegrityAlertFilter{}))
 
-		_, err = models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, plain, admin, now)
+		_, err = models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, plain, nil, admin, now)
 		require.NoError(t, err)
 		_, _, err = models.SetIntegrityToolWatch(db, plain, false, admin, now)
 		require.NoError(t, err)
