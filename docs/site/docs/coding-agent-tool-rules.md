@@ -75,14 +75,14 @@ Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask
 - **Deny and ask rules compare arguments as they are typed,** apart from the rules with a path above. The path in a rule is compared as it is written: `./scripts/a.sh` and `scripts/a.sh` are two different paths for a rule.
 - **An allow rule matches only as written,** with the same case, quotes and endings.
 - **A `*` at the end of an allow rule also covers any further arguments.**
-- **An allow rule for a folder, such as `shell:cat src/*`, doesn't cover a path with `..` after a folder name,** even if the path stays inside the folder. The agent's own permissions then decide. With text between two wildcards, as in `*src/*`, this goes for every path in the command. A wildcard at the start of the rule or of a word covers any path, and so does one for the value of an option, as in `--out=*`. So put the folder first if the rule is meant for one folder.
+- **An allow rule for a folder, such as `shell:cat src/*`, doesn't cover a path with `..` after a folder name,** even if the path stays inside the folder. The agent's own permissions then decide. With text between two wildcards, as in `*src/*`, this goes for every path in the command. A wildcard at the start of the rule or of a word also covers folders outside: `*src/a` allows `../other/src/a`. So does one for the value of an option, as in `--out=*`. So put the folder first if the rule is meant for one folder.
 - **In an allow rule, `../*` covers one level up.** Add a rule for each further level.
 - **An allow rule with a wildcard doesn't cover commands that run other commands,** such as `docker exec`. The agent then asks as usual. The form says so when you write such a rule.
 - **A script's content isn't looked at.** A rule that names a script also applies when a shell runs that script, but not to the commands inside it.
 - **Rules check the command as the agent sends it.** They don't see what a program or the computer's own settings make of it. Use them together with the agent's own permissions and sandbox, not instead of them.
 - **On Windows,** write a folder on a network share as `**/server/share/**`. A leading `//` is refused. If the server has several names, such as a short and a full one, add a rule for each. An allow rule can't name a share.
 
-Keep a policy to a few hundred rules. With many more, checking a long command, or one line with many commands, can end before it is complete, and the call then counts as not fully checked.
+**The check has a time limit.** How long it takes depends on the length of the command, on how many commands are in one line, and on the number of rules. A very long command, or a line with very many commands, can reach the limit even with few rules, and sooner on Windows. Then only rules with [Block when a check fails](#block-when-a-check-fails) count. Keep a policy to a few hundred rules.
 
 ### Block when a check fails
 
