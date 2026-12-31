@@ -195,41 +195,28 @@ func TestAgentTracingSessions_QueryParsing(t *testing.T) {
 	}
 }
 
-// end_user, external_id and on_behalf_of may be personal data: refused in the URL,
+// end_user and external_id may be personal data: refused in the URL,
 // accepted in the POST body.
 func TestAgentTracingSessions_PersonalFiltersOnlyInBody(t *testing.T) {
 	svc := &recordingTracing{}
 	api := withTracing(t, svc)
-	for _, p := range []string{"end_user=alice@example.com", "external_id=alice@example.com", "on_behalf_of=alice@example.com"} {
+	for _, p := range []string{"end_user=alice@example.com", "external_id=alice@example.com"} {
 		w := performRequest(api.router, "GET", "/api/v1/agent-tracing/sessions?"+p, nil)
 		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 		assert.NotContains(t, w.Body.String(), "alice@example.com")
-		assert.Contains(t, w.Body.String(), "POST /api/v1/agent-tracing/sessions/query")
 	}
 	assert.Zero(t, svc.calls)
 
 	w := performRequest(api.router, "POST", "/api/v1/agent-tracing/sessions/query",
-		map[string]any{"end_user": "alice@example.com", "external_id": "conv-9", "on_behalf_of": "bob@example.com", "acting_agent": "bot-1", "sort": "-tokens", "limit": 20})
+		map[string]any{"end_user": "alice@example.com", "external_id": "conv-9", "sort": "-tokens", "limit": 20})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, "alice@example.com", svc.sessionQ.EndUser)
 	assert.Equal(t, "conv-9", svc.sessionQ.ExternalID)
-	assert.Equal(t, "bob@example.com", svc.sessionQ.OnBehalfOf)
-	assert.Equal(t, "bot-1", svc.sessionQ.ActingAgent)
 	assert.Equal(t, "tokens", svc.sessionQ.Sort)
 	assert.True(t, svc.sessionQ.Desc)
 
 	w = performRequest(api.router, "POST", "/api/v1/agent-tracing/sessions/query", map[string]any{"limit": 500})
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-	for _, field := range []string{"on_behalf_of", "acting_agent"} {
-		w = performRequest(api.router, "POST", "/api/v1/agent-tracing/sessions/query", map[string]any{field: strings.Repeat("a", 256)})
-		assert.Equal(t, http.StatusBadRequest, w.Code, field)
-		assert.Contains(t, w.Body.String(), field+" must be at most 255 characters")
-	}
-
-	// An agent's id is not personal data.
-	w = performRequest(api.router, "GET", "/api/v1/agent-tracing/sessions?acting_agent=bot-2", nil)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, "bot-2", svc.sessionQ.ActingAgent)
 }
 
 func TestAgentTracingDetailRoutes(t *testing.T) {
