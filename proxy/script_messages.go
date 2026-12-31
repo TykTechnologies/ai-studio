@@ -163,8 +163,9 @@ var promptRoles = func() map[string]llms.ChatMessageType {
 
 // promptText are the strings of a field of promptRoles that are prompt text:
 // the field itself, and in lists, contents and parts the strings and the
-// members named text. Any other string is a type, a role or an id.
-var promptText = regexp.MustCompile(`^/[^/]+(/\d+|/content|/parts)*(/text)?$`)
+// members named text, in any letter case. Any other string is a type, a role or
+// an id.
+var promptText = regexp.MustCompile(`(?i)^/[^/]+(/\d+|/content|/parts)*(/text)?$`)
 
 // addPrompts adds the texts of promptRoles, in any letter case, that a body of
 // this shape has no use for: which fields the vendor reads is not certain. It

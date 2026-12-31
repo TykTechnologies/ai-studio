@@ -87,6 +87,8 @@ var scriptViews = []struct {
 	{"template beside an input", "ollama", "/api/generate", `{"input":"safe","template":"SECRET"}`, []string{"user: safe", "user: SECRET"}, false},
 	{"prompt in another letter case", "ollama", "/api/generate", `{"input":"safe","Prompt":"SECRET"}`, []string{"user: safe", "user: SECRET"}, false},
 	{"input in another letter case", "ollama", "/api/embed", `{"input":"safe","Input":["SECRET","b"]}`, []string{"user: safe", "user: SECRET", "user: b"}, false},
+	{"messages under an input in another letter case", "ollama", "/v1/responses", `{"input":"safe","Input":[{"Role":"user","Content":"SECRET"}]}`, []string{"user: safe", "user: SECRET"}, false},
+	{"parts under an input in another letter case", "ollama", "/v1/responses", `{"input":"safe","Input":[{"role":"user","content":[{"type":"input_text","Text":"SECRET"}]}]}`, []string{"user: safe", "user: SECRET"}, false},
 	{"instructions in another letter case", "ollama", "/v1/responses", `{"input":"safe","Instructions":"SECRET"}`, []string{"user: safe", "system: SECRET"}, false},
 	{"prompt beside messages", "ollama", "/api/generate", `{"messages":[{"role":"user","content":"safe"}],"prompt":"SECRET"}`, []string{"user: safe", "user: SECRET"}, true},
 	{"input beside messages", "ollama", "/v1/responses", `{"messages":[{"role":"user","content":"safe"}],"input":[{"role":"user","content":"SECRET"}]}`, []string{"user: safe", "user: SECRET"}, true},
