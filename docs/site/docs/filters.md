@@ -165,7 +165,10 @@ input := {
     context: {             // Additional metadata
         llm_id: 123,
         app_id: 456,
-        user_id: 789
+        user_id: 789,
+        format: "openai",      // Request format, as input.format; "" on responses and where there is no request body
+        is_chat: false,        // As input.is_chat
+        is_response: false     // As input.is_response
     }
 }
 ```
@@ -180,6 +183,30 @@ output := {
     compliance_events: []   // Optional: compliance audit events (see Compliance Event Reporting)
 }
 ```
+
+An empty `messages` list means no change. It does not remove messages. To stop the request, set `block: true`.
+
+#### **What `input.messages` holds** {#input-messages}
+
+`input.messages` holds the role and text of the prompt and conversation in the request, for every vendor. Text documents, search results and content parts the gateway doesn't know are separate messages after the one they are in. For a decision request, it holds the evidence and each question's instructions.
+
+`input.messages` does not show:
+
+- tool definitions, and the names of tools;
+- tool calls and thinking, except on OpenAI's Responses API;
+- tool results, except on OpenAI, on Ollama's chat endpoints and on OpenAI's Responses API;
+- a decision request's choices, levels, criteria and question names;
+- stored conversations and prompts that the request only names, and inputs sent as token numbers (OpenAI's embeddings, completions and moderations endpoints refuse these);
+- text in a request's settings: JSON schemas and grammars for the answer, labels and other text in Hugging Face `parameters`, and the `instructions` of Anthropic's context compaction (`context_management`);
+- refusals and the names of participants;
+- files and documents sent as base64, images, audio and video;
+- Google and Vertex bodies that aren't plain JSON, and decision requests with a field of an unexpected type.
+
+Except where noted, a request with such content is not refused, and an empty list does not mean there is nothing to check. `input.messages` can also leave out text when a request has an unusual shape. On such requests, text from separate fields such as `prompt` or `system` comes after the conversation, so the last message is not always the newest user turn. A script that must see everything should read `input.raw_input`.
+
+A request whose messages can't be read is refused with `Policy error: the request could not be read for screening`. This includes a content part without a `type`, or a plain string in the content list, which some OpenAI-compatible servers accept, and an OpenAI Responses request with an input item of an unknown type. A chat, decision, OpenAI Responses, embeddings, completions or moderations request is also refused if it spells a key such as `messages`, `role` or `content` in another letter case (`Messages`). On Amazon Bedrock, Hugging Face and Ollama, a script filter refuses a request with `messages` that spells such a key in another letter case. Other prompt fields in another letter case, such as `Prompt`, are shown to the script. A Google request with both `systemInstruction` and `system_instruction` is refused too. If all the LLM's request filters are log-only, the request passes and is recorded as not checked. If a filter changes the body so that its messages can't be read, the request is refused when an enforcing filter follows.
+
+Script filters also refuse a request whose field names take up far too much space.
 
 ---
 
@@ -293,8 +320,10 @@ for msg in input.messages {
     }
 }
 
+output := {block: false, payload: "", message: ""}
+
 if has_ssn {
-    output := {
+    output = {
         block: true,
         payload: "",
         message: "Blocked: SSN detected"
@@ -307,7 +336,7 @@ if has_ssn {
         "[EMAIL]"
     )
 
-    output := {
+    output = {
         block: false,
         payload: modified_payload,
         message: "Emails redacted"
@@ -322,7 +351,7 @@ if has_ssn {
 The `midsommar` module provides helper functions for common message modification tasks:
 
 1. **`redact_pattern(input, pattern, replacement)`**:
-   - Redacts a regex pattern from all messages (system, user, assistant)
+   - Redacts a regex pattern from the request's text, including tool call arguments and tool results
    - Parameters:
      - `input` - The input object provided to your script
      - `pattern` - Regular expression pattern (string)
@@ -332,7 +361,36 @@ The `midsommar` module provides helper functions for common message modification
 
 **Vendor-Agnostic**: Helper functions automatically handle differences between OpenAI, Anthropic, Google AI, and other vendor formats.
 
-On Amazon Bedrock requests, `redact_pattern` and `tyk.redact` rewrite the text in the request body in place: system and content blocks, tool calls, tool results, images and documents are kept as they are, so Bedrock still accepts the request. Model settings under `additionalModelRequestFields` are never rewritten.
+`redact_pattern` and `tyk.redact` rewrite the text in the request body in place, for every vendor format, and keep the rest as sent. They read `input.raw_input`, so changes a script made to `input.messages` are ignored.
+
+- **Rewritten:** system prompts, messages, prompts, embeddings inputs, decision inputs, tool call arguments, tool results, unsigned reasoning, documents sent as text, and any field the gateway does not know.
+- **Not redacted.** Text there reaches the vendor:
+  - images, audio, video, PDFs and other binary files, and text files in UTF-16 or labelled as an image, audio, video or PDF. These files are not checked;
+  - signed thinking and encrypted content;
+  - ids, model names, settings, metadata, tool definitions and numbers;
+  - Codex's `client_metadata` and Claude Code's `safeguards` (except its list of refused calls).
+- **Refused if the pattern matches:** object keys, tool names, addresses of images or files, text files (such as CSV or JSON) sent as base64, in a data URL, as an OpenAI file part or as Google `inlineData`, signatures that don't look like one and text split over two parts of a user or system message.
+- **Always refused**, whatever the pattern:
+  - a request with a repeated key (in tool call arguments sent as a string, a repeated key is refused only if the pattern matches);
+  - a file whose type says it is text but that can't be decoded;
+  - a request whose field names, including those in tool call arguments, take up far too much space.
+
+If a match runs across two neighbouring text parts of an assistant message, the request is refused, and later turns are refused too until that message is no longer sent. Text split around a tool call or thinking block, over the parts of a tool result, or over two messages is not found. Nor is text split over text blocks inside documents and search results. Values that look like a vendor's signature are not checked. In Claude Code's `safeguards`, the user's identity (which may include an email address) and auto-mode rules are not redacted.
+
+The gateway can't verify the signature of a thinking block, so a forged block reaches the vendor unredacted. Conversations started before the filter was turned on, or on an LLM without it, may also hold secrets in signed thinking. Earlier versions removed thinking blocks from Anthropic-style requests, so this is new there.
+
+A body that isn't valid JSON, such as a multipart upload, is rewritten as plain text. Secrets in a compressed body, or written with JSON escapes in a malformed one, are not redacted. To block such requests, check `input.segments_readable`, which is false for them.
+
+A pattern sees one string at a time. `password: ...` does not match the tool argument `{"password": "hunter2"}`.
+
+**Several redactions in one script.** To redact in several steps, pass the result of one call as `raw_input` of the next, in a new map. When you build your own input map, pass `context: input.context`. Without it the gateway can't tell what the text is: matching ids and model names are rewritten too, a key that matches is refused, and text split over two parts isn't caught. Signed thinking and encrypted content are rewritten as well, and the vendor may then refuse the request. Without `context`, tool output that is JSON is also read as JSON, so numbers in it are not redacted.
+
+```tengo
+tyk := import("tyk")
+body := tyk.redact(input, ["pii"], "[PII]")
+body = tyk.redact_pattern({raw_input: body, context: input.context}, "PRJ-\\d{4}", "[PROJECT]")
+output := {block: false, payload: body, message: ""}
+```
 
 ---
 
@@ -359,7 +417,30 @@ for msg in input.messages {
 output := {block: false, messages: modified, message: ""}
 ```
 
-A script that returns `messages` has the request body rebuilt from them, as plain `{role, content}` messages: tool calls and tool results (Anthropic `tool_use` / `tool_result`, OpenAI `tool_calls` / `tool_call_id`, Google `functionCall` / `functionResponse`), images and `cache_control` are not carried over. On tool-using requests, return a `payload` instead. Guardrail filters are not affected: they rewrite only the redacted strings and keep the rest of the body.
+If a script returns the same messages in the same order with the same roles, only the text it changed is replaced. Tools, images and `cache_control` stay, and unchanged messages leave the body exactly as it was. One exception: if a script changes text across several parts of a message and the gateway can't find where the parts meet, the text goes into the first part. The other text parts are removed, with their `cache_control`.
+
+Adding or removing messages, or changing a role, rebuilds the body from roles and text. In a request with tools or attachments, this drops them. Some requests can't be rebuilt:
+
+- **Amazon Bedrock, Hugging Face, and OpenAI's Responses, embeddings, completions and moderations endpoints** refuse added or removed messages.
+- **Prompt endpoints** (Ollama `/api/generate`, `/v1/completions` and `/v1/responses`, Anthropic `/v1/complete`, Google embeddings) and **decision requests** ignore a message the script only added. If the script removed or changed a text and that change can't be written into the request, the request is refused. On a decision request, a script that changes the evidence must not also add a user message: the request is refused, because nothing tells which message is the evidence.
+- **A change of role alone** is refused on Amazon Bedrock and Hugging Face. OpenAI's Responses, embeddings, completions and moderations endpoints, the prompt endpoints above, Google's Interactions API and decision requests ignore it: the request goes out with its original roles.
+- **Merging several messages into one** is refused on all of these, and on Ollama's and Bedrock's Responses API.
+
+A script can return `payload` instead of `messages`. If it returns both, changed messages win. On prompt endpoints, Amazon Bedrock and Hugging Face, a new `payload` wins instead, and the changed messages are dropped without a log line. Return only one of the two.
+
+Tool calls and results stay in the request, and text in them that `input.messages` does not show is not redacted by a script that edits messages. `tyk.redact` and `tyk.redact_pattern` cover it.
+
+#### When a script's change can't be applied
+
+The gateway refuses the request with status 400 and the reason code `script_edit_not_applied`, instead of sending text the script removed. The error names the filter and the request ID. AI Studio and the Microgateway log one line per refusal, with no message text in it:
+
+```json
+{"level":"warn","reason":"script_edit_not_applied","filter_name":"Redact secrets","filter_id":7,"llm":"Local Ollama","llm_id":3,"app_id":12,"request_id":"0b6f...","format":"ollama","path":"/llm/rest/local-ollama/api/generate","messages_shown":1,"messages_returned":2,"request_sent":false,"message_index":0,"message_role":"user","message":"a filter script changed messages in a way that can't be written into this request; the request was refused"}
+```
+
+`message_index` is the first message whose change was lost, counted from 0. The refusal is also a compliance event of type `filter.error` with the same reason code. A filter in log-only mode doesn't refuse: it logs the same line with `"request_sent":true`, and the request is sent unchanged.
+
+To fix the script, return every message in the same order with the same role and change only its text, or return a `payload`.
 
 ---
 
@@ -551,7 +632,7 @@ formatted := fmt.sprintf("Value: %v", val)  // Format strings
 ```tengo
 tyk := import("tyk")
 
-// Redact regex patterns from all messages (vendor-agnostic)
+// Redact regex patterns from the request's text (vendor-agnostic)
 modified := tyk.redact_pattern(input, pattern, replacement)
 // Returns: Modified payload as string
 
