@@ -23,8 +23,8 @@ type line struct {
 	null bool
 	// foreign: the names of PowerShell and cmd.exe count.
 	foreign bool
-	// powershell: the text is read as PowerShell does.
-	powershell bool
+	// powershell: the text is read as PowerShell does. unknown: the line's shell isn't known.
+	powershell, unknown bool
 	// naming is that of the shell that reads the text at the moment.
 	naming
 	// widest is all of them together that the line has had, and inside: the text is one
@@ -99,8 +99,9 @@ type simple struct {
 	// without quotes and without the variables set for it.
 	raw   string
 	forms []string
-	// folded are the forms for rule.folded or rule.lower, once a rule needs them.
-	folded []string
+	// folded are the forms for rule.folded or rule.lower, once a rule needs them, and
+	// maybeFolded and openFolded those of maybe and open.
+	folded, maybeFolded, openFolded []string
 	// paths are more forms, for rules with a path, and unsure those without the directory
 	// if that can be another one. maybe are those of a text that may be no path. See place.go.
 	paths, unsure, maybe []string
@@ -174,7 +175,7 @@ func newLine(c Call, left *work) subject {
 	default:
 		l.endings = -1
 	}
-	l.widest = l.naming
+	l.widest, l.unknown = l.naming, unknown
 	l.first = c.Shell == POSIX
 	if len(command) > maxLength {
 		// Only the whole text counts, and nothing allows it.
@@ -383,7 +384,7 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	}
 	for _, commands := range [][]simple{l.commands, l.joined} {
 		for i := range commands {
-			for _, h := range commands[i].open {
+			for n, h := range commands[i].open {
 				if h.of != everyRule && !r.pathed || !l.left.take(1) {
 					continue
 				}
@@ -392,16 +393,15 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 					of = lastly
 				}
 				if slices.ContainsFunc(of(commands[i].naming), func(g glob) bool { return g.canStart(h.start) }) ||
-					h.of != lastPart && folded != nil && folded.canStart(fold(h.start)) {
+					h.of != lastPart && folded != nil && n < len(commands[i].openFolded) && folded.canStart(commands[i].openFolded[n]) {
 					why |= h.why
 				}
 			}
 			if r.pathed && slices.ContainsFunc(commands[i].unsure, func(s string) bool { return matches(lastly(commands[i].naming), s) }) {
 				why |= notUnderstood
 			}
-			if r.pathed && slices.ContainsFunc(commands[i].maybe, func(s string) bool {
-				return matches(texts(commands[i].naming), s) || folded != nil && matches([]glob{folded}, fold(s))
-			}) {
+			if r.pathed && (slices.ContainsFunc(commands[i].maybe, func(s string) bool { return matches(texts(commands[i].naming), s) }) ||
+				folded != nil && slices.ContainsFunc(commands[i].maybeFolded, func(s string) bool { return matches([]glob{folded}, s) })) {
 				why |= notUnderstood
 			}
 		}
@@ -425,6 +425,23 @@ func (l *line) fold(fold func(string) string) {
 				if s = fold(s); !slices.Contains(c.folded, s) {
 					c.folded = append(c.folded, s)
 				}
+			}
+		}
+	}
+	for _, commands := range [][]simple{l.commands, l.joined} {
+		for i := range commands {
+			c := &commands[i]
+			for _, h := range c.open {
+				if !l.left.take(1 + len(h.start)/8) {
+					return
+				}
+				c.openFolded = append(c.openFolded, fold(h.start))
+			}
+			for _, s := range c.maybe {
+				if !l.left.take(1 + len(s)/8) {
+					return
+				}
+				c.maybeFolded = append(c.maybeFolded, fold(s))
 			}
 		}
 	}
@@ -488,6 +505,21 @@ func (l *line) parse(src string, depth int) {
 		p.list(0)
 		p.bad = p.bad || len(p.docs) > 0 || slices.ContainsFunc(defaults.FindAllStringSubmatch(src, -1), func(m []string) bool { return !shellVariable(m[1]) })
 	}
+	if p.refused && l.unknown && depth == 0 {
+		// Another shell runs it, or PowerShell runs its other lines: these are only for
+		// denials. What follows a << is rather a here-document, which has no commands.
+		if text := strings.Index(src, "<<"); text >= 0 {
+			p.commands = slices.DeleteFunc(p.commands, func(c *command) bool { return c.end > text })
+		}
+		at := len(l.commands)
+		l.also(func() { l.add(p, src, false) })
+		for _, c := range l.commands[at:] {
+			c.open, c.unsure, c.maybe = nil, nil, nil
+			l.joined = append(l.joined, c)
+		}
+		l.commands = l.commands[:at]
+		return
+	}
 	if p.limit {
 		first = false
 		l.missing |= workLimit
@@ -500,6 +532,11 @@ func (l *line) parse(src string, depth int) {
 			l.missing |= notUnderstood
 		}
 	}
+	l.add(p, src, first)
+}
+
+// add adds the commands of a text. first: it is the line itself.
+func (l *line) add(p *splitter, src string, first bool) {
 	for _, c := range p.commands {
 		words := c.words
 		if !l.powershell {
@@ -858,7 +895,9 @@ type splitter struct {
 	depth int
 	bad   bool
 	// limit: it is too deep or too much, and the rest was not read.
-	limit    bool
+	limit bool
+	// refused is that of powershell. Then bad is set too.
+	refused  bool
 	commands []*command
 	docs     []heredoc // whose text starts on the next line
 	// closed is the first ] from closedFrom on, or the end.

@@ -1,6 +1,7 @@
 package toolrule
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -991,20 +992,44 @@ func TestEvaluate_PowerShellUnderstood(t *testing.T) {
 	for _, line := range []string{
 		"git status", "git log --oneline -n 5 | Select-Object -First 3", "npm ci; npm run build", "Get-ChildItem -Recurse -Filter *.go", "Get-Content a.txt -Tail 5", "$x = Get-Date", `$x = "a"; Write-Output "it is $x"`,
 		`Write-Output "a ""b"" c"`, "Write-Output 'it''s'", "git diff HEAD~1 -- a.go", "go test ./... 2>&1", "go build -o a.exe .", "Get-Content a |\n  Select-String b", "ls `\n  -Force",
-		"git log --format=%h,%s", "npm run a:b", "git show HEAD:a.go", "# only a comment", "ls # other", "mgw llm get <id> --x", "git checkout -b a/b",
+		"git log --format=%h,%s", "npm run a:b", "git show HEAD:a.go", "# only a comment", "ls # other", "git checkout -b a/b",
 	} {
 		for _, os := range []string{"linux", "windows"} {
 			assert.Equal(t, Decision{}, set.Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: PowerShell}), "%q on %s", line, os)
 		}
 	}
 	// Blocks, tables, lists, types, methods and operators are gaps, whatever they do.
-	for _, line := range []string{"$x = 1 + 2", "if (Test-Path a) { Remove-Item a }", "foreach ($f in $files) { Write-Output $f }", "ls | Where-Object { $_.Length }", "$x = @{ a = 1 }", "ls @(1, 2)", "$x.a = 1", "$x -eq 1", "(Get-Date).Year", "$global:x = 1", "[Diagnostics.Process]::Start('x')", "$x.Run('x')", "class A {}", "Set-Alias a b", "Get-Item env:A", "$env:PATH = 'x'", "$env:PATH += 'x'", "$PSDefaultParameterValues = @{}", "git rebase @args", "ls 'a", "ls \"a", "ls )", "x --% a", "@'\na\n'@", "& $x"} {
+	for _, line := range []string{"$x = 1 + 2", "if (Test-Path a) { Remove-Item a }", "foreach ($f in $files) { Write-Output $f }", "ls | Where-Object { $_.Length }", "$x = @{ a = 1 }", "ls @(1, 2)", "$x.a = 1", "$x -eq 1", "(Get-Date).Year", "$global:x = 1", "[Diagnostics.Process]::Start('x')", "$x.Run('x')", "class A {}", "Set-Alias a b", "Get-Item env:A", "$env:PATH = 'x'", "$env:PATH += 'x'", "$PSDefaultParameterValues = @{}", "git rebase @args", "ls 'a", "ls \"a", "ls )", "x --% a", "@'\na\n'@", "& $x", "mgw llm get <id> --x"} {
 		got := set.Evaluate(Call{Kind: permission.Shell, Command: line, OS: "linux", Shell: PowerShell})
 		if line == "Get-Item env:A" { // it only reads
 			assert.Equal(t, Decision{}, got)
 			continue
 		}
 		assert.Equal(t, Decision{Gap: NotUnderstood}, got, "%q", line)
+	}
+}
+
+// PowerShell refuses a line with a <. The other lines count, since it can read them one by one.
+func TestEvaluate_RefusedLine(t *testing.T) {
+	evaluate := func(rule, line, os string, shell Shell) Decision {
+		return rules(t, rule).Evaluate(Call{Kind: permission.Shell, Command: line, OS: os, Shell: shell})
+	}
+	nested := "powershell -Command - <<'E'\n%s\nE"
+	for _, os := range []string{"linux", "windows"} {
+		for _, line := range []string{"zapp one\nls < a\nls b", "ls b\nls < a\nzapp two", "ls < a\nzapp two", "ls b; zapp one\nls < a"} {
+			for _, shell := range []Shell{"", PowerShell} {
+				assert.Equal(t, Deny, evaluate("deny shell:zapp *", line, os, shell).Outcome, "%s %s: %q", os, shell, line)
+			}
+			for _, shell := range []Shell{POSIX, "", PowerShell} {
+				assert.Equal(t, Deny, evaluate("deny shell:zapp *", fmt.Sprintf(nested, line), os, shell).Outcome, "%s %s: nested %q", os, shell, line)
+			}
+			assert.Equal(t, NotUnderstood, evaluate("deny shell:other *", line, os, PowerShell).Gap, "%s: %q", os, line)
+			assert.Empty(t, evaluate("allow shell:*", line, os, PowerShell).Outcome, "%s: %q", os, line)
+		}
+	}
+	// If the shell isn't known, this is no gap, and a here-document has no commands.
+	for _, line := range []string{"wc -l < a.txt", "sort < a | uniq", "mgw llm get <id> --x", "cd a\nsort < b", "cat <<E\nother x\nE", "cat > a.sh <<'E'\nother x\nE\nchmod +x a.sh", "git commit -F - <<'E'\nfix: a\n\nother x\nE"} {
+		assert.Equal(t, Decision{}, evaluate("deny shell:other *", line, "linux", ""), "%q", line)
 	}
 }
 

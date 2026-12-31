@@ -38,6 +38,30 @@ func countedWork() time.Duration {
 	return time.Since(start)
 }
 
+// If the work ends while the texts of a line are folded, it is a gap.
+func TestEvaluate_WorkEndsInFold(t *testing.T) {
+	r := &rules(t, `deny shell:C:\Apps\zapp *`).enforced[0]
+	c := Call{Kind: permission.Shell, Command: strings.Repeat("C:/T//Zapp "+strings.Repeat("Ab", 50)+` $X; "a b/../Zapp" y; `, 5), OS: "windows"}
+	full := work(maxWork)
+	newLine(c, &full).restricted(r)
+	var none, some bool
+	for used := work(1); used <= 2*(maxWork-full); used += 1 + used/50 {
+		left := work(maxWork)
+		l := newLine(c, &left).(*line)
+		left = used
+		_, why := l.restricted(r)
+		if left < 0 {
+			some = true
+			assert.NotZero(t, why&workLimit, "%d", used)
+		} else {
+			none = true
+			assert.Zero(t, why&workLimit, "%d", used)
+			break
+		}
+	}
+	assert.True(t, none && some)
+}
+
 // No call takes long, whatever grows: its text, the forms that are made from
 // it, or the number of rules. Each case needs the slow way of a comparison.
 func TestEvaluate_WorkOfEveryPart(t *testing.T) {
@@ -88,20 +112,22 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 			}
 			return b.String()
 		}())},
-		"a long expression": {shellRules, shell("a=1; echo $((" + strings.Repeat("a+", 48_000) + "1))")},
-		"a deep expression": {shellRules, shell("echo $((" + strings.Repeat("(", 49_000) + "1" + strings.Repeat(")", 49_000) + "))")},
-		"many settings":     {shellRules, shell(strings.Repeat("a=b ", 24_000))},
-		"many tests":        {shellRules, shell(strings.Repeat("[[ -n a ]];", 9_000))},
-		"many [":            {shellRules, shell(strings.Repeat("a [xxxx;", 12_000))},
-		"many joined lines": {shellRules, shell("a " + strings.Repeat("\\\n ", 33_000) + "b")},
-		"many loops":        {shellRules, shell(strings.Repeat("for i in a; do ", 100) + strings.Repeat("b;", 40_000) + strings.Repeat("done;", 100))},
-		"many comments":     {shellRules, shell(strings.Repeat("#\n", 49_000))},
-		"many far ends":     {shellRules, shell(strings.Repeat("$(b # (\n)", 11_000))},
-		"many deep ends":    {shellRules, shell(strings.Repeat(strings.Repeat("$(", 60)+"b #\n"+strings.Repeat(")", 60), 500))},
-		"many paths":        {many(3000, "shell:/opt/a/x%d *"), shell(strings.Repeat("/a/../b/x y;", 8_000))},
-		"many paths, allow": {rules(t, "allow shell:cat a/*"), shell(strings.Repeat("cat a/../b;", 9_000))},
-		"many paths in one": {rules(t, "allow shell:cat a/*"), shell("cat " + strings.Repeat("a/../b ", 14_000))},
-		"many quotes":       {shellRules, shell(strings.Repeat("\"`$(a) ", 14_000))},
+		"a long expression":      {shellRules, shell("a=1; echo $((" + strings.Repeat("a+", 48_000) + "1))")},
+		"a deep expression":      {shellRules, shell("echo $((" + strings.Repeat("(", 49_000) + "1" + strings.Repeat(")", 49_000) + "))")},
+		"many settings":          {shellRules, shell(strings.Repeat("a=b ", 24_000))},
+		"many tests":             {shellRules, shell(strings.Repeat("[[ -n a ]];", 9_000))},
+		"many [":                 {shellRules, shell(strings.Repeat("a [xxxx;", 12_000))},
+		"many joined lines":      {shellRules, shell("a " + strings.Repeat("\\\n ", 33_000) + "b")},
+		"many loops":             {shellRules, shell(strings.Repeat("for i in a; do ", 100) + strings.Repeat("b;", 40_000) + strings.Repeat("done;", 100))},
+		"many comments":          {shellRules, shell(strings.Repeat("#\n", 49_000))},
+		"many far ends":          {shellRules, shell(strings.Repeat("$(b # (\n)", 11_000))},
+		"many deep ends":         {shellRules, shell(strings.Repeat(strings.Repeat("$(", 60)+"b #\n"+strings.Repeat(")", 60), 500))},
+		"many paths":             {many(3000, "shell:/opt/a/x%d *"), shell(strings.Repeat("/a/../b/x y;", 8_000))},
+		"many paths, allow":      {rules(t, "allow shell:cat a/*"), shell(strings.Repeat("cat a/../b;", 9_000))},
+		"many paths in one":      {rules(t, "allow shell:cat a/*"), shell("cat " + strings.Repeat("a/../b ", 14_000))},
+		"long unknown arguments": {many(500, `shell:C:\Apps%d\zapp *`), shell(strings.Repeat("C:/T//zapp "+strings.Repeat("Ab", 4500)+" $X; ", 10))},
+		"many unknown arguments": {many(3000, `shell:C:\Apps%d\zapp *`), shell(strings.Repeat("C:/T//zapp $X; ", 6_000))},
+		"many quotes":            {shellRules, shell(strings.Repeat("\"`$(a) ", 14_000))},
 	}
 	for name, c := range maps.Clone(cases) {
 		if c.call.Kind == permission.Shell { // read as every shell of Windows, it is the most work

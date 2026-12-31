@@ -18,17 +18,15 @@ type powershell struct {
 	bad      bool
 	limit    bool
 	commands []*command
-	// invalid: PowerShell refuses the whole line, so that nothing of it runs.
-	invalid bool
+	// refused: PowerShell refuses a line of it. If it reads the text as a whole, nothing of
+	// it runs, else the other lines do.
+	refused bool
 }
 
 func splitPowerShell(src string, null bool, depth int, left *work) *splitter {
 	p := &powershell{src: src, null: null, depth: depth}
 	p.list(0)
-	if p.invalid {
-		return &splitter{src: src, depth: p.depth, left: left}
-	}
-	return &splitter{src: src, depth: p.depth, bad: p.bad || !understood(src), limit: p.limit, commands: p.commands, left: left}
+	return &splitter{src: src, depth: p.depth, bad: p.bad || !understood(src), refused: p.refused, limit: p.limit, commands: p.commands, left: left}
 }
 
 const (
@@ -196,7 +194,7 @@ func (p *powershell) list(end byte) {
 			// It is reserved after a command, if this is not in a text after all.
 			// At the start, it is a name. Next to an expansion, it can be text.
 			if len(c.words) > 0 && c.end < p.pos && program.MatchString(c.words[0].text) && !has(powershellWords+" "+powershellUnknown, strings.ToLower(c.words[0].text)) && !c.words[0].quoted {
-				p.invalid = p.invalid || !p.bad && !p.limit && understood(p.src[:p.pos])
+				p.refused = p.refused || !p.bad && !p.limit && understood(p.src[:p.pos])
 			}
 			p.bad = true
 			p.pos++
