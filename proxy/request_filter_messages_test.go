@@ -158,3 +158,76 @@ func TestScriptFilters_RereadAfterAChange(t *testing.T) {
 		assert.Equal(t, "--b new", out)
 	})
 }
+
+// The same for decision requests; ordinary ones are screened as before.
+func TestScriptFilters_DecisionOtherLetterCaseIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		format, path, ordinary string
+		vendor                 models.Vendor
+		serve                  http.HandlerFunc
+	}{
+		{requestFilterFormatOpenAIDecisions, "/v1/decisions", decisionRequestOpenAI, models.OPENAI, serveOpenAIDecision()},
+		{requestFilterFormatSystemOne, "/v1/systemone", decisionRequestSystemOne, models.SYSTEMONE, serveSystemOneDecision()},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			h := newFailoverHarness(t, tc.serve, serveStatus(500), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{blockSecretInMessages()}
+			})
+			for _, route := range []string{"/llm/call/primary", "/llm/rest/primary"} {
+				for _, c := range decisionLetterCases() {
+					if c.format != tc.format {
+						continue
+					}
+					resp, out := h.post(route+tc.path, c.body)
+					assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "%s %s", route, c.name)
+					assert.Contains(t, string(out), "could not be read for screening", "%s %s", route, c.name)
+				}
+				assert.Empty(t, h.primaryVendor.calls(), route)
+				resp, out := h.post(route+tc.path, strings.Replace(tc.ordinary, "charged twice", "SECRET", 1))
+				assert.Equal(t, http.StatusBadRequest, resp.StatusCode, route)
+				assert.Contains(t, string(out), "secret found", route)
+				assert.Empty(t, h.primaryVendor.calls(), route)
+			}
+			for i, route := range []string{"/llm/call/primary", "/llm/rest/primary"} {
+				resp, out := h.post(route+tc.path, tc.ordinary)
+				require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", route, out)
+				calls := h.primaryVendor.calls()
+				require.Len(t, calls, i+1)
+				assert.JSONEq(t, tc.ordinary, string(calls[i].Body), route)
+			}
+		})
+	}
+}
+
+// Today's behaviour, not a goal (midsommar-clean-6t0rn): a script reading
+// input.messages does not see the text in a content part whose type is not
+// "text", so the request passes. input.raw_input holds it.
+func TestScriptFilters_OtherPartTypesAreNotInMessages(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	for _, tc := range []struct{ name, format, part string }{
+		{"openai, unknown type", "openai", `{"type":"input_text","text":"SECRET"}`},
+		{"anthropic, unknown type", "anthropic", `{"type":"note","text":"SECRET"}`},
+		{"anthropic document", "anthropic", `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"SECRET"}}`},
+		{"anthropic search result", "anthropic", `{"type":"search_result","source":"s","title":"t","content":[{"type":"text","text":"SECRET"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hi"},` + tc.part + `]}]}`
+			run := func(f *models.Filter) (string, error) {
+				r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/x", strings.NewReader(body))
+				out, err := p.runRequestFilters(&models.LLM{Vendor: models.Vendor(tc.format), Filters: []*models.Filter{f}}, r, []byte(body), tc.format, "m")
+				return string(out), err
+			}
+			out, err := run(blockSecretInMessages())
+			require.NoError(t, err)
+			assert.Equal(t, body, out)
+			_, err = run(scriptFilter("raw", `
+text := import("text")
+output := {block: text.contains(input.raw_input, "SECRET"), message: "secret found"}`))
+			require.ErrorContains(t, err, "secret found")
+		})
+	}
+}
