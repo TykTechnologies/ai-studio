@@ -100,26 +100,46 @@ func TestPushPrecondition_StainedPushIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, f.post(t, "/api/v1/namespaces/ns1/reload", nil).Code)
 }
 
-// The guardrail capability of another Workspace's App stops the push; an edit
-// of that App, which waits for no push, does not.
-func TestPushPrecondition_GuardrailCapability(t *testing.T) {
+// The guardrails of another Workspace's App stop the push, when they change and
+// when the App goes; an edit of that App, which waits for no push, does not.
+func TestPushPrecondition_AppGuardrails(t *testing.T) {
 	f := setupPushPrecondition(t)
 	db := f.api.service.DB
-	app := &models.App{Name: "Theirs", Namespace: "ns1"}
+	app := &models.App{Name: "Theirs", Namespace: "ns1", IsActive: true}
 	require.NoError(t, db.Create(app).Error)
 	require.NoError(t, db.Model(app).UpdateColumn("workspace_id", f.w2).Error)
 	only := map[string]any{"only_workspace_id": f.w1}
-	assert.Equal(t, http.StatusAccepted, f.post(t, "/api/v1/namespaces/ns1/reload", only).Code)
-
-	time.Sleep(5 * time.Millisecond)
+	reload := func(body any) *httptest.ResponseRecorder {
+		return f.post(t, "/api/v1/namespaces/ns1/reload", body)
+	}
+	refused := func(change string) {
+		t.Helper()
+		w := reload(only)
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		var body PushStainedBody
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		require.Len(t, body.Changes, 1)
+		assert.Equal(t, "app_guardrails", body.Changes[0].Type)
+		assert.Equal(t, change, body.Changes[0].Change)
+	}
+	pushed := func(body any) {
+		t.Helper()
+		require.Equal(t, http.StatusAccepted, reload(body).Code)
+		time.Sleep(5 * time.Millisecond)
+	}
+	pushed(only)
 	_, err := f.api.service.SetAppGuardrailCapability(app.ID, "read_only", 0)
 	require.NoError(t, err)
-	w := f.post(t, "/api/v1/namespaces/ns1/reload", only)
-	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-	var body PushStainedBody
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-	require.Len(t, body.Changes, 1)
-	assert.Equal(t, "guardrail_capability", body.Changes[0].Type)
+	refused("updated")
+	pushed(nil)
+	_, err = f.api.service.SetAppActive(app.ID, false, 0)
+	require.NoError(t, err)
+	refused("updated")
+	_, err = f.api.service.SetAppActive(app.ID, true, 0)
+	require.NoError(t, err)
+	pushed(nil)
+	require.NoError(t, f.api.service.DeleteApp(app.ID))
+	refused("deleted")
 }
 
 func TestPushPrecondition_OwnChangesPush(t *testing.T) {

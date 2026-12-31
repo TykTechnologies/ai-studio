@@ -58,7 +58,8 @@ export const affectsGatewayConfig = (method, url) => {
 // Nor does a change to an App: edges get it without a push. Only the parts of
 // an App that travel in the pushed configuration do: its guardrail exceptions,
 // guardrail capability and trusted prompt templates. (Saving an App can also
-// reset its capability; the pending changes list shows that one.)
+// reset its capability, and switching it off or deleting it takes all three out;
+// the pending changes list shows those.)
 const NOT_A_SAVE = [
   /^\/?filters\/test$/,
   /^\/?plugins\/[^/]+\/rpc(\/|$)/,

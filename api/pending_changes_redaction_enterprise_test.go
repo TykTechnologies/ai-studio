@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -46,6 +47,7 @@ func TestPendingChanges_RedactedForAWorkspaceScopedCaller(t *testing.T) {
 		ScopeType: rbac.ScopeTypeWorkspace, ScopeID: rbac.WorkspaceScopeID(w1.ID),
 	}).Error)
 
+	require.NoError(t, models.MarkNamespacePushed(db, "default", time.Now().Add(-time.Hour)))
 	stamp := func(row interface{}, ws uint) {
 		require.NoError(t, db.Create(row).Error)
 		require.NoError(t, db.Model(row).UpdateColumn("workspace_id", ws).Error)
@@ -57,6 +59,11 @@ func TestPendingChanges_RedactedForAWorkspaceScopedCaller(t *testing.T) {
 	stamp(attested, w2.ID)
 	_, err = f.api.service.SetAppGuardrailCapability(attested.ID, "read_only", f.owner.ID)
 	require.NoError(t, err)
+	deleted := &models.App{Name: "Deleted W2 App", Namespace: "default", IsActive: true}
+	stamp(deleted, w2.ID)
+	_, err = f.api.service.SetAppGuardrailCapability(deleted.ID, "read_only", f.owner.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.api.service.DeleteApp(deleted.ID))
 
 	get := func(as *models.User, query string) services.PendingChanges {
 		w := f.do("GET", "/api/v1/sync/pending-changes?namespace=default"+query, nil, as)
@@ -83,11 +90,18 @@ func TestPendingChanges_RedactedForAWorkspaceScopedCaller(t *testing.T) {
 	assert.Zero(t, hidden.ID)
 	assert.Empty(t, hidden.Name)
 	assert.Empty(t, hidden.WorkspaceName, "no binding in W2: no name")
-	capability := find(scoped, "guardrail_capability", w2.ID, true)
-	require.NotNil(t, capability, "so is the capability of a W2 App")
-	assert.Zero(t, capability.ID)
-	assert.Empty(t, capability.Name)
-	assert.Empty(t, capability.WorkspaceName)
+	hiddenApps := map[string]bool{}
+	for _, c := range scoped.Changes {
+		if c.Type != "app_guardrails" {
+			continue
+		}
+		hiddenApps[c.Change] = true
+		assert.True(t, c.Hidden, "so are the guardrails of a W2 App, %s", c.Change)
+		assert.Zero(t, c.ID)
+		assert.Empty(t, c.Name)
+		assert.Empty(t, c.WorkspaceName)
+	}
+	assert.Equal(t, map[string]bool{"updated": true, "deleted": true}, hiddenApps)
 	own := find(scoped, "model_router", w1.ID, false)
 	require.NotNil(t, own)
 	assert.Equal(t, "Own W1 router", own.Name)
@@ -120,8 +134,11 @@ func TestPendingChanges_RedactedForAWorkspaceScopedCaller(t *testing.T) {
 	require.NotNil(t, all)
 	assert.Equal(t, "Hidden W2 router", all.Name)
 	assert.Equal(t, "W2", all.WorkspaceName)
-	all = find(full, "guardrail_capability", w2.ID, false)
-	require.NotNil(t, all)
-	assert.Equal(t, attested.ID, all.ID)
-	assert.Equal(t, "Hidden W2 App", all.Name)
+	names := map[string]string{}
+	for _, c := range full.Changes {
+		if c.Type == "app_guardrails" {
+			names[c.Change] = c.Name
+		}
+	}
+	assert.Equal(t, map[string]string{"updated": "Hidden W2 App", "deleted": "Deleted W2 App"}, names)
 }

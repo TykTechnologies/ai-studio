@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
@@ -234,7 +235,7 @@ func TestGuardrailCapability_PendingChanges(t *testing.T) {
 				require.NoError(t, err)
 				var ids []uint
 				for _, c := range pending.Changes {
-					if c.Type == "guardrail_capability" {
+					if c.Type == "app_guardrails" {
 						ids = append(ids, c.ID)
 					}
 				}
@@ -285,6 +286,100 @@ func TestGuardrailCapability_PendingChanges(t *testing.T) {
 			})
 		})
 	}
+}
+
+// An App takes its part of the guardrail policy with it when it leaves the
+// pushed configuration, and brings it back: that waits for a push, so it is
+// listed. An App without any is not.
+func TestAppGuardrails_PendingWhenTheAppComesOrGoes(t *testing.T) {
+	now := time.Now()
+	for name, c := range map[string]struct {
+		give   func(f *driftFixture) error
+		listed bool
+	}{
+		"a capability": {func(f *driftFixture) error { return nil }, true},
+		"only an exception": {func(f *driftFixture) error {
+			return f.db.Create(&models.GuardrailException{AppID: f.app.ID, FilterID: 1, Channel: "text_user", Action: "log",
+				Status: models.GuardrailExceptionApproved, ApprovedAt: &now, Justification: "x", ExpiresAfterDays: 30}).Error
+		}, true},
+		"only a template": {func(f *driftFixture) error {
+			return f.db.Create(&models.AppPromptTemplate{AppID: f.app.ID, Name: "t", Version: 1, PlacementRole: "user", PlacementMessage: "any",
+				PlacementAnchor: "start", Status: templates.StatusApproved, ApprovedAt: &now, ExpiresAfterDays: 30}).Error
+		}, true},
+		"proposals": {func(f *driftFixture) error {
+			if err := f.db.Create(&models.AppPromptTemplate{AppID: f.app.ID, Name: "t", Version: 1, PlacementRole: "user", PlacementMessage: "any",
+				PlacementAnchor: "start", Status: templates.StatusProposed, ExpiresAfterDays: 30}).Error; err != nil {
+				return err
+			}
+			return f.db.Create(&models.GuardrailException{AppID: f.app.ID, FilterID: 1, Channel: "text_user", Action: "log",
+				Status: models.GuardrailExceptionProposed, Justification: "x", ExpiresAfterDays: 30}).Error
+		}, false},
+		"none": {func(f *driftFixture) error { return nil }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDriftFixture(t, true)
+			if name != "a capability" {
+				_, err := f.svc.SetAppGuardrailCapability(f.app.ID, "", f.admin.ID)
+				require.NoError(t, err)
+			}
+			require.NoError(t, c.give(f))
+			require.NoError(t, f.db.Model(f.app).UpdateColumn("workspace_id", 2).Error)
+			own, other := uint(2), uint(1)
+			step := func(what, want string, change func() error) {
+				t.Helper()
+				require.NoError(t, models.MarkNamespacePushed(f.db, "default", time.Now()))
+				time.Sleep(5 * time.Millisecond)
+				require.NoError(t, change(), what)
+				pending, err := NewSyncStatusService(f.db).GetPendingChangesFor("default", &other)
+				require.NoError(t, err)
+				if want == "" || !c.listed {
+					assert.Empty(t, pending.Changes, what)
+					assert.False(t, *pending.Stained, what)
+					return
+				}
+				require.Len(t, pending.Changes, 1, what)
+				assert.Equal(t, "app_guardrails", pending.Changes[0].Type, what)
+				assert.Equal(t, f.app.ID, pending.Changes[0].ID, what)
+				assert.Equal(t, want, pending.Changes[0].Change, what)
+				assert.Equal(t, 1, pending.Total, what)
+				assert.Equal(t, 1, *pending.OutsideTotal, what)
+				assert.True(t, *pending.Stained, what)
+				pending, err = NewSyncStatusService(f.db).GetPendingChangesFor("default", &own)
+				require.NoError(t, err)
+				assert.False(t, *pending.Stained, what)
+			}
+			active := func(on bool) func() error {
+				return func() error { _, err := f.svc.SetAppActive(f.app.ID, on, f.admin.ID); return err }
+			}
+			step("switched off", PendingChangeUpdated, active(false))
+			step("off already", "", active(false))
+			step("switched on", PendingChangeUpdated, active(true))
+			step("deleted", PendingChangeDeleted, func() error { return f.svc.DeleteApp(f.app.ID) })
+			step("nothing since", "", func() error { return nil })
+		})
+	}
+	t.Run("switched off for a portal registration", func(t *testing.T) {
+		f := newDriftFixture(t, true)
+		require.NoError(t, models.MarkNamespacePushed(f.db, "default", time.Now()))
+		time.Sleep(5 * time.Millisecond)
+		require.NoError(t, f.svc.bindStandalonePortalAgent(f.app.ID, PortalAgentIdentity{Kind: PortalAgentIdentityKey}, "registered"))
+		require.False(t, f.stored(t).IsActive)
+		pending, err := NewSyncStatusService(f.db).GetPendingChanges("default")
+		require.NoError(t, err)
+		require.Len(t, pending.Changes, 1)
+		assert.Equal(t, "app_guardrails", pending.Changes[0].Type)
+	})
+	t.Run("deleted while it was off", func(t *testing.T) {
+		f := newDriftFixture(t, true)
+		_, err := f.svc.SetAppActive(f.app.ID, false, f.admin.ID)
+		require.NoError(t, err)
+		require.NoError(t, models.MarkNamespacePushed(f.db, "default", time.Now()))
+		time.Sleep(5 * time.Millisecond)
+		require.NoError(t, f.svc.DeleteApp(f.app.ID))
+		pending, err := NewSyncStatusService(f.db).GetPendingChanges("default")
+		require.NoError(t, err)
+		assert.Empty(t, pending.Changes, "the edges have none of it")
+	})
 }
 
 // .44: plugin resources are something Studio cannot classify.

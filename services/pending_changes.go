@@ -22,10 +22,10 @@ const maxPendingChanges = 200
 
 // PendingChange is one object that changed since the last push.
 type PendingChange struct {
-	Type string `json:"type"` // llm, guardrail_capability, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price
+	Type string `json:"type"` // llm, app_guardrails, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price
 	// ID and Name are left out (Hidden set) for an object the caller cannot
-	// see: a router, or an App's guardrail capability, in a Workspace their
-	// read does not cover.
+	// see: a router, or an App's guardrails, in a Workspace their read does not
+	// cover.
 	ID     uint      `json:"id,omitempty"`   // object id
 	Name   string    `json:"name,omitempty"` // display name at the time of the query
 	Change string    `json:"change"`         // created | updated | deleted
@@ -103,22 +103,26 @@ type pendingChangeSource struct {
 	namespaced bool
 	stamped    bool
 	// changedAt, when set, is the column with the time of the last change of
-	// this type: a property of the table's objects, whose other changes, their
-	// creation and deletion included, are not listed.
+	// this type: a part of the table's objects, whose other changes are not
+	// listed. It is set too when an object's creation or deletion counts.
 	changedAt string
 }
 
 // pendingChangeSources mirrors what grpc.ControlServer.getConfigurationSnapshot
 // puts on the wire. Keep the two in step.
 // Apps are left out: an edge fetches a new one on first use and brings one it
-// holds up to date within minutes, so they never wait for a push. Only an App's
-// guardrail capability does, with the rest of the guardrail policy. So are
-// OAuth clients and access tokens, which an edge gets on demand
+// holds up to date within minutes, so they never wait for a push. So are OAuth
+// clients and access tokens, which an edge gets on demand
 // (ValidateAccessToken).
+// What does wait is an App's guardrail policy: its capability, its approved
+// guardrail exceptions and its approved prompt templates. app_guardrails lists
+// a change of the capability, and an App that takes any of them in or out of
+// the snapshot (models.MarkAppGuardrails). A change to an exception or a
+// template itself is not listed.
 var pendingChangeSources = []pendingChangeSource{
 	{typ: "llm", model: &models.LLM{}, nameExpr: "name", namespaced: true, stamped: true},
-	{typ: "guardrail_capability", model: &models.App{}, nameExpr: "name", namespaced: true, stamped: true,
-		changedAt: "guardrail_capability_changed_at"},
+	{typ: "app_guardrails", model: &models.App{}, nameExpr: "name", namespaced: true, stamped: true,
+		changedAt: "guardrails_changed_at"},
 	{typ: "filter", model: &models.Filter{}, nameExpr: "name", namespaced: true, stamped: true},
 	{typ: "tool", model: &models.Tool{}, nameExpr: "name", namespaced: true, stamped: true},
 	{typ: "datasource", model: &models.Datasource{}, nameExpr: "name", namespaced: true, stamped: true},
@@ -462,8 +466,8 @@ func (s *SyncStatusService) pendingTotals(namespace string, since *time.Time, de
 // deleted_at only: GORM stamps updated_at alongside created_at on insert,
 // so a row created after the push is also updated after it, and a soft
 // delete leaves updated_at alone. A source with a changedAt column filters on
-// that one instead, and its rows carry it as updated_at, with no creation or
-// deletion time: they are updates only.
+// that one instead, and its rows carry it as updated_at, with no creation time:
+// they are updates, or deletions.
 func (s *SyncStatusService) pendingUnion(namespace string, since *time.Time, defaultWorkspaceID uint, exact bool) (string, []interface{}, error) {
 	return s.pendingUnionOf(namespace, since, defaultWorkspaceID, exact, 0)
 }
@@ -499,10 +503,9 @@ func (s *SyncStatusService) pendingUnionOf(namespace string, since *time.Time, d
 		times := "created_at, updated_at, deleted_at"
 		switch {
 		case src.changedAt != "":
-			times = fmt.Sprintf("CAST(NULL AS TIMESTAMP) AS created_at, %s AS updated_at, CAST(NULL AS TIMESTAMP) AS deleted_at", src.changedAt)
-			where = append(where, "deleted_at IS NULL")
+			times = fmt.Sprintf("CAST(NULL AS TIMESTAMP) AS created_at, %s AS updated_at, deleted_at", src.changedAt)
 			if since == nil {
-				where = append(where, src.changedAt+" IS NOT NULL")
+				where = append(where, "deleted_at IS NULL", src.changedAt+" IS NOT NULL")
 			} else {
 				where = append(where, src.changedAt+" > ?")
 				args = append(args, *since)

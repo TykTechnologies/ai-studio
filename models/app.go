@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -100,10 +101,12 @@ type App struct {
 	// Cleared when the capability is attested again.
 	GuardrailCapabilityResetBy *uint      `json:"guardrail_capability_reset_by"`
 	GuardrailCapabilityResetAt *time.Time `json:"guardrail_capability_reset_at"`
-	// GuardrailCapabilityChangedAt is when GuardrailCapability last got another
-	// value, however that came about; nil for never. Each statement that writes
-	// the capability writes it too. The pending changes list goes by it.
-	GuardrailCapabilityChangedAt *time.Time `json:"-"`
+	// GuardrailsChangedAt is when a change to the App last changed what the
+	// pushed configuration says about its guardrails; nil for never. Each
+	// statement that gives GuardrailCapability another value writes it too, and
+	// MarkAppGuardrails does when the App comes or goes. The pending changes
+	// list goes by it.
+	GuardrailsChangedAt *time.Time `json:"-"`
 	// PluginResources are the App's plugin resource grants, once
 	// LoadAppPluginResources has read them for an App that is sent to an edge
 	// (PluginResourcesLoaded). No gorm association: AppPluginResource.App would
@@ -125,9 +128,10 @@ type App struct {
 // AppGuardedColumns are never written by a save of the whole App, which
 // could write back a stale value loaded before an administrator changed it.
 // Only the guardrail capability service (Service.SetAppGuardrailCapability
-// and the reset on a resource change) and SetAppSubjectAssertion write them.
+// and the reset on a resource change), MarkAppGuardrails and
+// SetAppSubjectAssertion write them.
 var AppGuardedColumns = []string{"guardrail_capability", "guardrail_capability_reset_by", "guardrail_capability_reset_at",
-	"guardrail_capability_changed_at",
+	"guardrails_changed_at",
 	"may_assert_subject", "assert_subject_pattern"}
 
 type Apps []App
@@ -201,6 +205,26 @@ func touchAppsOf(tx *gorm.DB, table, column string, id uint) error {
 		return err
 	}
 	return TouchApps(tx, ids...)
+}
+
+// MarkAppGuardrails records that an App is about to leave the pushed
+// configuration, or has just joined it: it is switched off or on, or deleted.
+// Its row must be live and switched on when this is called. Only an App with
+// an attested guardrail capability, or an approved guardrail exception or
+// prompt template, is marked: those are the parts of an App that wait for a
+// push, and they come and go with it.
+func MarkAppGuardrails(tx *gorm.DB, id uint) error {
+	approved := func(model any, status string) *gorm.DB {
+		return tx.Session(&gorm.Session{NewDB: true}).Model(model).Select("1").Where("app_id = ? AND status = ?", id, status)
+	}
+	var n int64
+	if err := tx.Model(&App{}).Where("id = ? AND is_active = ?", id, true).
+		Where("guardrail_capability <> '' OR EXISTS (?) OR EXISTS (?)",
+			approved(&GuardrailException{}, GuardrailExceptionApproved), approved(&AppPromptTemplate{}, templates.StatusApproved)).
+		Count(&n).Error; err != nil || n == 0 {
+		return err // no write at all for the others
+	}
+	return tx.Model(&App{}).Where("id = ?", id).UpdateColumn("guardrails_changed_at", time.Now()).Error
 }
 
 // Delete an app, its identity bindings (a soft-deleted App must not

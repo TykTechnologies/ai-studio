@@ -157,27 +157,27 @@ func TestPendingChanges_OwnWorkspaceAndOAuthOnlyIsNotStained(t *testing.T) {
 	assert.Equal(t, 1, *pc.OutsideTotal)
 }
 
-// An App's guardrail capability travels with a push, unlike the App: only its
-// own changes are listed, whichever way the App itself changed.
-func TestPendingChanges_GuardrailCapability(t *testing.T) {
+// An App's guardrails travel with a push, unlike the App: only their own changes
+// are listed, whichever way the App itself changed.
+func TestPendingChanges_AppGuardrails(t *testing.T) {
 	f := newWSFixture(t)
 	capability := func(name string, at time.Time) *models.App {
 		t.Helper()
 		app := &models.App{Name: name, Namespace: "edge-1", GuardrailCapability: "read_only"}
 		f.changed(t, app, f.w2)
-		require.NoError(t, f.db.Model(app).UpdateColumn("guardrail_capability_changed_at", at).Error)
+		require.NoError(t, f.db.Model(app).UpdateColumn("guardrails_changed_at", at).Error)
 		return app
 	}
 	f.changed(t, &models.App{Name: "Never attested", Namespace: "edge-1"}, f.w2)
 	capability("Attested before the push, edited after it", f.push.Add(-time.Minute))
-	require.NoError(t, f.db.Delete(capability("Deleted", f.push.Add(time.Minute))).Error)
+	require.NoError(t, f.db.Delete(capability("Deleted with nothing on the edges", f.push.Add(-time.Minute))).Error)
 	at := f.push.Add(2 * time.Minute)
 	attested := capability("Attested", at)
 
 	pc, err := f.svc.GetPendingChangesFor("edge-1", &f.w1)
 	require.NoError(t, err)
 	require.Len(t, pc.Changes, 1, "%v", pc.Changes)
-	assert.Equal(t, "guardrail_capability", pc.Changes[0].Type)
+	assert.Equal(t, "app_guardrails", pc.Changes[0].Type)
 	assert.Equal(t, attested.ID, pc.Changes[0].ID)
 	assert.Equal(t, services.PendingChangeUpdated, pc.Changes[0].Change, "though the App is newer than the push")
 	assert.WithinDuration(t, at, pc.Changes[0].At, time.Millisecond)
@@ -197,7 +197,7 @@ func TestPendingChanges_GuardrailCapability(t *testing.T) {
 	assert.Equal(t, 2, pc.Total)
 	require.Len(t, pc.Changes, 2)
 	for _, c := range pc.Changes {
-		assert.Equal(t, "guardrail_capability", c.Type)
+		assert.Equal(t, "app_guardrails", c.Type)
 		assert.False(t, c.At.IsZero())
 	}
 }

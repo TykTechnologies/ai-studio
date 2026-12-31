@@ -854,6 +854,9 @@ func (s *Service) deleteAppIf(ctx context.Context, id uint, emit, projectHost bo
 		if err := clearAppGrants(tx, app); err != nil {
 			return err
 		}
+		if err := models.MarkAppGuardrails(tx, id); err != nil {
+			return err
+		}
 		return app.Delete(tx)
 	}); err != nil {
 		return false, err

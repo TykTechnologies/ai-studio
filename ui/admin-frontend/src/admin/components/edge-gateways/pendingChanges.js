@@ -7,7 +7,7 @@
 // change type and the admin page that shows one of them (when there is one).
 export const CHANGE_TYPES = [
   { type: 'llm', label: 'Model providers', path: (id) => `/admin/llms/${id}` },
-  { type: 'guardrail_capability', label: 'Guardrail capabilities', path: (id) => `/admin/apps/${id}` },
+  { type: 'app_guardrails', label: 'App guardrails', path: (id) => `/admin/apps/${id}` },
   { type: 'tool', label: 'Tools', path: (id) => `/admin/tools/${id}` },
   { type: 'datasource', label: 'Data sources', path: (id) => `/admin/datasources/${id}` },
   { type: 'filter', label: 'Filters', path: (id) => `/admin/filters/${id}` },

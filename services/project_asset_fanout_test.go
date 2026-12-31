@@ -95,7 +95,7 @@ func TestApplyMemberAppAssets(t *testing.T) {
 	for _, c := range pending.Changes {
 		listed[c.Type] = append(listed[c.Type], c.ID)
 	}
-	assert.Equal(t, []uint{appIDs[3]}, listed["guardrail_capability"])
+	assert.Equal(t, []uint{appIDs[3]}, listed["app_guardrails"])
 	assert.NotContains(t, listed, "app")
 }
 
