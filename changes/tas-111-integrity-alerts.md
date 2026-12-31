@@ -4,7 +4,7 @@ group: Console and management API
 ---
 ### Alerts for changed tools and hidden text in coding agents
 
-AI Studio can tell you when the definition of a coding agent's tool, for example of an MCP server, changes after you approved it (TAS-110, TAS-111, Enterprise Edition). It also alerts when a tool definition or an instruction file such as `CLAUDE.md` or `AGENTS.md` hides text from people, and when an instruction file changes during a session. The new page **Coding agents > Integrity alerts** shows the reason and the sessions. If agent tracing captured the text and you may read it, you also see what changed.
+AI Studio can tell you when the definition of a coding agent's tool, for example of an MCP server, changes after you approved it (TAS-110, TAS-111, Enterprise Edition). It also alerts when a tool definition or an instruction file such as `CLAUDE.md` or `AGENTS.md` hides text from people, and in some cases when an instruction file changes during a session. The new page **Coding agents > Integrity alerts** shows the reason and the sessions. If agent tracing captured the text and you may read it, you also see what changed.
 
 It needs the context ledger, which is off by default, and calls through a hub-managed Microgateway. Instruction files are checked for Claude Code and Codex. It only alerts and blocks nothing. The texts are neither sent to AI Studio nor stored for this. See [Integrity Alerts](docs/site/docs/coding-agent-integrity-alerts.md).
 

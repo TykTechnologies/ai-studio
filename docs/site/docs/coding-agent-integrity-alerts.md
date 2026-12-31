@@ -18,7 +18,7 @@ A coding agent does what its instructions say. Some of them come from others: an
 |---|---|---|
 | Hides text from a reader | Yes, at first sight | Yes, at first sight, also in the file's path |
 | Differs from the approved version | Yes | Only with the [setting below](#alert-for-every-file-that-is-not-approved) |
-| Changes during a session | No alert of its own | Yes |
+| Changes during a session | No alert of its own | Only in some cases, see [Limits](#limits) |
 | New, and nobody approved it | No. It waits on the tab **Tool definitions** | Only with the setting below |
 
 **Hidden text** means characters that change the order in which text is shown, letters that are never shown, and several other invisible characters in a row. The usual ones in emoji and in scripts such as Arabic or Hindi don't count.
@@ -61,7 +61,7 @@ Some tools have a different description in each project. Select **Stop watching*
 
 ### Alert for every file that is not approved
 
-Instruction files are changed often, so an edit between two sessions opens no alert. If you want to approve every version, a full administrator can switch on **Alert for every instruction file that is not approved** on the tab **Settings**. Approve the versions you know first. It includes the files of every project and every edit.
+Instruction files are changed often, so an edit between two sessions opens no alert. If you want to approve every version, a full administrator can switch on **Alert for every instruction file that is not approved** on the tab **Settings**. Approve the versions you know first. It includes the files of every project and every edit, but not a text that may be pasted.
 
 ## Notifications
 
@@ -90,11 +90,14 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 **Instruction files:**
 
 - **Only Claude Code and Codex.** The files of OpenCode and other agents are not checked. AI Studio recognizes what Claude Code 2.1.358 and Codex 0.180.0 send. Another version can send them differently, and its files are then not found.
-- **Claude Code:** if `CLAUDE.md` changes during a session, that is noticed only when Claude Code sends the file again: when you resume the session, after a compaction, or when the agent reads it.
+- **Most changes during a session open no alert.** If somebody edits the `CLAUDE.md` in the project's main folder while a session runs, you usually get none, also not when the session is resumed or compacted. AI Studio can't tell for certain that the text it gets then is the file. These changes do open one:
+  - **Claude Code:** a file that it adds while it works, such as the `CLAUDE.md` of a subfolder or a rules file, when it sends the file again with another text. Also when it reports that an instruction file of the session has changed on disk.
+  - **Codex:** when it sends its files again after a compaction, and they have changed. When you resume a session, they open none.
+- **A Microgateway compares only with what it remembers of a session.** After a restart, on another replica, or when its memory for sessions is full, it doesn't notice a change.
 - **Claude Code's memory file (`MEMORY.md`) and its skills** open an alert only if they hide text, never for a change. Claude Code rewrites the memory itself, and the text of a skill contains what it was called with. Other files of the memory are not checked.
-- **Codex sends all project files as one text.** AI Studio can't say which file it was, and approving covers the whole set. Codex cuts this text at 32 KB, and nobody checks the rest. The alert then says **May be cut by the agent**.
+- **Codex sends all project files as one text.** AI Studio can't say which file it was, and approving covers the whole set. Codex cuts this text at 32 KB, so neither the agent nor AI Studio gets the rest. The alert then says **May be cut by the agent**.
 - **Files that an agent reads with a tool** are not checked, unless they are instruction files that Claude Code adds by itself.
-- **At most 512 files in a call.** Those that hide text go first. The Microgateway's log says how many were left out. In a session with more than 512 versions, a change can go unnoticed.
+- **At most 512 files in a call.** Those that hide text go first. The Microgateway's log says how many were left out.
 
 ## What is stored
 
@@ -108,7 +111,7 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 
 - **An open alert about a change to something approved** stays until you close it, also after 90 days.
 - **If you delete a user,** the alerts and sessions stay, with the user's ID only.
-- **[Erasing an end user](./agent-tracing.md#privacy-and-erasure)** in agent tracing also removes their sessions here. If agent tracing is off in AI Studio, there is no erasure. The person is then not stored for new sessions, but stays in older ones until those expire. A Microgateway that isn't upgraded yet doesn't say for whom a call was made. An erasure finds its sessions only by session and call.
+- **[Erasing an end user](./agent-tracing.md#privacy-and-erasure)** in agent tracing also removes their sessions here. If agent tracing is off in AI Studio, there is no erasure. The person is then not stored for new sessions, but stays in older ones until those expire. If tracing is off on a Microgateway, it doesn't know an end user that only the client names, so an erasure can't find those sessions by that person. A Microgateway that isn't upgraded yet doesn't say for whom a call was made. An erasure finds its sessions only by session and call.
 
 ### Who sees what
 
