@@ -88,7 +88,7 @@ The provider and model pages have a **Performance** section. It shows time to fi
 
 ### Days are UTC days
 
-The daily charts and reports for usage and cost use UTC days, whatever time zone the server or the database is set to. Before 2.4, they used the time zone of the database session on PostgreSQL. The Compliance overview still does.
+The daily charts and reports for usage and cost, and the daily charts of the Compliance overview, use UTC days, whatever time zone the server or the database is set to. Before 2.4, they used the time zone of the database session on PostgreSQL.
 
 ### How long records are kept
 
