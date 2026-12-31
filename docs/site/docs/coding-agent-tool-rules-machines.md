@@ -32,7 +32,7 @@ The [setup in the Portal](./coding-agent-setup.md) doesn't install the hook. Dev
 
    This is needed even if the agent has a sign-in of its own, such as `/login` in Claude Code. Choose the same App or project in both, because a project can have a policy of its own.
 
-**To check a machine,** publish a rule in log-only mode that matches a harmless command, let the agent run that command in a new session, and look for it under **Coding agents > Tool decisions**. Decisions [arrive with a delay](#when-decisions-reach-ai-studio).
+**To check a machine,** publish a rule in log-only mode that matches a harmless command, let the agent run that command in a new session, and look for it under **Agents > Tool decisions**. Decisions [arrive with a delay](#when-decisions-reach-ai-studio).
 
 ### If the install script stops
 
