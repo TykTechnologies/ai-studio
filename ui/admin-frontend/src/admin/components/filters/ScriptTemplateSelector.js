@@ -161,7 +161,9 @@ temp_input := {
     messages: temp_messages,
     vendor_name: input.vendor_name,
     model_name: input.model_name,
+    format: input.format,
     is_chat: input.is_chat,
+    is_response: input.is_response,
     context: input.context
 }
 
@@ -186,7 +188,9 @@ temp_input2 := {
     messages: temp_messages2,
     vendor_name: input.vendor_name,
     model_name: input.model_name,
+    format: input.format,
     is_chat: input.is_chat,
+    is_response: input.is_response,
     context: input.context
 }
 
