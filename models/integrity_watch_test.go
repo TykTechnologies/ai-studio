@@ -194,7 +194,7 @@ func TestIntegrityAlerts_Recorded_Postgres(t *testing.T) {
 				assert.Equal(t, client.tools, tools)
 
 				for _, a := range i.alerts() {
-					_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, a.VersionID, admin, now)
+					_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, a.VersionID, nil, admin, now)
 					require.NoError(t, err)
 				}
 				for range 2 {

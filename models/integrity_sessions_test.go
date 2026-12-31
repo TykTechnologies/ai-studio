@@ -39,7 +39,7 @@ func TestIntegrityOpened_Postgres(t *testing.T) {
 		// Rows of other alerts are there first, so that ids and positions differ.
 		assert.ElementsMatch(t, store(fileCall("a", 5, now, flag), fileCall("a", 6, now, flag)), of(5, 6))
 		assert.ElementsMatch(t, store(fileCall("b", 5, now, flag), fileCall("b", 1, now, flag), fileCall("b", 6, now, flag), fileCall("b", 9, now, flag)), of(1, 9))
-		_, err := models.ApproveIntegrityVersion(db, models.IntegrityInstructionFile, watchedKinds["instruction file"].version(i, 5), admin, now)
+		_, err := models.ApproveIntegrityVersion(db, models.IntegrityInstructionFile, watchedKinds["instruction file"].version(i, 5), []string{flag}, admin, now)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, store(fileCall("c", 5, now, contextledger.FlagPath), fileCall("c", 6, now, flag), fileCall("c", 7, now, flag)), of(5, 7))
 	})

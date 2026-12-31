@@ -111,8 +111,19 @@ describe("IntegrityAlerts", () => {
     const question = await confirm("Approve");
     expect(question).toContain("cannot name the file. Approving covers the whole set");
     expect(question).toContain("hides text");
-    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/integrity-alerts/8/approve"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/integrity-alerts/8/approve", { flags: file.flags }));
     await waitFor(() => expect(reads("/integrity-alerts")).toHaveLength(2));
+  });
+
+  test("a reason that was not shown stops an approval, and links to the alert", async () => {
+    apiClient.post.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "x" }], alert_id: 7, flags: ["hidden_in_path"] } } });
+    renderAt("/admin/integrity-alerts?tab=tool_definition");
+    await act("search", "Approve");
+    await confirm("Approve");
+    expect(await screen.findByText(/there is a new reason to look at it: The file's path hides text\./)).toBeInTheDocument();
+    expect(apiClient.post).toHaveBeenCalledWith("/tool-definitions/12/approve", { flags: [] });
+    expect(await screen.findByRole("link", { name: "Look at the alert" })).toHaveAttribute("href", "/admin/integrity-alerts/7");
+    await waitFor(() => expect(reads("/tool-definitions")).toHaveLength(2));
   });
 
   test("says why an approval failed", async () => {
@@ -151,16 +162,12 @@ describe("IntegrityAlerts", () => {
   });
 
   test("shows tools that are not watched, and since when", async () => {
-    answers["/tool-definitions"] = page([
-      { ...version, watch: { watched: false, changed_by: { id: 1, name: "Grace" }, changed_at: at } },
-      { ...version, id: 13, display_name: "functions/exec", watch: { watched: false, changed_by: null, changed_at: null } },
-    ]);
+    answers["/tool-definitions"] = page([{ ...version, watch: { watched: false, changed_by: { id: 1, name: "Grace" }, changed_at: at } }]);
     renderAt("/admin/integrity-alerts?tab=tool_definition");
     expect(await row("search")).toHaveTextContent(`Not watched since ${new Date(at).toLocaleString()}, by Grace`);
-    expect(await row("functions/exec")).toHaveTextContent("Not watched by default");
-    await act("functions/exec", "Watch");
+    await act("search", "Watch");
     await confirm("Watch");
-    await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/tool-definitions/13/watch", { watched: true }));
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/tool-definitions/12/watch", { watched: true }));
   });
 
   test("the setting says what it does and is for full administrators", async () => {
@@ -258,7 +265,7 @@ describe("IntegrityAlertDetail", () => {
     expect(screen.queryByRole("button", { name: "Stop watching" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     await confirm("Approve");
-    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/integrity-alerts/8/approve"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/integrity-alerts/8/approve", { flags: file.flags }));
     await waitFor(() => expect(reads("/integrity-alerts/8")).toHaveLength(2));
   });
 

@@ -37,7 +37,7 @@ func TestListIntegrityAlerts_Postgres(t *testing.T) {
 		file = fileCall("g", 1, at(3), contextledger.FlagPath)
 		file.AgentType = "codex"
 		i.files(now, file)
-		_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, i.pin(3).ID, admin, now)
+		_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, i.pin(3).ID, flagged.Tools[0].Flags, admin, now)
 		require.NoError(t, err)
 
 		all, total, err := models.ListIntegrityAlerts(db, models.IntegrityAlertFilter{}, 0, 50)

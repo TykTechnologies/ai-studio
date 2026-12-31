@@ -116,7 +116,7 @@ func TestRecord_Postgres(t *testing.T) {
 
 		var version uint
 		require.NoError(t, db.Model(&models.InstructionFileVersion{}).Pluck("id", &version).Error)
-		_, err := models.ApproveIntegrityVersion(db, models.IntegrityInstructionFile, version, user, t0)
+		_, err := models.ApproveIntegrityVersion(db, models.IntegrityInstructionFile, version, []string{contextledger.FlagBidi}, user, t0)
 		require.NoError(t, err)
 		store(t, db, call(user, "s4", 1), call(user, "s5", 1, contextledger.FlagPath))
 		got = events(t, db)

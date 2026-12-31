@@ -44,7 +44,6 @@ export const sessionCount = (alert) =>
 /** Whether and since when a tool is not watched, "" for one that is. */
 export const notWatchedText = (watch) => {
   if (!watch || watch.watched) return "";
-  if (!watch.changed_at) return "Not watched by default: this agent describes the tool in different ways";
   return `Not watched since ${formatTime(watch.changed_at)}, by ${userName(watch.changed_by) || "an administrator"}`;
 };
 

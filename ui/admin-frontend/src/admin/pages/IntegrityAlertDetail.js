@@ -137,7 +137,7 @@ const IntegrityAlertDetail = () => {
               </Button>
             )}
             {open && (
-              <Button variant="contained" onClick={() => approve(alert, () => integrityService.approveAlert(alert.id))}>
+              <Button variant="contained" onClick={() => approve(alert, () => integrityService.approveAlert(alert))}>
                 Approve
               </Button>
             )}

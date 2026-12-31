@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -170,7 +171,15 @@ func (a *API) integrityDB(c *gin.Context) *gorm.DB {
 }
 
 func integrityError(c *gin.Context, err error) {
+	var newFlags *models.NewIntegrityFlagsError
 	switch {
+	case errors.As(err, &newFlags):
+		refused := IntegrityNewFlagsResponse{AlertID: newFlags.AlertID, Flags: newFlags.Flags}
+		refused.Errors = append(refused.Errors, struct {
+			Title  string `json:"title"`
+			Detail string `json:"detail"`
+		}{"Conflict", "There is a new reason to look at this version. Look at it again before you approve it."})
+		c.JSON(http.StatusConflict, refused)
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "not found")
 	case errors.Is(err, agenttracing.ErrAuditUnavailable):
@@ -179,6 +188,34 @@ func integrityError(c *gin.Context, err error) {
 		logger.Errorf("%s %s: %v", c.Request.Method, c.FullPath(), err)
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 	}
+}
+
+// IntegrityApproval is what an administrator saw of a version on approving it.
+type IntegrityApproval struct {
+	Flags []string `json:"flags"`
+}
+
+// IntegrityNewFlagsResponse refuses an approval: the version, or its open alert,
+// has flags that hide text and that the request lacks.
+type IntegrityNewFlagsResponse struct {
+	ErrorResponse
+	AlertID uint     `json:"alert_id,omitempty"`
+	Flags   []string `json:"flags"`
+}
+
+// approveIntegrity approves a version with the flags that the request says the
+// administrator saw.
+func (a *API) approveIntegrity(c *gin.Context, kind models.IntegrityKind, versionID uint) bool {
+	var shown IntegrityApproval
+	if err := c.ShouldBindJSON(&shown); err != nil && !errors.Is(err, io.EOF) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "Invalid request body")
+		return false
+	}
+	if _, err := models.ApproveIntegrityVersion(a.integrityDB(c), kind, versionID, shown.Flags, currentUserID(c), time.Now()); err != nil {
+		integrityError(c, err)
+		return false
+	}
+	return true
 }
 
 // integrityPage reads page and page_size.
@@ -391,14 +428,17 @@ func (a *API) writeIntegrityAlert(c *gin.Context) {
 func (a *API) getIntegrityAlert(c *gin.Context) { a.writeIntegrityAlert(c) }
 
 // @Summary Approve the version of an integrity alert
-// @Description Closes the alert. The version opens no further alerts, in any session or App of its namespace.
+// @Description Closes the alert. The version opens no further alerts, in any session or App of its namespace. Send the flags that the administrator saw: if there is another one that hides text, nothing is approved and the answer is 409 with the flags that are new.
 // @Tags agent-integrity
+// @Accept json
 // @Produce json
 // @Param id path int true "Alert id"
+// @Param approval body IntegrityApproval false "The flags of the alert or version, as shown"
 // @Success 200 {object} map[string]IntegrityAlertResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} IntegrityNewFlagsResponse
 // @Router /integrity-alerts/{id}/approve [post]
 // @Security BearerAuth
 func (a *API) approveIntegrityAlert(c *gin.Context) {
@@ -406,8 +446,7 @@ func (a *API) approveIntegrityAlert(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if _, err := models.ApproveIntegrityVersion(a.integrityDB(c), alert.Kind, alert.VersionID, currentUserID(c), time.Now()); err != nil {
-		integrityError(c, err)
+	if !a.approveIntegrity(c, alert.Kind, alert.VersionID) {
 		return
 	}
 	a.writeIntegrityAlert(c)
@@ -607,12 +646,10 @@ func (a *API) approveIntegrityVersion(c *gin.Context, kind models.IntegrityKind)
 	if !ok {
 		return
 	}
-	db := a.integrityDB(c)
-	if _, err := models.ApproveIntegrityVersion(db, kind, id, currentUserID(c), time.Now()); err != nil {
-		integrityError(c, err)
+	if !a.approveIntegrity(c, kind, id) {
 		return
 	}
-	rows, _, err := models.ListIntegrityVersions(db, models.IntegrityVersionFilter{Kind: kind, ID: id}, 0, 1)
+	rows, _, err := models.ListIntegrityVersions(a.integrityDB(c), models.IntegrityVersionFilter{Kind: kind, ID: id}, 0, 1)
 	if err == nil && len(rows) == 0 {
 		err = gorm.ErrRecordNotFound
 	}
@@ -649,14 +686,17 @@ func (a *API) listToolDefinitions(c *gin.Context) {
 }
 
 // @Summary Approve a version of a tool definition
-// @Description Also before it has an alert. An open alert of the version is closed.
+// @Description Also before it has an alert. An open alert of the version is closed. Send the flags that the administrator saw: if there is another one that hides text, nothing is approved and the answer is 409 with the flags that are new.
 // @Tags agent-integrity
+// @Accept json
 // @Produce json
 // @Param id path int true "Version id"
+// @Param approval body IntegrityApproval false "The flags of the alert or version, as shown"
 // @Success 200 {object} map[string]IntegrityVersionResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} IntegrityNewFlagsResponse
 // @Router /tool-definitions/{id}/approve [post]
 // @Security BearerAuth
 func (a *API) approveToolDefinition(c *gin.Context) {
@@ -683,14 +723,17 @@ func (a *API) listInstructionFiles(c *gin.Context) {
 }
 
 // @Summary Approve a version of an instruction file
-// @Description Also before it has an alert. An open alert of the version is closed. A path that hides something opens one again.
+// @Description Also before it has an alert. An open alert of the version is closed. A path that hides something opens one again. Send the flags that the administrator saw: if there is another one that hides text, nothing is approved and the answer is 409 with the flags that are new.
 // @Tags agent-integrity
+// @Accept json
 // @Produce json
 // @Param id path int true "Version id"
+// @Param approval body IntegrityApproval false "The flags of the alert or version, as shown"
 // @Success 200 {object} map[string]IntegrityVersionResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} IntegrityNewFlagsResponse
 // @Router /instruction-files/{id}/approve [post]
 // @Security BearerAuth
 func (a *API) approveInstructionFile(c *gin.Context) {

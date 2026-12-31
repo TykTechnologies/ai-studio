@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Chip, Stack, Typography } from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
+import { Chip, Link, Stack, Typography } from "@mui/material";
 import ConfirmationDialog from "../common/ConfirmationDialog";
 import { integrityService } from "../../services/integrityService";
 import { apiError } from "../coding-agents/format";
@@ -43,7 +44,19 @@ export const useIntegrityActions = (onDone) => {
       await action();
       onDone();
     } catch (err) {
-      setError(apiError(err, "The change could not be made."));
+      const { alert_id: alertId, flags } = err?.response?.data || {};
+      if (err?.response?.status !== 409 || !flags?.length) {
+        setError(apiError(err, "The change could not be made."));
+        return;
+      }
+      setError(
+        <>
+          Not approved, because there is a new reason to look at it: {flags.map(flagText).join(", ")}.{" "}
+          {alertId ? <Link component={RouterLink} to={`/admin/integrity-alerts/${alertId}`} color="inherit">Look at the alert</Link> : "Look at it"} before you
+          approve it.
+        </>,
+      );
+      onDone();
     }
   };
   const approve = (of, action) =>

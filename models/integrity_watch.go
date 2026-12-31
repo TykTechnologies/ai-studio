@@ -34,7 +34,7 @@ func watchKeyOf(p *ToolDefinitionPin) watchKey {
 
 // SetIntegrityToolWatch says whether changes of the tool that a version is of
 // open alerts from now on. It returns what was so before and what is now, with
-// ChangedBy 0 for a default. Without a change both are the same.
+// ChangedBy 0 for a tool that nobody changed. Without a change both are the same.
 func SetIntegrityToolWatch(db *gorm.DB, versionID uint, watched bool, by uint, now time.Time) (before, after IntegrityToolWatch, err error) {
 	err = db.Transaction(func(tx *gorm.DB) error {
 		var p ToolDefinitionPin

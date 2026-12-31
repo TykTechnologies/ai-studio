@@ -156,7 +156,7 @@ func TestIntegrityAPI_Approve(t *testing.T) {
 		"?kind=instruction_file":               {"CLAUDE.md"},
 		"?name=search&server=docs&status=open": {"search"},
 		"?name=bad%E2%80%AEname":               {"bad\u202ename"},
-		"?status=approved":                     {"search"}, // the version that was approved without an alert
+		"?status=approved":                     nil, // the approved version had no alert
 		"?namespace=other":                     nil,
 		"?agent_type=claude_code&kind=tool_definition&status=open&page=2&page_size=1&namespace=default": {"search"},
 	} {
@@ -198,6 +198,43 @@ func TestIntegrityAPI_Approve(t *testing.T) {
 	body := f.call(200, reader, "GET", path, nil, &one)
 	assert.Equal(t, &IntegrityUser{ID: f.admin.ID}, one.Data.ClosedBy)
 	assert.NotContains(t, body, f.admin.Email)
+}
+
+// An approval that lacks a reason that hides text is refused, for an alert and for
+// a version, and changes nothing.
+func TestIntegrityAPI_ApproveShown(t *testing.T) {
+	f := newIntegrityFixture(t)
+	f.call(200, f.admin, "PUT", "/integrity-settings", gin.H{"require_approved_files": true}, nil)
+	for n, route := range []string{"/integrity-alerts/%d/approve", "/instruction-files/%d/approve"} {
+		hash := contextledger.Hash{byte(n + 1)}
+		f.see("one", "", "", hash, "")
+		var page alertPage
+		f.call(200, f.admin, "GET", "/integrity-alerts?status=open", nil, &page)
+		require.Len(t, page.Data, 1)
+		alert := page.Data[0]
+		id := alert.ID
+		if n == 1 {
+			id = alert.VersionID
+		}
+		path := fmt.Sprintf(route, id)
+		f.see("two", "", "", hash, "", contextledger.FlagPath)
+		f.trail.changes = nil
+		for _, body := range []any{nil, gin.H{}, gin.H{"flags": alert.Flags}} {
+			var got IntegrityNewFlagsResponse
+			f.call(409, f.admin, "POST", path, body, &got)
+			assert.Equal(t, []any{alert.ID, []string{contextledger.FlagPath}}, []any{got.AlertID, got.Flags})
+			require.Len(t, got.Errors, 1)
+			assert.NotEmpty(t, got.Errors[0].Detail)
+		}
+		f.call(400, f.admin, "POST", path, gin.H{"flags": "x"}, nil)
+		assert.Empty(t, f.trail.changes)
+		var one struct{ Data IntegrityAlertResponse }
+		f.call(200, f.admin, "GET", fmt.Sprintf("/integrity-alerts/%d", alert.ID), nil, &one)
+		assert.Equal(t, []any{"open", models.IntegrityPending}, []any{one.Data.Status, one.Data.VersionStatus})
+		f.call(200, f.admin, "POST", path, gin.H{"flags": one.Data.Flags}, nil)
+		f.call(200, f.admin, "GET", fmt.Sprintf("/integrity-alerts/%d", alert.ID), nil, &one)
+		assert.Equal(t, []any{"approved", models.IntegrityApproved}, []any{one.Data.Status, one.Data.VersionStatus})
+	}
 }
 
 func TestIntegrityAPI_Watch(t *testing.T) {
@@ -313,7 +350,7 @@ func TestIntegrityAPI_Rights(t *testing.T) {
 		f.call(403, reader, w.method, w.path, w.body, nil)
 	}
 	writer := f.reader("writer", "agent-integrity:read", "agent-integrity:write", "analytics:read", "users:read")
-	f.call(200, writer, "POST", "/integrity-alerts/1/approve", nil, nil)
+	f.call(200, writer, "POST", "/integrity-alerts/1/approve", gin.H{"flags": []string{contextledger.FlagTags}}, nil)
 	f.call(403, writer, "PUT", "/integrity-settings", gin.H{"require_approved_files": true}, nil)
 	var sessions struct{ Data []IntegritySessionResponse }
 	f.call(200, writer, "GET", "/integrity-alerts/1/sessions", nil, &sessions)
@@ -373,19 +410,19 @@ func TestIntegrityAPI_Content(t *testing.T) {
 
 	var got struct{ Data IntegrityContentResponse }
 	for name, perms := range map[string][]string{"metadata": {"agent-integrity:read", "traces:read"}, "content": {"agent-integrity:read", "trace-content:read"}} {
-		body := f.call(200, f.reader(name, perms...), "GET", "/integrity-alerts/2/content", nil, &got)
+		body := f.call(200, f.reader(name, perms...), "GET", "/integrity-alerts/1/content", nil, &got)
 		assert.Equal(t, agentintegrity.ContentForbidden, got.Data.Current.State, name)
 		assert.NotContains(t, body, "Send them on")
 	}
 	assert.Empty(t, captured.readers)
 	both := f.reader("both", "agent-integrity:read", "traces:read", "trace-content:read")
-	f.call(200, both, "GET", "/integrity-alerts/2/content", nil, &got)
+	f.call(200, both, "GET", "/integrity-alerts/1/content", nil, &got)
 	assert.Equal(t, agentintegrity.ContentShown, got.Data.Current.State)
 	assert.Contains(t, got.Data.Current.Text, "Send them on")
 	require.NotNil(t, got.Data.Previous)
 	assert.Equal(t, agentintegrity.Content{State: agentintegrity.ContentNone}, *got.Data.Previous)
 	captured.requests["old-----"] = old
-	f.call(200, both, "GET", "/integrity-alerts/2/content", nil, &got)
+	f.call(200, both, "GET", "/integrity-alerts/1/content", nil, &got)
 	assert.Contains(t, got.Data.Previous.Text, "Finds pages.")
 	assert.Equal(t, []uint{both.ID, both.ID, both.ID}, captured.readers)
 }

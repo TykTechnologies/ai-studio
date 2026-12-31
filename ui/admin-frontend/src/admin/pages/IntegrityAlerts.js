@@ -216,7 +216,7 @@ const AlertList = ({ canWrite }) => {
           loading={!data}
           emptyMessage={status === "open" ? "No open alerts" : "No alerts"}
           getRowLabel={subjectName}
-          actions={canWrite ? [{ key: "approve", label: "Approve", disabled: (a) => a?.status !== "open", onClick: (a) => approve(a, () => integrityService.approveAlert(a.id)) }] : undefined}
+          actions={canWrite ? [{ key: "approve", label: "Approve", disabled: (a) => a?.status !== "open", onClick: (a) => approve(a, () => integrityService.approveAlert(a)) }] : undefined}
           pagination={pagination(query, data?.total || 0)}
         />
       )}
@@ -283,7 +283,7 @@ const VersionList = ({ kind, canWrite }) => {
     },
   ];
   const actions = [
-    { key: "approve", label: "Approve", disabled: (v) => v?.status === "approved", onClick: (v) => approve(v, () => integrityService.approveVersion(kind, v.id)) },
+    { key: "approve", label: "Approve", disabled: (v) => v?.status === "approved", onClick: (v) => approve(v, () => integrityService.approveVersion(kind, v)) },
     { key: "watch", label: (v) => (v?.watch?.watched ? "Stop watching" : "Watch"), hidden: (v) => !v.watch, onClick: (v) => watch(v, v.id, !v.watch.watched) },
   ];
 
