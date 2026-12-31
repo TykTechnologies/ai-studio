@@ -498,27 +498,33 @@ func TestPruneToolDefinitionPins_Postgres(t *testing.T) {
 	})
 }
 
-// A version that is approved while a batch with it is stored has no alert.
+// A version that is approved while a batch with it is stored has no alert, however
+// late that is.
 func TestStoreToolDefinitions_ApprovedMeanwhile(t *testing.T) {
-	db := pgtest.OpenSQLite(t)
-	i := integrity{t, db}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	i.see(now, toolCall("a", 1, now), toolCall("a", 2, now))
-	i.approve(1, now)
-	id, queries := i.pin(2).ID, 0
-	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("approve", func(tx *gorm.DB) {
-		if tx.Statement.Table != "tool_definition_pins" {
-			return
-		}
-		if queries++; queries == 2 { // the versions are loaded, their approvals not
-			assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE tool_definition_pins SET status = 'approved', approved_at = ? WHERE id = ?", now, id).Error)
-		}
-	}))
-	assert.Zero(t, i.see(now, toolCall("b", 2, now)))
-	require.NoError(t, db.Callback().Query().Remove("approve"))
-	assert.Equal(t, 2, queries)
-	assert.Equal(t, models.IntegrityApproved, i.pin(2).Status)
-	assert.Empty(t, i.alerts())
+	// The versions are loaded with the first query of them. Approvals are with the
+	// second one, and the last one reads whether they are approved by now.
+	const all = 3
+	for before := 2; before <= all; before++ {
+		db := pgtest.OpenSQLite(t)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		i.see(now, toolCall("a", 1, now), toolCall("a", 2, now))
+		i.approve(1, now)
+		id, queries := i.pin(2).ID, 0
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("approve", func(tx *gorm.DB) {
+			if tx.Statement.Table != "tool_definition_pins" {
+				return
+			}
+			if queries++; queries == before {
+				assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE tool_definition_pins SET status = 'approved', approved_at = ? WHERE id = ?", now, id).Error)
+			}
+		}))
+		assert.Zero(t, i.see(now, toolCall("b", 2, now)))
+		require.NoError(t, db.Callback().Query().Remove("approve"))
+		assert.Equal(t, all, queries)
+		assert.Equal(t, models.IntegrityApproved, i.pin(2).Status)
+		assert.Empty(t, i.alerts())
+	}
 }
 
 // Erasing a session finds its place in alerts whichever way the ids and spans

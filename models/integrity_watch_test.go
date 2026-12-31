@@ -159,70 +159,50 @@ func recorded(t *testing.T, dir, format, agentType string, now time.Time) (calls
 	return calls
 }
 
-// Codex describes its exec tool in another way to a sub-agent. No tool of the
-// recordings has an alert once the first version of each is approved, and exec
-// has one when it is watched.
-func TestIntegrityToolWatch_Recorded(t *testing.T) {
-	const exec = "default codex  functions/exec"
+// Codex describes its exec tool in another way to a sub-agent: once the first
+// version of each tool is approved, that other version has one alert, in however
+// many sessions it is. No other tool of the recordings has one. Once that is
+// approved too, nothing has one, whichever version comes next.
+func TestIntegrityAlerts_Recorded_Postgres(t *testing.T) {
 	for _, client := range []struct {
 		dir, format, agentType string
 		tools                  int64
-		watched                map[string]int
+		alerts                 map[string]int
 	}{
 		{"claude-code-2.1.358", contextledger.FormatAnthropic, agentident.ClaudeCode, 12, map[string]int{}},
-		{"codex-cli-0.180.0", contextledger.FormatOpenAIResponses, agentident.Codex, 3, map[string]int{exec: 1}},
+		{"codex-cli-0.180.0", contextledger.FormatOpenAIResponses, agentident.Codex, 3, map[string]int{"default codex  functions/exec": 1}},
 	} {
 		t.Run(client.dir, func(t *testing.T) {
-			db := pgtest.OpenSQLite(t)
-			migrateFiles(t, db)
-			i := integrity{t, db}
-			now := time.Now().UTC()
-			calls := recorded(t, client.dir, client.format, client.agentType, now)
-			require.Zero(t, i.see(now, calls[:1]...))
-			require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Where("1 = 1").Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
-			assert.Zero(t, i.see(now, calls...))
-			assert.Empty(t, i.alerted())
-			var tools int64
-			require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Distinct("tool").Count(&tools).Error)
-			assert.Equal(t, client.tools, tools)
+			pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+				migrateFiles(t, db)
+				i := integrity{t, db}
+				now := time.Now().UTC().Truncate(time.Microsecond)
+				calls := recorded(t, client.dir, client.format, client.agentType, now)
+				require.Zero(t, i.see(now, calls[:1]...))
+				require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Where("1 = 1").Updates(map[string]any{"status": models.IntegrityApproved, "approved_at": now}).Error)
+				for range 2 {
+					for _, c := range calls {
+						i.see(now, c)
+					}
+					assert.Equal(t, client.alerts, i.alerted())
+				}
+				var tools int64
+				require.NoError(t, db.Model(&models.ToolDefinitionPin{}).Distinct("tool").Count(&tools).Error)
+				assert.Equal(t, client.tools, tools)
 
-			var pins []models.ToolDefinitionPin
-			require.NoError(t, db.Find(&pins).Error)
-			for _, p := range pins {
-				_, _, err := models.SetIntegrityToolWatch(db, p.ID, true, admin, now)
-				require.NoError(t, err)
-			}
-			i.see(now, calls...)
-			assert.Equal(t, client.watched, i.alerted())
+				for _, a := range i.alerts() {
+					_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, a.VersionID, admin, now)
+					require.NoError(t, err)
+				}
+				for range 2 {
+					for _, c := range calls {
+						assert.Zero(t, i.see(now, c))
+					}
+				}
+				for _, a := range i.alerts() {
+					assert.Equal(t, models.IntegrityAlertApproved, a.Status)
+				}
+			})
 		})
 	}
-}
-
-// Only the client's own tool is not watched by default: not one of an MCP server
-// with that name, however the server is called, and not another agent's.
-func TestIntegrityToolWatch_OwnToolsOnly(t *testing.T) {
-	assert.False(t, models.WatchedByDefault(agentident.Codex, "", "functions/exec"))
-	for _, other := range [][3]string{
-		{agentident.Codex, "functions", "exec"}, {agentident.Codex, "docs", "functions/exec"}, {agentident.Codex, "docs", "exec"},
-		{agentident.Codex, "", "exec"}, {agentident.Codex, "", "functions/wait"}, {agentident.ClaudeCode, "", "functions/exec"}, {"", "", "functions/exec"},
-	} {
-		assert.True(t, models.WatchedByDefault(other[0], other[1], other[2]), other)
-	}
-
-	// As the requests have them: the server is in the name.
-	body := `{"input":[],"tools":[{"type":"namespace","name":"functions","tools":[{"type":"function","name":"exec","parameters":{}}]},
-		{"type":"namespace","name":"mcp__functions","tools":[{"type":"function","name":"exec","parameters":{}}]},
-		{"type":"namespace","name":"mcp__docs__functions","tools":[{"type":"function","name":"exec","parameters":{}}]}]}`
-	req, err := contextledger.ReadRequest(contextledger.FormatOpenAIResponses, []byte(body))
-	require.NoError(t, err)
-	defs, err := contextledger.Definitions(append(req.Static, req.Messages...), contextledger.MaxBlocks)
-	require.NoError(t, err)
-	var not []string
-	for _, d := range defs {
-		if !models.WatchedByDefault(agentident.Codex, d.Server, d.Tool) {
-			not = append(not, d.Server+":"+d.Tool)
-		}
-	}
-	assert.Equal(t, []string{":functions/exec"}, not)
-	assert.GreaterOrEqual(t, len(defs), 3)
 }

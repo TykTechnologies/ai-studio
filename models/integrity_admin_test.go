@@ -179,69 +179,45 @@ func TestApproveIntegrityVersion_Race_Postgres(t *testing.T) {
 				require.NoError(t, first(tx))
 				done := make(chan error, 1)
 				go func() { done <- db.Transaction(second) }()
-				waitForLock(t, db, "integrity_alerts")
+				waitForLock(t, db, w.table)
 				require.NoError(t, tx.Commit().Error)
 				require.NoError(t, <-done)
 
 				assert.Equal(t, models.IntegrityApproved, w.status(i, id).Status)
 				alerts := i.alerts()
-				require.Len(t, alerts, 1)
-				assert.Equal(t, map[bool]string{true: models.IntegrityAlertApproved, false: models.IntegrityAlertNever}[sightingFirst], alerts[0].Status)
-				assert.Equal(t, admin, alerts[0].ClosedBy)
 				if !sightingFirst {
-					assert.Empty(t, i.sessions(alerts[0].ID), "no session for a closed alert")
+					assert.Empty(t, alerts)
+					return
 				}
+				require.Len(t, alerts, 1)
+				assert.Equal(t, models.IntegrityAlertApproved, alerts[0].Status)
+				assert.Equal(t, admin, alerts[0].ClosedBy)
 			})
 		}
 	}
 }
 
-// A version approved without ever having an alert is in no list of alerts. Once it
-// has one, it is there as any other.
+// A version that is approved before it has an alert gets none, and nothing is
+// stored that looks like one. A path that hides something opens one later.
 func TestApproveIntegrityVersion_NeverAlerted_Postgres(t *testing.T) {
 	eachWatched(t, func(t *testing.T, i integrity, w watched) {
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		w.prepare(i, now)
 		id := w.version(i, 2)
-		_, err := models.ApproveIntegrityVersion(i.db, w.kind, id, admin, now)
+		approved, err := models.ApproveIntegrityVersion(i.db, w.kind, id, admin, now)
 		require.NoError(t, err)
-		listed := func(status string) int64 {
-			_, n, err := models.ListIntegrityAlerts(i.db, models.IntegrityAlertFilter{Status: status}, 0, 50)
-			require.NoError(t, err)
-			return n
-		}
-		for _, status := range []string{"", models.IntegrityAlertOpen, models.IntegrityAlertApproved, models.IntegrityAlertNever} {
-			assert.Zero(t, listed(status), status)
-		}
-		require.Len(t, i.alerts(), 1)
-		prune := func(at time.Time) int {
-			_, err := models.PruneToolDefinitionPins(i.db, at)
-			require.NoError(t, err)
-			_, err = models.PruneInstructionFiles(i.db, at)
-			require.NoError(t, err)
-			return len(i.alerts())
-		}
-		assert.Equal(t, 1, prune(now.Add(59*time.Minute)), "a call that is being stored may need it")
+		assert.True(t, approved)
+		assert.Zero(t, w.see(i, now, w.call("z", 2, now)))
+		assert.Empty(t, i.alerts())
 		if w.kind == models.IntegrityInstructionFile {
 			assert.EqualValues(t, 1, w.see(i, now, w.call("p", 2, now, contextledger.FlagPath)))
-			assert.EqualValues(t, 1, listed(models.IntegrityAlertOpen))
-			closed, err := models.ApproveIntegrityVersion(i.db, w.kind, id, admin, now)
-			require.NoError(t, err)
-			assert.True(t, closed)
-			assert.EqualValues(t, 1, listed(models.IntegrityAlertApproved))
-			require.NoError(t, i.db.Exec("DELETE FROM integrity_alert_sessions").Error)
+			assert.Equal(t, models.IntegrityAlertOpen, i.alerts()[0].Status)
 		}
-		assert.Zero(t, prune(now.Add(61*time.Minute)))
-		again, err := models.ApproveIntegrityVersion(i.db, w.kind, id, admin+1, now)
-		require.NoError(t, err)
-		assert.False(t, again)
-		assert.Empty(t, i.alerts())
-		assert.Zero(t, w.see(i, now, w.call("z", 2, now)), "still approved")
 	})
 }
 
-// The retention may run after an approval, while a call that read the version
-// before it is still being stored. That call opens no alert for what is approved.
+// A call can have read a version before its approval, and open alerts only after
+// the retention ran. It reads again whether the version is approved.
 func TestApproveIntegrityVersion_RetentionWhileStored_Postgres(t *testing.T) {
 	for name, w := range watchedKinds {
 		t.Run(name, func(t *testing.T) {
@@ -250,21 +226,27 @@ func TestApproveIntegrityVersion_RetentionWhileStored_Postgres(t *testing.T) {
 			i := integrity{t, db}
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			w.prepare(i, now)
-			// The call waits for its App's count, with the version read.
-			require.NoError(t, db.Create(&models.IntegrityAlertLimit{Kind: w.kind, Namespace: models.DefaultNamespace, AppID: 1, Day: now.Truncate(24 * time.Hour), ActiveAt: now}).Error)
+			approved, first := w.version(i, 2), byte(3)
+			_, err := w.store(db, []*models.LedgerCallRows{w.call("a", first, now)}, now)
+			require.NoError(t, err)
+			require.NoError(t, db.Exec("DELETE FROM integrity_alert_sessions").Error)
+			require.NoError(t, db.Exec("DELETE FROM integrity_alerts").Error)
+			// The call has read both versions, and waits for the other one's lock, which
+			// it takes first.
+			require.NoError(t, db.Exec("UPDATE "+w.table+" SET id = id + 1000 WHERE id = ?", approved).Error)
+			approved += 1000
 			hold := db.Begin()
 			defer hold.Rollback()
-			require.NoError(t, hold.Exec("SELECT 1 FROM integrity_alert_limits FOR UPDATE").Error)
-			var opened models.IntegrityOpened
+			require.NoError(t, hold.Exec("SELECT 1 FROM "+w.table+" WHERE id = ? FOR UPDATE", w.version(i, first)).Error)
 			done := make(chan error, 1)
 			go func() {
-				done <- db.Transaction(func(tx *gorm.DB) (err error) {
-					opened, err = w.store(tx, []*models.LedgerCallRows{w.call("b", 2, now)}, now)
+				done <- db.Transaction(func(tx *gorm.DB) error {
+					_, err := w.store(tx, []*models.LedgerCallRows{w.call("b", first, now), w.call("b", 2, now)}, now)
 					return err
 				})
 			}()
-			waitForLock(t, db, "integrity_alert_limits")
-			_, err := models.ApproveIntegrityVersion(db, w.kind, w.version(i, 2), admin, now)
+			waitForLock(t, db, w.table)
+			_, err = models.ApproveIntegrityVersion(db, w.kind, approved, admin, now)
 			require.NoError(t, err)
 			_, err = models.PruneToolDefinitionPins(db, now)
 			require.NoError(t, err)
@@ -272,10 +254,9 @@ func TestApproveIntegrityVersion_RetentionWhileStored_Postgres(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, hold.Commit().Error)
 			require.NoError(t, <-done)
-			assert.Empty(t, opened.Alerts)
-			for _, a := range i.alerts() {
-				assert.NotEqual(t, models.IntegrityAlertOpen, a.Status)
-			}
+			alerts := i.alerts()
+			require.Len(t, alerts, 1)
+			assert.Equal(t, w.version(i, first), alerts[0].VersionID)
 		})
 	}
 }

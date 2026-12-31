@@ -121,7 +121,7 @@ func (t versionTable) forgetBatch(tx *gorm.DB, spans []versionSpan) error {
 		ids[i], still[s.ID] = s.ID, s
 	}
 	var rows []versionSpan
-	if err := tx.Table(t.name).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "last_app_id", "last_span_id").
+	if err := tx.Table(t.name).Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id", "last_app_id", "last_span_id").
 		Where("id IN ?", ids).Order(t.order(tx)).Find(&rows).Error; err != nil {
 		return err
 	}
@@ -406,14 +406,13 @@ func (q pinTools) of(tx *gorm.DB) *gorm.DB {
 // alertPins raises the alerts of versions that wait for approval.
 func alertPins(tx *gorm.DB, pending []*seenPin, now time.Time) (opened IntegrityOpened, err error) {
 	approved := map[toolKey]uint{} // the version approved last
-	by := map[uint]bool{}          // versions approved since they were loaded may be among them
 	for batch := range slices.Chunk(pending, integrityBatch) {
 		var rows []ToolDefinitionPin
 		if err := toolsOf(batch).of(tx).Where(approvedSQL("")).Order("approved_at, id").Find(&rows).Error; err != nil {
 			return opened, err
 		}
 		for _, r := range rows {
-			approved[toolKeyOf(&r)], by[r.ID] = r.ID, true
+			approved[toolKeyOf(&r)] = r.ID
 		}
 	}
 	unwatched, err := notWatched(tx, pending)
@@ -423,7 +422,7 @@ func alertPins(tx *gorm.DB, pending []*seenPin, now time.Time) (opened Integrity
 	var alerts []*IntegrityAlert
 	had := map[uint]versionSeen{}
 	for _, p := range pending {
-		if by[p.ID] || len(p.Flags) == 0 && unwatched[watchKeyOf(&p.ToolDefinitionPin)] {
+		if len(p.Flags) == 0 && unwatched[watchKeyOf(&p.ToolDefinitionPin)] {
 			continue
 		}
 		var previous *uint
@@ -437,7 +436,43 @@ func alertPins(tx *gorm.DB, pending []*seenPin, now time.Time) (opened Integrity
 			Status: IntegrityAlertOpen, Flags: p.Flags, OpenedAt: p.LastSeenAt, LastSeenAt: p.LastSeenAt})
 		had[p.ID] = versionSeen{p.Namespace, toolKeyOf(&p.ToolDefinitionPin), p.sessions}
 	}
+	versions := make([]uint, len(alerts))
+	for i, a := range alerts {
+		versions[i] = a.VersionID
+	}
+	by, err := toolVersions.approvedNow(tx, versions)
+	if err != nil {
+		return opened, err
+	}
+	alerts = slices.DeleteFunc(alerts, func(a *IntegrityAlert) bool { return by[a.VersionID] })
 	return storeIntegrityAlerts(tx, toolVersions, alerts, had, now)
+}
+
+// approvedNow locks versions that waited for approval when they were read, and
+// that have or get an alert, against an approval until tx ends. It returns those
+// that are approved by now.
+//
+// The lock doesn't stop other calls that write the versions. Nor do they wait for
+// each other: each has locked the versions it writes before, in the order of the
+// key, and what else locks versions for more than an update (deleteVersions) takes
+// only those that a call would have written (mayExpire).
+func (t versionTable) approvedNow(tx *gorm.DB, versions []uint) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	for batch := range slices.Chunk(distinct(versions), integrityBatch) {
+		var rows []struct {
+			ID     uint
+			Status IntegrityStatus
+		}
+		if err := tx.Table(t.name).Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id", "status").Where("id IN ?", batch).Order("id").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			if r.Status == IntegrityApproved {
+				out[r.ID] = true
+			}
+		}
+	}
+	return out, nil
 }
 
 // storeIntegrityAlerts opens the alerts of a table's versions that have none

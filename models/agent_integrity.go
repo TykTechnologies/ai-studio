@@ -94,10 +94,6 @@ const (
 const (
 	IntegrityAlertOpen     = "open"
 	IntegrityAlertApproved = "approved"
-	// IntegrityAlertNever is a version that was approved without ever having an
-	// alert (ApproveIntegrityVersion). It is no alert, so no list has it, and is
-	// kept for closedAlertKept.
-	IntegrityAlertNever = "never_opened"
 )
 
 // IntegrityAlert is a version that needs an administrator's look. A version

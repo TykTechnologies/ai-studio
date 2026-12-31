@@ -2,9 +2,7 @@ package models
 
 import (
 	"cmp"
-	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -46,8 +44,7 @@ type IntegrityAlertFilter struct {
 func (f IntegrityAlertFilter) of(db *gorm.DB) *gorm.DB {
 	q := db.Table("integrity_alerts a").
 		Joins("LEFT JOIN tool_definition_pins p ON a.kind = ? AND p.id = a.version_id", IntegrityToolDefinition).
-		Joins("LEFT JOIN instruction_file_versions f ON a.kind = ? AND f.id = a.version_id", IntegrityInstructionFile).
-		Where("a.status <> ?", IntegrityAlertNever)
+		Joins("LEFT JOIN instruction_file_versions f ON a.kind = ? AND f.id = a.version_id", IntegrityInstructionFile)
 	if len(f.IDs) > 0 {
 		q = q.Where("a.id IN ?", f.IDs)
 	}
@@ -80,21 +77,7 @@ func (f IntegrityAlertFilter) of(db *gorm.DB) *gorm.DB {
 // notWatchedSQL is the condition that the tool of a row of tool_definition_pins
 // is not watched.
 func notWatchedSQL(pin string) (sql string, args []any) {
-	row := "FROM integrity_tool_watches w WHERE w.namespace = " + pin + ".namespace AND w.agent_type = " + pin + ".agent_type AND w.server = " + pin + ".server AND w.tool = " + pin + ".tool"
-	var own []string
-	tools := slices.SortedFunc(maps.Keys(varyingTools), func(a, b ownTool) int {
-		return cmp.Or(cmp.Compare(a.agentType, b.agentType), cmp.Compare(a.tool, b.tool))
-	})
-	for _, t := range tools {
-		own = append(own, "("+pin+".agent_type = ? AND "+pin+".tool = ?)")
-		args = append(args, t.agentType, t.tool)
-	}
-	args = append([]any{false}, args...)
-	sql = "(EXISTS (SELECT 1 " + row + " AND w.watched = ?)"
-	if len(own) > 0 {
-		sql += " OR (" + pin + ".server = '' AND (" + strings.Join(own, " OR ") + ") AND NOT EXISTS (SELECT 1 " + row + "))"
-	}
-	return sql + ")", args
+	return "EXISTS (SELECT 1 FROM integrity_tool_watches w WHERE w.namespace = " + pin + ".namespace AND w.agent_type = " + pin + ".agent_type AND w.server = " + pin + ".server AND w.tool = " + pin + ".tool AND w.watched = ?)", []any{false}
 }
 
 // ListIntegrityAlerts are the alerts of a filter, the last seen first, and how
@@ -285,12 +268,12 @@ func approvedDefinitions(db *gorm.DB, keys []watchKey) (out []ToolDefinitionPin,
 	return out, err
 }
 
-// toolWatches says of each tool whether it is watched: the row, or the default.
+// toolWatches says of each tool whether it is watched: the row, or true.
 func toolWatches(db *gorm.DB, tools []watchKey) (map[watchKey]*IntegrityToolWatch, error) {
 	out := map[watchKey]*IntegrityToolWatch{}
 	var q pinTools
 	for _, k := range tools {
-		out[k] = &IntegrityToolWatch{Namespace: k.namespace, AgentType: k.agentType, Server: k.server, Tool: k.tool, Watched: WatchedByDefault(k.agentType, k.server, k.tool)}
+		out[k] = &IntegrityToolWatch{Namespace: k.namespace, AgentType: k.agentType, Server: k.server, Tool: k.tool, Watched: true}
 		q.namespaces, q.agentTypes = append(q.namespaces, k.namespace), append(q.agentTypes, k.agentType)
 		q.servers, q.tools = append(q.servers, k.server), append(q.tools, k.tool)
 	}

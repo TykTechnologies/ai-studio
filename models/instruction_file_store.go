@@ -239,7 +239,11 @@ func alertFiles(tx *gorm.DB, seen []*seenFile, now time.Time) (opened IntegrityO
 		pending = slices.DeleteFunc(pending, func(f *seenFile) bool {
 			return !opensFileAlert(f.sightingFlags) && !alerted[f.ID]
 		})
-		by, err := approvedFiles(tx, pending) // since they were loaded
+		versions := make([]uint, len(pending))
+		for i, f := range pending {
+			versions[i] = f.ID
+		}
+		by, err := fileVersions.approvedNow(tx, versions)
 		if err != nil {
 			return opened, err
 		}
@@ -257,13 +261,6 @@ func alertFiles(tx *gorm.DB, seen []*seenFile, now time.Time) (opened IntegrityO
 		}
 	}
 	return storeIntegrityAlerts(tx, fileVersions, alerts, had, now)
-}
-
-// approvedFiles are the versions that are approved by now, by their ids.
-func approvedFiles(tx *gorm.DB, files []*seenFile) (map[uint]bool, error) {
-	return fileIDs(files, func(versions []uint) *gorm.DB {
-		return tx.Model(&InstructionFileVersion{}).Select("id").Where("id IN ? AND status = ?", versions, IntegrityApproved)
-	})
 }
 
 // alertedFiles are the versions that have an alert, by their ids.
