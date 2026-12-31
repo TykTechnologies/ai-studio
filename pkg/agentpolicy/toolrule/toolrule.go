@@ -156,6 +156,10 @@ type rule struct {
 	short        [2][]glob
 	folded       glob
 	lower        glob
+	// pathed: the pattern has a path for the program.
+	pathed bool
+	// marked is text with marks, for commands where a backslash separates names or not. See up.
+	marked map[bool]glob
 
 	server string
 	tool   glob
@@ -177,13 +181,16 @@ func NewSet(rules []Rule) (*Set, error) {
 		switch p.Kind {
 		case permission.Shell:
 			out.text = newGlob(p.Pattern)
+			out.marked = map[bool]glob{false: markPattern(p.Pattern, false), true: markPattern(p.Pattern, true)}
 			out.texts, out.named = []glob{out.text}, nil
 			var unclear bool
 			if out.named, out.short, unclear = anyCase(p.Pattern); unclear {
 				out.folded, out.lower = newGlob(foldPath(p.Pattern)), newGlob(strings.ToLower(p.Pattern))
 			}
+			out.pathed = unclear || executable.MatchString(p.Pattern)
 			if name, rest, quoted := splitName(p.Pattern); quoted {
 				out.texts = append(out.texts, newGlob(name+rest))
+				out.pathed = strings.ContainsAny(name, `/\`)
 			}
 		case permission.MCP:
 			out.server, out.tool = p.Server, newGlob(p.Tool)

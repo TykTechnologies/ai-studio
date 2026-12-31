@@ -101,6 +101,13 @@ type simple struct {
 	forms []string
 	// folded are the forms for rule.folded or rule.lower, once a rule needs them.
 	folded []string
+	// paths are more forms, for rules with a path, and unsure those without the directory
+	// if that can be another one. maybe are those of a text that may be no path. See place.go.
+	paths, unsure, maybe []string
+	// marked is raw with a mark at each path that leads up, "" if there is none, and
+	// backslash if one separates names. See up.
+	marked    string
+	backslash bool
 	// open are what is known of a form up to where it is not: the shell or
 	// another program puts something there that the line does not say.
 	open []hole
@@ -117,7 +124,17 @@ type simple struct {
 type hole struct {
 	start string
 	why   gap
+	of    scope
 }
+
+// scope is which rules a hole is for: all, those with a path, or the last parts of those.
+type scope int
+
+const (
+	everyRule scope = iota
+	pathRules
+	lastPart
+)
 
 // block starts a block of commands in PowerShell.
 var block = regexp.MustCompile("(^|[^@$\"'{`])\\{")
@@ -245,12 +262,12 @@ func (l *line) reading(command string) {
 // key is the same for commands that no rule can tell apart.
 func (s *simple) key() string {
 	var b strings.Builder
-	fmt.Fprint(&b, s.writes, s.assigns, s.naming, len(s.forms))
-	for _, f := range append(s.forms, s.raw) {
+	fmt.Fprint(&b, s.writes, s.assigns, s.naming, s.backslash, len(s.forms), len(s.paths), len(s.unsure), len(s.maybe))
+	for _, f := range slices.Concat(s.forms, s.paths, s.unsure, s.maybe, []string{s.raw, s.marked}) {
 		b.WriteString("\x00" + f)
 	}
 	for _, h := range s.open {
-		fmt.Fprint(&b, "\x00", h.why, h.start)
+		fmt.Fprint(&b, "\x00", h.why, h.of, h.start)
 	}
 	return b.String()
 }
@@ -350,19 +367,42 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	matched := func(c simple) bool {
 		t := texts(c.naming)
 		return slices.ContainsFunc(c.forms, func(s string) bool { return matches(t, s) }) ||
+			r.pathed && slices.ContainsFunc(c.paths, func(s string) bool { return matches(t, s) }) ||
 			folded != nil && slices.ContainsFunc(c.folded, func(s string) bool { return matches([]glob{folded}, s) })
 	}
 	if slices.ContainsFunc(l.commands, matched) || slices.ContainsFunc(l.joined, matched) || slices.ContainsFunc(l.fragments, matched) {
 		return true, 0
 	}
 	why = l.missing
+	last := map[naming][]glob{}
+	lastly := func(n naming) []glob {
+		if last[n] == nil {
+			last[n] = lastParts(append(slices.Clone(texts(n)), folded))
+		}
+		return last[n]
+	}
 	for _, commands := range [][]simple{l.commands, l.joined} {
 		for i := range commands {
 			for _, h := range commands[i].open {
-				if l.left.take(1) && (slices.ContainsFunc(texts(commands[i].naming), func(g glob) bool { return g.canStart(h.start) }) ||
-					folded != nil && folded.canStart(fold(h.start))) {
+				if h.of != everyRule && !r.pathed || !l.left.take(1) {
+					continue
+				}
+				of := texts
+				if h.of == lastPart {
+					of = lastly
+				}
+				if slices.ContainsFunc(of(commands[i].naming), func(g glob) bool { return g.canStart(h.start) }) ||
+					h.of != lastPart && folded != nil && folded.canStart(fold(h.start)) {
 					why |= h.why
 				}
+			}
+			if r.pathed && slices.ContainsFunc(commands[i].unsure, func(s string) bool { return matches(lastly(commands[i].naming), s) }) {
+				why |= notUnderstood
+			}
+			if r.pathed && slices.ContainsFunc(commands[i].maybe, func(s string) bool {
+				return matches(texts(commands[i].naming), s) || folded != nil && matches([]glob{folded}, fold(s))
+			}) {
+				why |= notUnderstood
 			}
 		}
 	}
@@ -378,7 +418,7 @@ func (l *line) fold(fold func(string) string) {
 	for _, commands := range [][]simple{l.commands, l.joined, l.fragments} {
 		for i := range commands {
 			c := &commands[i]
-			for _, s := range c.forms {
+			for _, s := range slices.Concat(c.forms, c.paths) {
 				if !l.left.take(1 + len(s)/8) {
 					return
 				}
@@ -413,6 +453,9 @@ func (l *line) allowed(part int, r *rule) (match bool, why gap) {
 		return false, 0
 	}
 	match, _ = l.left.match(r.text, c.raw)
+	if match && c.marked != "" {
+		match, _ = l.left.match(r.marked[c.backslash], c.marked)
+	}
 	if len(r.text) > 1 {
 		for _, h := range c.open {
 			why |= h.why
@@ -506,6 +549,7 @@ var unescape = strings.NewReplacer(`\\`, `\`, `\;`, ";")
 func (l *line) simple(c *command, words []word, depth int) (started bool) {
 	out := simple{raw: l.written(c, words[0].start, c.end), writes: c.writes, assigns: assignment.MatchString(words[0].text), naming: l.naming, left: l.left}
 	out.forms = []string{out.raw, join(words)}
+	l.mark(&out, c, words)
 	at := len(l.commands)
 	l.commands = append(l.commands, out)
 	own, before := l.naming, l.widest

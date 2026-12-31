@@ -102,7 +102,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 		}
 		return !setsHarmlessVariable(w)
 	}) {
-		out.open = append(out.open, hole{"", notUnderstood})
+		out.open = append(out.open, hole{"", notUnderstood, everyRule})
 	}
 	r.words = r.words[variables:]
 	if len(r.words) == 0 {
@@ -127,6 +127,11 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 			out.add(name + " " + l.written(c, words[1].start, r.end))
 		}
 	}
+	place := l.place(words[0].text)
+	out.respell(place, join(words[1:]), false)
+	if len(words) > 1 {
+		out.respell(place, l.written(c, words[1].start, r.end), false)
+	}
 	if strings.HasPrefix(words[0].text, "=") {
 		words[0].expands = true // in zsh, the path of a program
 	}
@@ -142,8 +147,9 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	}
 	if unsaid > 0 {
 		for _, f := range first {
-			out.open = append(out.open, hole{strings.TrimSpace(f + " " + join(words[1:unsaid])), notUnderstood})
+			out.open = append(out.open, hole{strings.TrimSpace(f + " " + join(words[1:unsaid])), notUnderstood, everyRule})
 		}
+		out.respell(place, join(words[1:unsaid]), true)
 	}
 
 	// Where a backslash escapes, a path loses those that are not quoted.
@@ -174,7 +180,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 		l.missing |= notUnderstood
 	}
 	if len(texts) > 0 && (unsaid > 0 || c.open) {
-		out.open = append(out.open, hole{"", notUnderstood}) // more commands can be in it
+		out.open = append(out.open, hole{"", notUnderstood, everyRule}) // more commands can be in it
 	}
 	for _, text := range texts {
 		l.script(name, text, depth)
@@ -184,11 +190,17 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	if group := sameName(name); groups[group] {
 		// A rule can also mean the subcommand without the options before it.
 		if at, _ := programs[group].subcommand(words[1:]); at > 0 {
-			out.add(strings.TrimSpace(name + " " + join(words[1+at:])))
+			rest := join(words[1+at:])
+			for _, name := range append(first, name) {
+				out.add(strings.TrimSpace(name + " " + rest))
+			}
+			out.respell(place, rest, false)
 		}
 	}
 	if form := started(name, words[1:]); form != "" {
 		out.add(form)
+		name, rest, _ := strings.Cut(form, " ")
+		out.respell(l.place(name), rest, false)
 	}
 
 	inner, ok := unwrap(name, r)
@@ -198,7 +210,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	}
 	ok = ok && harmless(name, all) && setsHarmless(name, all[1:], l.foreign)
 	if !ok {
-		out.open = append(out.open, hole{"", whyNot(name, all)})
+		out.open = append(out.open, hole{"", whyNot(name, all), everyRule})
 	}
 	if len(file) > 0 {
 		n := slices.IndexFunc(file, func(w word) bool { return w.expands })
@@ -207,15 +219,17 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 		}
 		if n > 0 {
 			args := " " + join(file[1:n])
-			out.open = append(out.open, hole{strings.TrimSpace(file[0].text + args), notUnderstood})
+			out.open = append(out.open, hole{strings.TrimSpace(file[0].text + args), notUnderstood, everyRule})
 			for _, name := range l.names(file[0].text) {
-				out.open = append(out.open, hole{strings.TrimSpace(name + args), notUnderstood})
+				out.open = append(out.open, hole{strings.TrimSpace(name + args), notUnderstood, everyRule})
 			}
+			out.respell(l.place(file[0].text), join(file[1:n]), true)
 		}
 		out.add(join(file))
 		for _, name := range l.names(file[0].text) {
 			out.add(strings.TrimSpace(name + " " + join(file[1:])))
 		}
+		out.respell(l.place(file[0].text), join(file[1:]), false)
 	}
 	if !ok || !exact {
 		// Where the command starts is not known: it can be at any word.
@@ -225,6 +239,9 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 			out.add(tail)
 			for _, name := range l.names(words[i].text) {
 				out.add(strings.TrimSpace(name + " " + join(words[i+1:])))
+			}
+			if !several.MatchString(words[i].text) {
+				out.respell(l.place(words[i].text), join(words[i+1:]), false)
 			}
 		}
 	}
@@ -325,12 +342,14 @@ func whyNot(name string, words []word) gap {
 	return runsCode
 }
 
-func (s *simple) add(form string) {
-	if !s.left.take(2 + len(form)/2 + len(s.forms)/8) {
+func (s *simple) add(form string) { s.addTo(&s.forms, form) }
+
+func (s *simple) addTo(forms *[]string, form string) {
+	if !s.left.take(2 + len(form)/2 + len(*forms)/8) {
 		return
 	}
-	if !slices.Contains(s.forms, form) {
-		s.forms = append(s.forms, form)
+	if !slices.Contains(*forms, form) {
+		*forms = append(*forms, form)
 	}
 }
 

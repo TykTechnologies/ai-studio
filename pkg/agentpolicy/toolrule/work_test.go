@@ -98,6 +98,9 @@ func TestEvaluate_WorkOfEveryPart(t *testing.T) {
 		"many comments":     {shellRules, shell(strings.Repeat("#\n", 49_000))},
 		"many far ends":     {shellRules, shell(strings.Repeat("$(b # (\n)", 11_000))},
 		"many deep ends":    {shellRules, shell(strings.Repeat(strings.Repeat("$(", 60)+"b #\n"+strings.Repeat(")", 60), 500))},
+		"many paths":        {many(3000, "shell:/opt/a/x%d *"), shell(strings.Repeat("/a/../b/x y;", 8_000))},
+		"many paths, allow": {rules(t, "allow shell:cat a/*"), shell(strings.Repeat("cat a/../b;", 9_000))},
+		"many paths in one": {rules(t, "allow shell:cat a/*"), shell("cat " + strings.Repeat("a/../b ", 14_000))},
 		"many quotes":       {shellRules, shell(strings.Repeat("\"`$(a) ", 14_000))},
 	}
 	for name, c := range maps.Clone(cases) {
