@@ -113,7 +113,7 @@ Decisions are kept on the machine first and sent when a session starts, then abo
 | `The machine had an older copy of the rules, so it used those installed with it.` | See [Which rules apply](#which-rules-apply) |
 | `deadline`, `hook_error` | The check took too long or failed |
 
-The rules still count as far as they could be checked: a call that is not fully checked can be denied, too.
+The rules still count as far as they could be checked: a call that is not fully checked can be denied, too. With `deadline` and `hook_error`, only rules with **Block when a check fails** count.
 
 **A tip for commit messages:** a long message in the command, with quotes in it, often can't be fully checked. `git commit -F message.txt` avoids that.
 

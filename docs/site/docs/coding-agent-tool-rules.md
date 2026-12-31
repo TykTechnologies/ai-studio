@@ -78,9 +78,11 @@ Keep a policy to a few hundred rules. With many more, checking a long command ca
 
 ### Block when a check fails
 
-Some calls can't be checked completely or in time, for example because the command is extremely long, or because it contains code for Python. Unless a rule already stops such a call for what could be checked, it goes on and is recorded as not fully checked. An enforced deny rule with **Block when a check fails** (`"on_unavailable": "deny"`) blocks it instead. Use that setting for rules that must never be skipped. Ask rules and log-only rules can't have it.
+Some calls can't be checked completely or in time, for example because the command is extremely long, or because it contains code for Python. By default such a call goes on and is recorded as not fully checked, unless a deny or ask rule matches the part that was checked. **If the check takes too long or fails, only rules with Block when a check fails count.**
 
-The [decision log](#the-decision-log) shows [the reason](./coding-agent-tool-rules-machines.md#why-a-call-wasn-t-fully-checked), such as `work_limit` for a call that is too long or too complex, and `deadline` for a check that took too long. To find these calls, filter **Check** by **Not fully checked**. A `deadline` is also reported as the compliance event `tool_rule.gap`, because it points to a problem on the machine.
+An enforced deny rule with **Block when a check fails** (`"on_unavailable": "deny"`) blocks the call in all these cases. Use that setting where a call that couldn't be checked must not go on. Ask rules and log-only rules can't have it.
+
+The [decision log](#the-decision-log) shows [the reason](./coding-agent-tool-rules-machines.md#why-a-call-wasn-t-fully-checked), such as `work_limit` for a call that is too long or too complex, and `deadline` for a check that took too long. To find these calls, filter **Check** by **Not fully checked**. A `deadline` is also reported as the compliance event `tool_rule.gap`, because it usually points to a problem on the machine.
 
 Such a rule also stays in force while the machine has no valid copy of the rules, and it blocks every tool call if the hook itself is broken, for example because `tyk-ai` is missing. This takes effect once the [new files are installed](./coding-agent-tool-rules-machines.md#when-you-need-new-files).
 
@@ -93,7 +95,7 @@ A `read:` rule with this setting also blocks every search in a folder with the a
 1. Publish new rules as **Log only**.
 2. Look at the [decision log](#the-decision-log) for a week or so. Filter by the rule to see what it would have denied. Filter **Check** by **Not fully checked** to see what blocking unchecked calls would cost.
 3. Change the rules that do what you want to **Enforce**.
-4. Turn on **Block when a check fails** only for the few rules that must never be missed.
+4. Turn on **Block when a check fails** only for the few rules where a call that couldn't be checked must not go on.
 
 ## The decision log
 
