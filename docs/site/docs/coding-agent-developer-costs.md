@@ -24,6 +24,8 @@ Choose up to 400 days. The tab **Developers** lists people, **Teams** adds them 
 
 **Why the vendors' API costs aren't in the total:** your gateway calls Anthropic and OpenAI with an API key too. The vendor's report can contain those calls, and they would count twice.
 
+**Calls with an App's key** count for the owner of the App. If several people share a key, the owner gets the whole cost. When developers sign in, each one's calls count for themselves.
+
 **Which team a person counts for:** the team that pays for them [now](./team-budgets.md), also for days before they joined it.
 
 ### See what makes up a person's costs
