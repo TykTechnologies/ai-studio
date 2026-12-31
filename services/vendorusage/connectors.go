@@ -173,13 +173,16 @@ func (v Vendor) apply(c *models.VendorConnector, in Input) error {
 				return invalid("%s has no such setting; it takes %s", v.Name, v.settings())
 			}
 			value := strings.TrimSpace(in.Config[key])
+			if value == "" && v.Config[i].Switch {
+				continue
+			}
 			if !v.Config[i].Pattern.MatchString(value) || credentialLike(value) {
 				return invalid("the value of %s is not accepted. Settings are stored in clear, so a credential is refused", key)
 			}
 			config[key] = value
 		}
 		for _, f := range v.Config {
-			if config[f.Key] == nil {
+			if config[f.Key] == nil && !f.Switch {
 				return invalid("%s is required", f.Key)
 			}
 		}

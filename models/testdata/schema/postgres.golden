@@ -83,6 +83,23 @@ TABLE agent_policy_group_assignments
   column pack_id character varying(varchar) nullable=NO len=255
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE agent_spend_days
+  constraint agent_spend_days_pkey PRIMARY KEY (day, user_id, currency)
+  index CREATE UNIQUE INDEX agent_spend_days_pkey ON agent_spend_days USING btree (day, user_id, currency)
+  column day date(date) nullable=NO
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column currency character varying(varchar) nullable=NO len=8
+  column requests bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cost numeric(numeric) nullable=NO default=0
+TABLE agent_spend_state
+  constraint agent_spend_state_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX agent_spend_state_pkey ON agent_spend_state USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column cursor_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column counted_from date(date) nullable=YES
+  column filled_at timestamp with time zone(timestamptz) nullable=YES
+  column counted_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE agent_trace_agents
   constraint agent_trace_agents_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX agent_trace_agents_pkey ON agent_trace_agents USING btree (id)

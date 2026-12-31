@@ -37,6 +37,8 @@ type Account struct {
 
 	// users are the email addresses by the vendor's id, once a run has read them.
 	users map[string]string
+	// seats are GitHub's, nil until a run has read them.
+	seats *[]copilotSeat
 
 	interval time.Duration
 	last     time.Time

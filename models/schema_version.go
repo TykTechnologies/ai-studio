@@ -533,7 +533,10 @@ const (
 	// 110: integrity_tool_watches (new table; midsommar-clean-p9x9.14, TAS-111):
 	//     tools whose changes open no integrity alert. Additive: older code
 	//     alerts for them.
-	SchemaVersion          = 110
+	// 111: agent_spend_days and agent_spend_state (new tables;
+	//     midsommar-clean-p9x9.26, TAS-116): what each user's coding agents cost
+	//     through gateways on a day, and how far that is counted. Additive.
+	SchemaVersion          = 111
 	MinReaderSchemaVersion = 94
 )
 
