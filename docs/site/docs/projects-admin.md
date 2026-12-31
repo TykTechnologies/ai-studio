@@ -12,7 +12,7 @@ Projects are an Enterprise feature. See [Community Edition](#community-edition) 
 - People join by invite only. Joining creates a **member App** with one key, already approved, holding a copy of the project's assets. Members never build or request an App.
 - An ordinary App can also be **pinned** to a project, so its spend is charged there.
 - The project's **ceiling** caps what all its Apps spend together in a period. Each member's **allocation** caps what that member spends.
-- Asset changes reach every member App at once. Edge gateways get them when you push.
+- Asset changes reach every member App at once, and edge gateways within 5 minutes by default. You don't need to push.
 - Projects do not change teams: a request still counts against one team, and against at most one project.
 
 ## Where things are
@@ -112,7 +112,7 @@ Add the agent's identity bindings on its own page, under **Agents**.
 
 In the API: `GET` and `POST /api/v1/projects/{id}/members/agents`, and `PATCH` and `DELETE /api/v1/projects/{id}/members/agents/{app_id}`.
 
-## Assets and pushing to edges
+## Assets and edge gateways
 
 The **Assets** tab shows what members can use. Administrators and Leads edit it; Coordinators see it read-only.
 
@@ -120,7 +120,7 @@ Before a change is saved, AI Studio shows its impact: how many member Apps it ch
 
 A project can hold a tool that is for chat only (its REST and MCP access are both off), but member Apps do not get it. The tab and the impact preview say so, and the project assets API marks the tool with `left_out: "chat_only"`. If the tool's access is switched off later, member Apps lose it. If it is switched on, they gain it, provided the project's assets still pass the checks a new member gets, for example on the tool's privacy score.
 
-Edge gateways do not get the change until you push it. The tab then says how many of the project's Apps wait for a push, in which namespaces, with a **Review and push** link to the edge gateways page. See [Edge Gateways](./edge-gateways.md) for pushing.
+You don't need to push the change. Edge gateways on 2.4 or later get it as they get any App edit: within 5 minutes by default. The project can only use what you have pushed, though: if you add a model or tool that is not on the edge gateways yet, push that model or tool. If the change resets an App's [guardrail capability](./edge-gateways.md#guardrail-exceptions), the reset arrives with it. The edges then show **Pending** until you push, because the pushed capability is now out of date. See [Why changes wait for a push](./edge-gateways.md#why-changes-wait-for-a-push).
 
 ### Older edge gateways
 
@@ -137,7 +137,7 @@ A project can say which [coding agents](./coding-agents.md) its model calls shou
 
 1. Under **Agent types**, choose one or more types, such as `claude_code`. If you can't read the agent type catalog, type the ID. With none listed, every type is accepted.
 2. Under **Calls of another type**, choose **Flag** or **Refuse when verified, else flag**.
-3. Choose **Save agent types**, then push the configuration to your Microgateways.
+3. Choose **Save agent types**. Microgateways apply the change within 5 minutes by default, without a push.
 
 What happens to a call:
 
@@ -216,7 +216,7 @@ To limit what each coding agent may spend, and charge it to its own budget code,
 | Expected agent types | `claude_code` | `codex` |
 
 1. Create the projects and invite the same people to each.
-2. Set the [expected agent types](#expected-agent-types) and push the configuration.
+2. Set the [expected agent types](#expected-agent-types).
 3. Have each person use the right project in each tool. They choose it when they [sign in](./coding-agent-sign-in.md), or use that project's key. For sign-in, you can set the project as the tool's **Default project** under **Settings > Coding agent sign-in**.
 
 What to know before you start:

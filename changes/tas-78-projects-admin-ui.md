@@ -14,7 +14,7 @@ The admin UI has a **Projects** page (TAS-78, Enterprise) in the Workspace menu.
 
 A project page has four tabs:
 - **Details**
-- **Assets:** edit the project's set. **Review change** shows how many member Apps the change updates and which edge gateways will show it as Pending. After **Apply**, a banner links to the pending push. Administrators and Leads can edit (a Lead picks only from assets they are entitled to themselves); Coordinators read.
+- **Assets:** edit the project's set. **Review change** shows how many member Apps the change updates and which edge namespaces it reaches. No push is needed. Administrators and Leads can edit (a Lead picks only from assets they are entitled to themselves); Coordinators read.
 - **Activity:** the project's audit records.
 - **Settings:** rename, budget code, Leads and Coordinators, archive and unarchive, delete.
 

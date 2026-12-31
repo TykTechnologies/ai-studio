@@ -112,9 +112,9 @@ Any create, update, or delete operation on these objects triggers a checksum rec
 
 ### What reaches edges without a push
 
-These travel in the snapshot too, but they are not in the checksum. Changing one doesn't mark an edge **Pending** (except for an App's tools and data sources), and with a Microgateway on 2.4 or later you don't need to push:
+These travel in the snapshot too, but they are not in the checksum. Changing one doesn't mark an edge **Pending**, and with AI Studio and the Microgateway on 2.4 or later you don't need to push:
 
-- **Apps** - an App's access, budget and other settings, with a few exceptions. See [Why changes wait for a push](#why-changes-wait-for-a-push).
+- **Apps** - an App's access, budget and other settings, except its guardrail settings. A project's asset changes are App changes too. See [Why changes wait for a push](#why-changes-wait-for-a-push).
 - **Agents** - each [agent](./agent-identity.md)'s status, type, minimum assurance and identity bindings. AI Studio sends a change to connected edges within a second or two. An edge that missed one gets it after its next heartbeat.
 - **MCP OAuth clients and access tokens** - an edge that is shown an MCP access token it doesn't know asks AI Studio for it, and gets the token's client with it ([MCP OAuth](./mcp-oauth.md)).
 
@@ -135,7 +135,9 @@ The approved prompt templates of the Apps an edge serves (the snapshot's Apps: a
 
 The approved, unexpired [guardrail exceptions](./guardrails.md#exceptions-softening-a-verdict-for-one-app) of the Apps an edge serves travel in its snapshot, each with its App's guardrail capability, and they count in the checksum (the Apps themselves do not, which is why the capability travels with each exception). An exception outside its App's floor is left out. The edge applies them with the same rules as AI Studio and checks the floor again itself.
 
-- **Every change reaches an edge only at the next push.** Approving, changing or retiring an exception, attesting or resetting an App's capability, and an exception lapsing all mark the namespace's edges **Pending**; until an administrator pushes, an edge keeps applying its old set.
+- **Exceptions reach an edge at the next push.** Approving, changing or retiring an exception, and an exception lapsing, mark the namespace's edges **Pending**. Until an administrator pushes, an edge keeps applying its old set.
+- **A stricter capability doesn't wait for a push; a more relaxed one does.** An edge applies the stricter of the capability you last pushed and the App's current one, which arrives with the App, within 5 minutes by default. So when someone adds a tool to an App and that clears its capability, the edge gets both together, and exceptions the App no longer qualifies for stop applying. Both kinds of change mark edges **Pending**. If you clear a capability and then attest the value you last pushed again, no push is needed. The push dialog still lists the App under **App guardrails**, and the change still blocks a push limited to another Workspace.
+- **Upgrade both sides for this.** It needs AI Studio and the Microgateway on 2.4, and every AI Studio replica upgraded. With an older version on either side, a stricter capability also waits for the push.
 - **Expiry.** AI Studio checks for exceptions that have gone `expires_after_days` without a hit every hour, so on an edge a lapsed exception stops applying after that check plus the next push.
 - **Hits.** Edges report the exceptions that applied in their heartbeats, and AI Studio counts only exceptions the edge's own namespace snapshot carries. Edges report how many requests each exception applied to, so an exception's hit count includes edge requests (an edge older than 2.3 reports only which exceptions applied, and each counts once per heartbeat). Its last hit, recorded to within about a minute, keeps it from lapsing. Hits are attributed by the namespace the edge declares.
 - An edge from before this release ignores exceptions and applies the filters' own actions.
@@ -166,7 +168,7 @@ An edge set to `EDGE_CREDENTIAL_SYNC=full` asks AI Studio for the App keys of it
 What AI Studio does:
 
 - **First, after a reconnect to another control plane, and at least every 15 minutes:** a full list, in pages of 500 keys. The edge drops whatever the list does not contain.
-- **In between:** only what changed since the last answer (a new key, a deactivated or re-activated one, a regenerated secret, a deleted key or App, a deactivated App).
+- **In between:** only what changed since the last answer (a new key, a deactivated or re-activated one, a regenerated secret, a deleted key or App, a deactivated App, or any change to an App's settings or access).
 - **Only for the edge's registered namespace**, plus global Apps, and only if the namespace is licensed. An edge that has not registered gets nothing until it does.
 
 How long a revoked or deactivated key can still be accepted by an edge in this mode:
@@ -224,7 +226,7 @@ When any edge gateways are out of sync, a warning banner appears at the top of t
 
 ### Push reminder after saving
 
-When you save something the edges use (an LLM provider, filter, tool, data source, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does suspending, reactivating or revoking an agent, switching an App's key on or off, changing the OAuth client or the identity bindings of an App, or approving or rejecting its identity: connected edges on 2.4 or later get those within seconds, without a push.
+When you save something the edges use (an LLM provider, filter, tool, data source, catalogue, plugin configuration or a gateway-visible metadata field) and some edge is now out of date, a toast appears at the bottom right: **Saved, not live on edge gateways yet**. Its **Push Configuration** button opens the same push modal. The toast does not appear when no edge gateway is registered or every edge is already in sync. Running a filter test, or a plugin's own calls, doesn't trigger it. Neither does editing an App, which [needs no push](#why-changes-wait-for-a-push) (except its guardrail settings). The same goes for suspending, reactivating or revoking an agent, switching an App's key on or off, changing the OAuth client or the identity bindings of an App, or approving or rejecting its identity: connected edges on 2.4 or later get these within seconds, without a push.
 
 ## Pushing Configuration
 
@@ -237,23 +239,21 @@ Two kinds of change don't wait, because a push would get in the way:
 | What you change | When connected edges use it | Why |
 |---|---|---|
 | **Keys and emergency stops:** switching an App or its key off or on; suspending, reactivating or revoking an agent | Within seconds | Stopping access can't wait for a deployment. |
-| **Apps:** creating, editing or deleting one, including its access to models, tools, data sources and routers, its budget and its rate limit | A new App: on its first use. An edit: within 5 minutes by default | An App says who may use what is already live. It doesn't put anything new live. |
+| **Apps:** creating, editing or deleting one, including its access to models, tools, data sources, routers and plugin resources, its budget, its rate limit and its tracing settings. Changing a [project's assets](./projects-admin.md#assets-and-edge-gateways) edits its Apps | A new App: on its first use. An edit: within 5 minutes by default | An App says who may use what is already live. It doesn't put anything new live. |
 | **Everything else:** models, tools, data sources, filters, plugins, model and semantic routers, model prices | After you push | It changes what the gateway does, so you decide when. |
 
 **Apps can only use what you have pushed.** If you give an App access to a new model, the App's edit arrives without a push, but edges refuse the model until you push it.
 
-**The 5 minutes** is `EDGE_TOKEN_CACHE_TTL` on the Microgateway. It is the same however the client signs in: with the App's key, or with a token from an identity provider, a [workload authorization grant](./workload-authorization-grants.md) or [MCP OAuth](./mcp-oauth.md). With [full credential sync](#full-credential-sync-enterprise), App edits arrive with the next sync instead, usually within a heartbeat (30 seconds).
+**The 5 minutes** is `EDGE_TOKEN_CACHE_TTL` on the Microgateway. It is the same however the client signs in: with the App's key, or with a token from an identity provider, a [workload authorization grant](./workload-authorization-grants.md) or [MCP OAuth](./mcp-oauth.md). With [full credential sync](#full-credential-sync-enterprise), App edits arrive with the next sync instead, usually within a heartbeat (30 seconds). Every change of an App's access, including a removed tool or a deleted router, arrives that way.
 
-**Some App settings do wait for a push:** [guardrail exceptions and the App's guardrail capability](#guardrail-exceptions), [trusted prompt templates](#trusted-prompt-templates), the App's tracing settings, and the resources that plugins add to an App. A change to tracing or plugin resources does not show edges as **Pending**, so push after you change one.
+**Some App settings do wait for a push:** approved [guardrail exceptions](#guardrail-exceptions), approved [prompt templates](#trusted-prompt-templates) and a more relaxed [guardrail capability](#guardrail-exceptions). They decide what a filter lets through, so they are staged with the rest of your guardrail policy. A stricter capability arrives with the App, like any other edit. Withdrawing an exception or a template also waits for a push.
 
 **An edge that restarts or reconnects takes the latest saved configuration**, pushed or not. Don't save a change that must not go live yet if an edge could restart in the meantime.
 
-::: tip An App can still be listed as a pending change
-AI Studio lists edited Apps among the pending changes, and giving an App a tool or data source, or removing one, can show edges as **Pending** and bring up the reminder to push. The App's edit reaches connected edges without the push all the same.
-:::
-
 ::: warning AI Studio or Microgateways older than 2.4
-Both need 2.4 for this. Before 2.4, only clients that use the App's key get an App's edits without a push, and with full credential sync only the App's models and its own settings follow, not its tools, data sources and routers. Push after you edit an App.
+Both need 2.4 for this. Before 2.4, only clients that use the App's key get an App's edits without a push, and with full credential sync only the App's models and its own settings follow, not its tools, data sources and routers. An App's plugin resources and tracing settings always wait for a push. AI Studio 2.4 does not show an older Microgateway as **Pending** for any of this, so push after you edit an App.
+
+Changes to an App's guardrails made before the upgrade, or by an AI Studio replica that is not upgraded yet, are not listed in the push dialog and do not stop a push limited to one [Workspace](./workspaces.md).
 :::
 
 ### Push Configuration Modal
@@ -263,7 +263,9 @@ Click the **Push Configuration** button to open the push modal. You can choose t
 1. **Push to All Namespaces:** Sends configuration to all connected edge gateways
 2. **Push to Specific Namespace:** Sends configuration only to edges in a selected namespace (Enterprise)
 
-Before you confirm, the modal lists **what will be pushed** for the chosen scope: every object that was created, updated or deleted since the namespace's last push, grouped by type (LLM providers, Apps, Tools, Data sources, Filters, Model prices, Model routers, Semantic routers, Embedders, Plugins), each with a link to its admin page where one exists. A summary line reads "12 changes since the last push at 13:12"; when nothing has changed the button becomes **Push anyway**, since a push can still be useful after an edge has been re-registered. With "All Namespaces" selected, each namespace gets its own collapsible block.
+Before you confirm, the modal lists **what will be pushed** for the chosen scope: every object that was created, updated or deleted since the namespace's last push, grouped by type (such as Model providers, Tools, Data sources, Filters, Model routers, Plugins and App guardrails), each with a link to its admin page where one exists. Other App changes are not listed, because they [don't wait for a push](#why-changes-wait-for-a-push). A summary line reads "12 changes since the last push at 13:12"; when nothing has changed the button becomes **Push anyway**, since a push can still be useful after an edge has been re-registered. With "All Namespaces" selected, each namespace gets its own collapsible block.
+
+**App guardrails** lists an App when its [guardrail capability](./guardrails.md#app-guardrail-capability) changes, and when an App with a capability, an approved exception or an approved prompt template is switched off, switched on or deleted. Approving, changing or retiring an exception or template shows edges as **Pending** but is not listed. Push in that case too.
 
 With [Workspaces](./workspaces.md) (Enterprise), each change also shows the Workspace it belongs to, and a line under the summary counts the changes per Workspace ("By Workspace: Default 3 · Payments 2 · 1 global"; *global* counts plugins, model prices and other objects that belong to no Workspace). A Workspace whose name you may not see shows by its id, and an object you cannot see is listed without its name or link.
 
@@ -394,16 +396,17 @@ Returns what has changed in a namespace since its last push, as shown in the pus
     "since": "2024-01-15T10:30:00Z",
     "last_push_at": "2024-01-15T10:30:00Z",
     "baseline": "push",
-    "total": 2,
+    "total": 3,
     "changes": [
       { "type": "llm", "id": 3, "name": "OpenAI", "change": "updated", "at": "2024-01-15T11:02:00Z" },
-      { "type": "app", "id": 9, "name": "Support bot", "change": "created", "at": "2024-01-15T10:45:00Z" }
+      { "type": "app_guardrails", "id": 12, "name": "Review bot", "change": "updated", "at": "2024-01-15T10:52:00Z" },
+      { "type": "tool", "id": 9, "name": "Ticket search", "change": "created", "at": "2024-01-15T10:45:00Z" }
     ]
   }
 }
 ```
 
-With Workspaces (Enterprise), each change carries `workspace_id` and `workspace_name` (null for objects that belong to no Workspace), and the response adds `by_workspace` (`[{workspace_id, name, total}]`) and `unattributed_total`, counting every change, not just the first 200. Adding `&workspace_id=<id>` adds `outside_total` (how many changes come from outside that Workspace) and `stained` (whether there are any). The endpoint needs `edges:read` globally. A change to an object you cannot see (an App, agent, router or catalog outside your Workspaces) is listed with `hidden: true` and no `id` or `name`; a Workspace's name is shown only to a caller who holds `workspaces:read` or a read permission on Workspace objects globally, or a role in that Workspace. Counts are never reduced.
+With Workspaces (Enterprise), each change carries `workspace_id` and `workspace_name` (null for objects that belong to no Workspace), and the response adds `by_workspace` (`[{workspace_id, name, total}]`) and `unattributed_total`, counting every change, not just the first 200. Adding `&workspace_id=<id>` adds `outside_total` (how many changes come from outside that Workspace) and `stained` (whether there are any). The endpoint needs `edges:read` globally. A change to an object you cannot see (a router, or an App's guardrails, outside your Workspaces) is listed with `hidden: true` and no `id` or `name`; a Workspace's name is shown only to a caller who holds `workspaces:read` or a read permission on Workspace objects globally, or a role in that Workspace. Counts are never reduced.
 
 `changes` is capped at 200 entries; `total` is the real count. `baseline` says what `since` was taken from: `push` (the recorded last push), `edge_ack` (no push was ever recorded, for example on a database upgraded from before pushes were stamped, or when the edges only got their configuration when they registered: the latest time an edge confirmed it was in sync is used, whether or not that edge is connected now, and the UI says "since the last sync") or `none` (no edge ever confirmed; every object is listed as created).
 
@@ -447,11 +450,12 @@ If any target namespace has a waiting change from outside Workspace 7, the push 
 }
 ```
 
-`changes` lists up to 20 of the foreign changes, newest first, redacted as for pending changes. What counts as foreign: a change to another Workspace's object, and any change that belongs to no Workspace (plugins, model prices and other global objects; these are what `unattributed_total` counts). OAuth clients and access tokens never count. A moved object counts for its new Workspace, including objects moved to the Default when their Workspace is deleted. An unknown `only_workspace_id` answers `422 invalid_workspace`; a malformed body `400`. Without the body, pushes behave as before.
+`changes` lists up to 20 of the foreign changes, newest first, redacted as for pending changes. What counts as foreign: a change to another Workspace's object, and any change that belongs to no Workspace (plugins, model prices and other global objects; these are what `unattributed_total` counts). Apps, OAuth clients and access tokens never count, because edges get them without a push. A change listed under **App guardrails** does count. Any other moved object counts for its new Workspace, including objects moved to the Default when their Workspace is deleted. An unknown `only_workspace_id` answers `422 invalid_workspace`; a malformed body `400`. Without the body, pushes behave as before.
 
 Limits to know:
 
 - **The check is made when the push is accepted.** The edges pull their snapshot a moment later, so an edit saved in between still reaches them (the push result then reports *Updated, with a warning*).
+- **Approving, changing or retiring a guardrail exception or prompt template isn't listed**, so this check doesn't catch it, although a push delivers it.
 - **A push delivers the whole namespace**, including objects of other Workspaces that have no waiting changes.
 - **Objects in the global namespace stain every namespace's push**, because they reach every edge. Give each team its own namespace and keep shared objects to a minimum.
 

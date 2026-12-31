@@ -906,10 +906,16 @@ Files: `proto/config_sync.proto`, `proto/common.proto`,
    the other credentials (identity provider, WAG and MCP tokens) `GetAppByID`
    asks for the App (`ProvisionTokenClient.app_id`) at the same interval. The
    answer goes through `storeApps`, the fingerprinted store of the sync, so an
-   unchanged App is not written. A refusal that names the App means the
+   unchanged App is not written. The changes-only sync goes by
+   `apps.updated_at`, so every change of an App's grants moves it in the same
+   transaction, deleting a router included. A refusal that names the App means the
    namespace has no such App: the edge drops its copy, unless an edge plugin
-   stored it (no `kind`). Both paths store every grant of the App, but not its
-   tracing settings or plugin resources: those wait for a push.
+   stored it (no `kind`). Both paths store every grant of the App, and its
+   tracing settings and plugin resources when the hub says it sends them in
+   full (`AppConfig.settings_complete`); with an older hub the edge keeps what
+   its last snapshot had. An App's exceptions and prompt templates wait for a
+   push, and so does a guardrail capability more relaxed than the pushed one; a
+   stricter one arrives with the App.
 7. **Compatibility.** An old hub answers `Unimplemented`: the edge logs it
    and stays on demand. An old edge never calls the RPC. Combined with
    Phase 3, the synced list is what a restarted edge validates against.
