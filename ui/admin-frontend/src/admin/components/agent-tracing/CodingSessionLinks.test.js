@@ -7,10 +7,13 @@ import testTheme from "../../utils/testTheme";
 import { SessionDetailProvider } from "./SessionDetailContext";
 import { SessionHeader } from "./SessionHeader";
 import SpanDrawer from "./SpanDrawer";
+import { codingSessionService } from "../../services/codingSessionService";
 import agentTracingService from "../../services/agentTracingService";
+import { GOVERNED_FACTS, factsIn, governedSession } from "../coding-agents/governanceTestFixture";
 import { SESSION_ID, detail, ids, spans } from "./testFixture";
 
 jest.mock("../../services/agentTracingService");
+jest.mock("../../services/codingSessionService");
 let mockGranted = () => true;
 jest.mock("../../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p) }) }));
 jest.mock("../coding-agents/useAgentTypeCatalog", () => ({ __esModule: true, default: () => [{ id: "claude_code", name: "Claude Code" }] }));
@@ -36,6 +39,7 @@ const NAME = /Open coding session/;
 
 beforeEach(() => {
   mockGranted = () => true;
+  codingSessionService.get.mockReset().mockReturnValue(new Promise(() => {}));
   agentTracingService.getSpan.mockImplementation((id) => Promise.resolve({ span: spans.find((s) => s.span_id === id), events: [], resources: [] }));
 });
 
@@ -79,6 +83,43 @@ describe("Open coding session in the trace header", () => {
     await show(<SessionHeader />);
     expect(screen.queryByText(NAME)).not.toBeInTheDocument();
     expect(agentTracingService.codingSessions).not.toHaveBeenCalled();
+  });
+});
+
+describe("The rules of the coding session in the trace header", () => {
+  const sessions = (...list) =>
+    agentTracingService.codingSessions.mockResolvedValue({ data: list.map((id) => ({ id, agent_type: "claude_code" })), meta: { total_count: list.length } });
+
+  it("shows them for the only one", async () => {
+    sessions(5);
+    codingSessionService.get.mockResolvedValue(governedSession());
+    await show(<SessionHeader />);
+    expect(codingSessionService.get.mock.calls).toEqual([[5]]);
+    expect(factsIn(screen.getByTestId("coding-session-facts"))).toEqual(GOVERNED_FACTS);
+  });
+
+  it("shows no summary of several", async () => {
+    sessions(5, 6);
+    await show(<SessionHeader />);
+    expect(screen.getByRole("button", { name: "Open coding session (2)" })).toBeInTheDocument();
+    expect(codingSessionService.get).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("coding-session-facts")).not.toBeInTheDocument();
+  });
+
+  it("asks nothing without the right to read analytics", async () => {
+    sessions(5);
+    mockGranted = (p) => p !== "analytics:read";
+    await show(<SessionHeader />);
+    expect(codingSessionService.get).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("coding-session-facts")).not.toBeInTheDocument();
+  });
+
+  it("says when they could not be loaded, and keeps the link", async () => {
+    sessions(5);
+    codingSessionService.get.mockRejectedValue(new Error("down"));
+    await show(<SessionHeader />);
+    expect(screen.getByText("Could not load the rules of the coding session.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open coding session" })).toBeInTheDocument();
   });
 });
 

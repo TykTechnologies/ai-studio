@@ -102,11 +102,11 @@ func TestCodingSessions(t *testing.T) {
 
 	var one CodingSessionResponse
 	require.Equal(t, http.StatusOK, get(f.api.getCodingSession, analyticsOnly, main.ID, "", &one))
-	assert.Equal(t, main, one.Data)
+	assert.Equal(t, main, one.Data.CodingSession)
 	assert.Equal(t, http.StatusNotFound, get(f.api.getCodingSession, analyticsOnly, 9999, "", nil))
 
 	// The client's own session id needs permission to read the proxy logs.
-	for _, s := range append(all.Data, one.Data) {
+	for _, s := range append(all.Data, one.Data.CodingSession) {
 		assert.Empty(t, s.SessionID)
 	}
 	var ids []string
@@ -137,6 +137,66 @@ func TestCodingSessions(t *testing.T) {
 		assert.Equal(t, models.AgentTypeMismatchUnexpected, c.AgentTypeMismatch)
 		assert.Equal(t, "declared", c.AgentTypeSource, "how sure the type is")
 	}
+}
+
+// The session's own page and the header of its trace read these from here.
+func TestCodingSession_Governance(t *testing.T) {
+	withEnterpriseBudgets(t)
+	f := newWorkspaceFixture(t)
+	app, user := codingSessionCalls(t, f, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	unit := func(user uint, session string) (u models.WorkUnit) {
+		require.NoError(t, f.db.First(&u, "app_id = ? AND user_id = ? AND external_key = ?", app.ID, user, session).Error)
+		return u
+	}
+	main := unit(user.ID, "main")
+	get := func(id uint, resources ...string) CodingSessionGovernance {
+		t.Helper()
+		perms := []authz.Permission{authz.Read("analytics")}
+		for _, r := range resources {
+			perms = append(perms, authz.Read(r))
+		}
+		g := authz.GlobalGrants(authz.NewSet(perms...))
+		c, w := f.ctx(&g, "")
+		c.Params = gin.Params{{Key: "id", Value: uintStr(id)}}
+		f.api.getCodingSession(c)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out CodingSessionResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return out.Data.Governance
+	}
+
+	// No policy, no repository, no cap: lists, not null.
+	assert.Equal(t, CodingSessionGovernance{
+		AgentTypeSources: []string{"declared"}, VersionFlags: []models.AgentVersionFlag{},
+		AgentTypeMismatches: []models.AgentTypeMismatch{models.AgentTypeMismatchUnexpected},
+		Policies:            []CodingSessionPolicy{}, CallsWithoutPolicy: 3, Repositories: []string{},
+	}, get(main.ID, "projects", "agent-types"))
+
+	repository := models.VCSRepository{Type: "git", URL: "https://git.example.com/shop"}
+	require.NoError(t, f.db.Create(&repository).Error)
+	require.NoError(t, f.db.Create(&models.WorkUnitRepository{WorkUnitID: main.ID, RepositoryID: repository.ID, FirstSeenAt: main.StartedAt, LastSeenAt: main.StartedAt}).Error)
+	require.NoError(t, f.db.Model(&models.LLMChatRecord{}).Where("request_id IN ?", []string{"req-0", "req-1"}).
+		Updates(map[string]any{"agent_type_source": "token", "agent_version_flag": models.AgentVersionBelowMin,
+			"managed_policy_id": "acme", "managed_policy_version": "3", "managed_policy_verification": "verified"}).Error)
+	require.NoError(t, f.db.Create(&models.SessionCap{Scope: models.SessionCapProject, ScopeID: uintStr(*main.ProjectID), Amount: 5,
+		BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}).Error)
+
+	got := get(main.ID, "projects", "agent-types")
+	assert.Equal(t, []string{"token"}, got.AgentTypeSources, "without the sub-agent's")
+	assert.Equal(t, []models.AgentVersionFlag{models.AgentVersionBelowMin}, got.VersionFlags)
+	assert.Equal(t, []CodingSessionPolicy{{ID: "acme", Version: "3", Verification: "verified", Calls: 2}}, got.Policies)
+	assert.EqualValues(t, 1, got.CallsWithoutPolicy)
+	assert.Equal(t, []string{repository.URL}, got.Repositories)
+	assert.Equal(t, &SessionCap{Amount: 5}, got.SessionCap)
+
+	// The cap needs both settings it can come from, whichever has one. The rest
+	// does not.
+	want := got
+	want.SessionCap = nil
+	for _, resources := range [][]string{nil, {"projects"}, {"agent-types"}} {
+		assert.Equal(t, want, get(main.ID, resources...), resources)
+	}
+	assert.Nil(t, get(unit(0, "main").ID, "projects", "agent-types").SessionCap, "nobody known is not capped")
 }
 
 func TestProxyLogFilters(t *testing.T) {
