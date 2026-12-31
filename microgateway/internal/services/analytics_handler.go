@@ -351,6 +351,8 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 			OnBehalfOf:          event.OnBehalfOf,
 			ActingAgent:         event.ActingAgent,
 			Identity:            proxyLog.Identity,
+			TraceSpanID:         proxyLog.TraceSpanID,
+			TraceID:             proxyLog.TraceID,
 			RequestKind:         string(proxyLog.RequestKind),
 			GatewayRequestID:    proxyLog.RequestID,
 			ClientRequestID:     proxyLog.ClientRequestID,
