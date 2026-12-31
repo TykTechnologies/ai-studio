@@ -54,17 +54,19 @@ func TestPendingChanges(t *testing.T) {
 	// Namespaced objects in "edge-1", one in another namespace, one global.
 	untouched := &models.LLM{Name: "Untouched", Namespace: "edge-1"}
 	updated := &models.LLM{Name: "Updated", Namespace: "edge-1"}
-	created := &models.App{Name: "Created", Namespace: "edge-1"}
+	created := &models.Filter{Name: "Created", Namespace: "edge-1"}
 	deleted := &models.Tool{Name: "Deleted", Namespace: "edge-1"}
 	elsewhere := &models.Filter{Name: "Elsewhere", Namespace: "edge-2"}
 	global := &models.Datasource{Name: "Global"}
 	price := &models.ModelPrice{ModelName: "gpt-x", Vendor: "openai"}
-	for _, m := range []interface{}{untouched, updated, created, deleted, elsewhere, global, price} {
+	// An App reaches edges without a push: it is never listed.
+	app := &models.App{Name: "New App", Namespace: "edge-1"}
+	for _, m := range []interface{}{app, untouched, updated, created, deleted, elsewhere, global, price} {
 		require.NoError(t, db.Create(m).Error)
 	}
 	setTimes(t, db, &models.LLM{}, untouched.ID, before, before)
 	setTimes(t, db, &models.LLM{}, updated.ID, before, after)
-	setTimes(t, db, &models.App{}, created.ID, after, after)
+	setTimes(t, db, &models.Filter{}, created.ID, after, after)
 	setTimes(t, db, &models.Tool{}, deleted.ID, before, before)
 	setTimes(t, db, &models.Filter{}, elsewhere.ID, after, after)
 	setTimes(t, db, &models.Datasource{}, global.ID, after, after)
@@ -81,7 +83,7 @@ func TestPendingChanges(t *testing.T) {
 		assert.Equal(t, map[string]string{
 			"llm:Untouched":            services.PendingChangeCreated,
 			"llm:Updated":              services.PendingChangeCreated,
-			"app:Created":              services.PendingChangeCreated,
+			"filter:Created":           services.PendingChangeCreated,
 			"datasource:Global":        services.PendingChangeCreated,
 			"model_price:openai/gpt-x": services.PendingChangeCreated,
 		}, keys, "deleted rows and other namespaces are absent")
@@ -98,7 +100,7 @@ func TestPendingChanges(t *testing.T) {
 		require.NotNil(t, pc.LastPushAt)
 		assert.Equal(t, map[string]string{
 			"llm:Updated":       services.PendingChangeUpdated,
-			"app:Created":       services.PendingChangeCreated,
+			"filter:Created":    services.PendingChangeCreated,
 			"tool:Deleted":      services.PendingChangeDeleted,
 			"datasource:Global": services.PendingChangeCreated,
 		}, changeKeys(pc))

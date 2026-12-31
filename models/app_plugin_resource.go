@@ -1,6 +1,8 @@
 package models
 
 import (
+	"slices"
+
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -45,4 +47,28 @@ func DeleteAppPluginResourcesByType(db *gorm.DB, appID, resourceTypeID uint) err
 // DeleteByApp removes all plugin resource associations for an app
 func DeleteAppPluginResources(db *gorm.DB, appID uint) error {
 	return db.Unscoped().Where("app_id = ?", appID).Delete(&AppPluginResource{}).Error
+}
+
+// LoadAppPluginResources sets PluginResources, with their types, on every App.
+// They are in a fixed order, as an edge stores an App again when its encoding
+// changes.
+func LoadAppPluginResources(db *gorm.DB, apps ...*App) error {
+	for chunk := range slices.Chunk(apps, IDsPerQuery) {
+		ids := make([]uint, len(chunk))
+		for i, a := range chunk {
+			ids[i] = a.ID
+		}
+		var rows []AppPluginResource
+		if err := db.Where("app_id IN ?", ids).Preload("PluginResourceType").Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		byApp := map[uint][]AppPluginResource{}
+		for _, r := range rows {
+			byApp[r.AppID] = append(byApp[r.AppID], r)
+		}
+		for _, a := range chunk {
+			a.PluginResources, a.PluginResourcesLoaded = byApp[a.ID], true
+		}
+	}
+	return nil
 }

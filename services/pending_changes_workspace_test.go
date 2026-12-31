@@ -65,8 +65,10 @@ func TestPendingChanges_WorkspaceAttributionAndStain(t *testing.T) {
 	f.changed(t, w1LLM, f.w1)
 	w2LLM := &models.LLM{Name: "W2 LLM", Namespace: "edge-1"}
 	f.changed(t, w2LLM, f.w2)
-	oldReplicaApp := &models.App{Name: "Old replica app", Namespace: "edge-1"}
-	f.changed(t, oldReplicaApp, 0)
+	oldReplicaFilter := &models.Filter{Name: "Old replica filter", Namespace: "edge-1"}
+	f.changed(t, oldReplicaFilter, 0)
+	// Another Workspace's App waits for no push, so it stains none.
+	f.changed(t, &models.App{Name: "W2 App", Namespace: "edge-1"}, f.w2)
 	plugin := &models.Plugin{Name: "Plug", Command: "file:///bin/true", HookType: "post_auth", Namespace: "edge-1"}
 	f.changed(t, plugin, f.w1)
 	price := &models.ModelPrice{ModelName: "gpt-x", Vendor: "openai"}
@@ -86,16 +88,16 @@ func TestPendingChanges_WorkspaceAttributionAndStain(t *testing.T) {
 	pc, err := f.svc.GetPendingChanges("edge-1")
 	require.NoError(t, err)
 	keys := byKey(pc)
-	require.Len(t, keys, 6, "OAuth clients and access tokens never wait for a push: %v", keys)
+	require.Len(t, keys, 6, "Apps, OAuth clients and access tokens never wait for a push: %v", keys)
 
 	ws := func(key string) *uint { return keys[key].WorkspaceID }
 	require.NotNil(t, ws("llm:W1 LLM"))
 	assert.Equal(t, f.w1, *ws("llm:W1 LLM"))
 	assert.Equal(t, "W1", keys["llm:W1 LLM"].WorkspaceName)
 	assert.Equal(t, f.w2, *ws("llm:W2 LLM"))
-	require.NotNil(t, ws("app:Old replica app"))
-	assert.Equal(t, f.def, *ws("app:Old replica app"), "a stored 0 reads as Default")
-	assert.Equal(t, models.DefaultWorkspaceName, keys["app:Old replica app"].WorkspaceName)
+	require.NotNil(t, ws("filter:Old replica filter"))
+	assert.Equal(t, f.def, *ws("filter:Old replica filter"), "a stored 0 reads as Default")
+	assert.Equal(t, models.DefaultWorkspaceName, keys["filter:Old replica filter"].WorkspaceName)
 	assert.Equal(t, f.w2, *ws("tool:W2 gone"))
 	assert.Equal(t, services.PendingChangeDeleted, keys["tool:W2 gone"].Change)
 	for _, k := range []string{"plugin:Plug", "model_price:openai/gpt-x"} {
@@ -120,7 +122,7 @@ func TestPendingChanges_WorkspaceAttributionAndStain(t *testing.T) {
 		assert.Equal(t, workspaceID, *pc.WorkspaceID)
 		return *pc.OutsideTotal, *pc.Stained
 	}
-	// W1: the W2 LLM and tool, the Default app, the plugin and the price.
+	// W1: the W2 LLM and tool, the Default filter, the plugin and the price.
 	n, stained := stain(f.w1)
 	assert.Equal(t, 5, n)
 	assert.True(t, stained)
@@ -153,6 +155,30 @@ func TestPendingChanges_OwnWorkspaceAndOAuthOnlyIsNotStained(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, *pc.Stained)
 	assert.Equal(t, 1, *pc.OutsideTotal)
+}
+
+// An App's guardrail capability travels with a push, unlike the App.
+func TestPendingChanges_GuardrailCapability(t *testing.T) {
+	f := newWSFixture(t)
+	f.changed(t, &models.App{Name: "Plain", Namespace: "edge-1"}, f.w2)
+	attested := &models.App{Name: "Attested", Namespace: "edge-1"}
+	f.changed(t, attested, f.w2)
+	require.NoError(t, f.db.Model(attested).UpdateColumn("guardrail_capability", "read_only").Error)
+
+	listed := func() {
+		t.Helper()
+		pc, err := f.svc.GetPendingChangesFor("edge-1", &f.w1)
+		require.NoError(t, err)
+		require.Len(t, pc.Changes, 1)
+		assert.Equal(t, "guardrail_capability", pc.Changes[0].Type)
+		assert.Equal(t, "Attested", pc.Changes[0].Name)
+		assert.True(t, *pc.Stained, "a push limited to W1 would carry it")
+	}
+	listed()
+	// Reset, as a change to the App's resources does.
+	require.NoError(t, f.db.Model(attested).UpdateColumns(map[string]interface{}{
+		"guardrail_capability": "", "guardrail_capability_reset_at": time.Now()}).Error)
+	listed()
 }
 
 // Totals and the stain summary cover every change, not only the 200 listed.

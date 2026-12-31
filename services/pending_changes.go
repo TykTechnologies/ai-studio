@@ -22,9 +22,9 @@ const maxPendingChanges = 200
 
 // PendingChange is one object that changed since the last push.
 type PendingChange struct {
-	Type string `json:"type"` // llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price
+	Type string `json:"type"` // llm, guardrail_capability, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price
 	// ID and Name are left out (Hidden set) for an object the caller cannot
-	// see: an App or router in a Workspace their read does not cover.
+	// see: a router, or an App's guardrail capability, in a Workspace their read does not cover.
 	ID     uint      `json:"id,omitempty"`   // object id
 	Name   string    `json:"name,omitempty"` // display name at the time of the query
 	Change string    `json:"change"`         // created | updated | deleted
@@ -101,15 +101,23 @@ type pendingChangeSource struct {
 	nameExpr   string
 	namespaced bool
 	stamped    bool
+	// where, when set, narrows the table to the rows of this type.
+	where string
 }
 
 // pendingChangeSources mirrors what grpc.ControlServer.getConfigurationSnapshot
-// puts on the wire, plus LLMs (apps reference them). Keep the two in step.
-// OAuth clients and access tokens are left out: an edge gets them on demand
-// (ValidateAccessToken), so they never wait for a push.
+// puts on the wire. Keep the two in step.
+// Apps are left out: an edge fetches a new one on first use and brings one it
+// holds up to date within minutes, so they never wait for a push. Only an App's
+// guardrail capability does, with the rest of the guardrail policy. So are
+// OAuth clients and access tokens, which an edge gets on demand
+// (ValidateAccessToken).
 var pendingChangeSources = []pendingChangeSource{
 	{typ: "llm", model: &models.LLM{}, nameExpr: "name", namespaced: true, stamped: true},
-	{typ: "app", model: &models.App{}, nameExpr: "name", namespaced: true, stamped: true},
+	// Listed for an App with an attested capability, or one that was reset,
+	// whatever changed on it: nothing records when the capability itself did.
+	{typ: "guardrail_capability", model: &models.App{}, nameExpr: "name", namespaced: true, stamped: true,
+		where: "(guardrail_capability <> '' OR guardrail_capability_reset_at IS NOT NULL)"},
 	{typ: "filter", model: &models.Filter{}, nameExpr: "name", namespaced: true, stamped: true},
 	{typ: "tool", model: &models.Tool{}, nameExpr: "name", namespaced: true, stamped: true},
 	{typ: "datasource", model: &models.Datasource{}, nameExpr: "name", namespaced: true, stamped: true},
@@ -484,6 +492,9 @@ func (s *SyncStatusService) pendingUnionOf(namespace string, since *time.Time, d
 			// those filed under "default").
 			where = append(where, "(namespace = '' OR namespace = ?)")
 			args = append(args, models.CanonicalNamespace(namespace))
+		}
+		if src.where != "" {
+			where = append(where, src.where)
 		}
 		if since == nil {
 			where = append(where, "deleted_at IS NULL")

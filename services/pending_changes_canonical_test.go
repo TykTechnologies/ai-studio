@@ -21,7 +21,7 @@ func TestPendingChanges_DefaultNamespaceSpellingsShareOneRow(t *testing.T) {
 	push := time.Now().Add(-time.Hour)
 
 	require.NoError(t, db.Create(&models.LLM{Name: "Global LLM", Namespace: ""}).Error)
-	require.NoError(t, db.Create(&models.App{Name: "Default App", Namespace: "default"}).Error)
+	require.NoError(t, db.Create(&models.Filter{Name: "Default filter", Namespace: "default"}).Error)
 	// Recorded the way TriggerEdgeReload records it: under the edge's stored namespace.
 	require.NoError(t, models.MarkNamespacePushed(db, "default", push))
 
@@ -94,11 +94,11 @@ func TestPendingChanges_EdgeAckBaselineWhenNoPushRecorded(t *testing.T) {
 	before := ack.Add(-time.Hour)
 	after := ack.Add(10 * time.Minute)
 	old := &models.LLM{Name: "Old", Namespace: ""}
-	fresh := &models.App{Name: "Fresh", Namespace: "default"}
+	fresh := &models.Filter{Name: "Fresh", Namespace: "default"}
 	require.NoError(t, db.Create(old).Error)
 	require.NoError(t, db.Create(fresh).Error)
 	setTimes(t, db, &models.LLM{}, old.ID, before, before)
-	setTimes(t, db, &models.App{}, fresh.ID, after, after)
+	setTimes(t, db, &models.Filter{}, fresh.ID, after, after)
 
 	row := &models.NamespaceSyncStatus{Namespace: "default", ExpectedChecksum: "abc", ConfigVersion: "1", LastConfigChange: before}
 	require.NoError(t, row.Upsert(db))
@@ -122,7 +122,7 @@ func TestPendingChanges_EdgeAckBaselineWhenNoPushRecorded(t *testing.T) {
 		assert.WithinDuration(t, ack, *pc.Since, time.Second)
 		assert.Nil(t, pc.LastPushAt, "no push is invented")
 		assert.Equal(t, services.PendingBaselineEdgeAck, pc.Baseline)
-		assert.Equal(t, map[string]string{"app:Fresh": services.PendingChangeCreated}, changeKeys(pc))
+		assert.Equal(t, map[string]string{"filter:Fresh": services.PendingChangeCreated}, changeKeys(pc))
 		assert.Equal(t, 1, pc.Total)
 	})
 
@@ -135,7 +135,7 @@ func TestPendingChanges_EdgeAckBaselineWhenNoPushRecorded(t *testing.T) {
 		require.NotNil(t, pc.Since)
 		assert.WithinDuration(t, ack, *pc.Since, time.Second)
 		assert.Equal(t, services.PendingBaselineEdgeAck, pc.Baseline)
-		assert.Equal(t, map[string]string{"app:Fresh": services.PendingChangeCreated}, changeKeys(pc))
+		assert.Equal(t, map[string]string{"filter:Fresh": services.PendingChangeCreated}, changeKeys(pc))
 	})
 
 	t.Run("an edge that never acked does not count", func(t *testing.T) {

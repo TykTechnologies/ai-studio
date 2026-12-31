@@ -12,14 +12,15 @@ import (
 // route gate uses). TestPendingTypeResourceCoversEveryStampedType keeps the
 // map complete.
 var pendingTypeResource = map[string]string{
-	"llm":             "llms",
-	"app":             "apps",
-	"filter":          "filters",
-	"tool":            "tools",
-	"datasource":      "datasources",
-	"model_router":    "model-routers",
-	"semantic_router": "semantic-routers",
-	"embedder":        "embedders",
+	"llm":    "llms",
+	"filter": "filters",
+	// A property of an App.
+	"guardrail_capability": "apps",
+	"tool":                 "tools",
+	"datasource":           "datasources",
+	"model_router":         "model-routers",
+	"semantic_router":      "semantic-routers",
+	"embedder":             "embedders",
 }
 
 // redactPendingChanges hides from a Workspace-scoped caller what it could

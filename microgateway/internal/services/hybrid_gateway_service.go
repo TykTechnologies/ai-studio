@@ -883,6 +883,13 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 		if app.CurrentGuardrailCapability != "" { // nor its capability
 			values["current_guardrail_capability"] = app.CurrentGuardrailCapability
 		}
+		if pbApp.SettingsComplete { // nor these
+			var err error
+			if app.Tracing, app.PluginResourcesJSON, err = appSettings(pbApp); err != nil {
+				return err
+			}
+			values["tracing"], values["plugin_resources_json"] = app.Tracing, app.PluginResourcesJSON
+		}
 		if err := tx.Unscoped().Where("id = ?", pbApp.Id).
 			Assign(values).
 			FirstOrCreate(app).Error; err != nil {

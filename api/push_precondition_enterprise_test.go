@@ -131,7 +131,7 @@ func TestPushPrecondition_BadInput(t *testing.T) {
 
 // The push_stained body is redacted as the pending-changes preview is
 // (.44): a Workspace-scoped caller (the Operator: global edges, an Editor
-// in W1) sees neither a hidden App's name nor the name of a Workspace it
+// in W1) sees neither a hidden router's name nor the name of a Workspace it
 // cannot name; a caller covering every Workspace sees both.
 func TestPushPrecondition_StainedBodyIsRedacted(t *testing.T) {
 	f := setupWSB4(t)
@@ -139,8 +139,8 @@ func TestPushPrecondition_StainedBodyIsRedacted(t *testing.T) {
 	now := time.Now()
 	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-a", Namespace: "ns1", Status: models.EdgeStatusConnected, LastHeartbeat: &now}).Error)
 	require.NoError(t, models.MarkNamespacePushed(db, "ns1", now.Add(-time.Hour)))
-	app := &models.App{Name: "Hidden app", UserID: f.owner.ID, Namespace: "ns1", WorkspaceID: f.w2}
-	require.NoError(t, db.Create(app).Error)
+	router := &models.ModelRouter{Name: "Hidden router", Slug: "hidden-router", Namespace: "ns1", WorkspaceID: f.w2}
+	require.NoError(t, db.Create(router).Error)
 
 	edges := &models.Role{Name: "Edges", Slug: "edges-operator", Permissions: []string{"edges:read", "edges:execute"}}
 	require.NoError(t, db.Create(edges).Error)
@@ -165,15 +165,15 @@ func TestPushPrecondition_StainedBodyIsRedacted(t *testing.T) {
 	assert.Empty(t, body.Changes[0].Name)
 	assert.Empty(t, body.Changes[0].WorkspaceName)
 	assert.Empty(t, body.ByWorkspace[0].Name)
-	assert.NotContains(t, fmt.Sprint(body), "Hidden app")
+	assert.NotContains(t, fmt.Sprint(body), "Hidden router")
 
 	body = stained(f.owner)
-	assert.Equal(t, "Hidden app", body.Changes[0].Name)
+	assert.Equal(t, "Hidden router", body.Changes[0].Name)
 	assert.Equal(t, "W2", body.ByWorkspace[0].Name)
 
 	// One name rule with GET /workspaces (coversEveryWorkspace): a global
 	// read on any Workspace object type names every Workspace, without
-	// revealing the hidden App.
+	// revealing the hidden router.
 	reader := &models.Role{Name: "Edges and LLMs", Slug: "edges-llms", Permissions: []string{"edges:read", "edges:execute", "llms:read"}}
 	require.NoError(t, db.Create(reader).Error)
 	u := models.NewUser()

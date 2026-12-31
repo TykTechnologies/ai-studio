@@ -152,6 +152,44 @@ func TestGetAppByID_StoresEveryGrant(t *testing.T) {
 	}
 }
 
+// So do its plugin resources and tracing settings, a removal included. An
+// older control plane does not send them, which changes nothing.
+func TestApp_SettingsFollowTheApp(t *testing.T) {
+	for source, store := range map[string]func(h *HybridGatewayService, app *pb.AppConfig) error{
+		"refresh and credential sync": func(h *HybridGatewayService, app *pb.AppConfig) error { return storeApps(h.db, []*pb.AppConfig{app}) },
+		"key validation":              func(h *HybridGatewayService, app *pb.AppConfig) error { return storePulledApp(h.db, app) },
+	} {
+		t.Run(source, func(t *testing.T) {
+			h, _, held, _ := appRefreshFixture(t, time.Minute)
+			for _, id := range []uint{held, held + 1} {
+				stored := func() database.App {
+					t.Helper()
+					var app database.App
+					require.NoError(t, h.db.First(&app, id).Error)
+					return app
+				}
+				app := readyAppNamed(id, "app").App
+				app.SettingsComplete, app.Tracing = true, `{"enabled":false}`
+				app.PluginResources = []*pb.PluginResourceAssociation{{PluginId: 3, ResourceTypeSlug: "mcp", InstanceIds: []string{"srv-1"}}}
+				require.NoError(t, store(h, app))
+				assert.JSONEq(t, `{"enabled":false}`, string(stored().Tracing))
+				assert.Contains(t, string(stored().PluginResourcesJSON), "srv-1")
+
+				require.NoError(t, store(h, readyAppNamed(id, "older control plane").App))
+				assert.Equal(t, "older control plane", stored().Name)
+				assert.NotEmpty(t, stored().Tracing)
+				assert.Contains(t, string(stored().PluginResourcesJSON), "srv-1")
+
+				none := readyAppNamed(id, "app").App
+				none.SettingsComplete = true
+				require.NoError(t, store(h, none))
+				assert.Empty(t, stored().Tracing)
+				assert.Empty(t, stored().PluginResourcesJSON)
+			}
+		})
+	}
+}
+
 // The validation of an App's key brings the App: it is not asked about again.
 func TestGetAppByID_AKeysValidationCounts(t *testing.T) {
 	h, hub, id, name := appRefreshFixture(t, time.Minute)

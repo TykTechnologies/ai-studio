@@ -98,6 +98,12 @@ type App struct {
 	// Cleared when the capability is attested again.
 	GuardrailCapabilityResetBy *uint      `json:"guardrail_capability_reset_by"`
 	GuardrailCapabilityResetAt *time.Time `json:"guardrail_capability_reset_at"`
+	// PluginResources are the App's plugin resource grants, once
+	// LoadAppPluginResources has read them for an App that is sent to an edge
+	// (PluginResourcesLoaded). No gorm association: AppPluginResource.App would
+	// lose its foreign key.
+	PluginResources       []AppPluginResource `json:"-" gorm:"-"`
+	PluginResourcesLoaded bool                `json:"-" gorm:"-"`
 	// GuardrailCapabilityReset is not stored: the service sets it on the App
 	// it returns when that call reset the capability visibly.
 	GuardrailCapabilityReset bool `json:"-" gorm:"-"`
