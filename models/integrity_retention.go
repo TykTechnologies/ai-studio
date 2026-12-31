@@ -19,6 +19,10 @@ const (
 	// pruneMargin before that, who stores a version writes its row in any case,
 	// for the lock: the replica that deletes can have a clock that is ahead.
 	pruneMargin = 24 * time.Hour
+	// closedAlertKept is how long a closed alert stays at least. A call that is
+	// stored while its version is approved can have read the version before, and
+	// finds the closed alert, or it would open another one.
+	closedAlertKept = time.Hour
 )
 
 // mayExpire reports whether the retention may delete a row last seen at
@@ -49,10 +53,15 @@ func approvedSQL(table string) string {
 }
 
 // PruneToolDefinitionPins deletes the versions nobody approved that were not
-// seen for a while (versionTable.expired), with their alerts. It returns how
-// many versions it deleted.
+// seen for a while (versionTable.expired), with their alerts, and then the
+// rows of versions that never had one (IntegrityAlertNever). It returns how many
+// versions it deleted.
 func PruneToolDefinitionPins(db *gorm.DB, now time.Time) (int64, error) {
-	return toolVersions.prune(db, now)
+	deleted, err := toolVersions.prune(db, now)
+	if err != nil {
+		return deleted, err
+	}
+	return deleted, pruneClosedAlerts(db, IntegrityToolDefinition, now, "status = ?", IntegrityAlertNever)
 }
 
 // PruneInstructionFiles deletes versions as PruneToolDefinitionPins does, and
@@ -62,7 +71,7 @@ func PruneInstructionFiles(db *gorm.DB, now time.Time) (int64, error) {
 	if err != nil {
 		return deleted, err
 	}
-	return deleted, pruneClosedFileAlerts(db)
+	return deleted, pruneClosedAlerts(db, IntegrityInstructionFile, now, "status <> ?", IntegrityAlertOpen)
 }
 
 // prune looks at each row once, in the order of an index.
@@ -133,11 +142,13 @@ func (t versionTable) deleteVersions(tx *gorm.DB, q func() *gorm.DB) (deleted in
 	return res.RowsAffected, res.Error
 }
 
-// pruneClosedFileAlerts deletes the closed alerts of instruction files that have
-// no session any more. What was approved is in the version, which stays.
-func pruneClosedFileAlerts(db *gorm.DB) error {
+// pruneClosedAlerts deletes the closed alerts of a kind and status that have no
+// session any more, closedAlertKept after they were closed. What was approved is
+// in the version, which stays.
+func pruneClosedAlerts(db *gorm.DB, kind IntegrityKind, now time.Time, status, value string) error {
 	closed := func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&IntegrityAlert{}).Where("kind = ? AND status <> ?", IntegrityInstructionFile, IntegrityAlertOpen).
+		return tx.Model(&IntegrityAlert{}).Where("kind = ? AND (closed_at IS NULL OR closed_at < ?)", kind, now.UTC().Add(-closedAlertKept)).
+			Where(status, value).
 			Where("NOT EXISTS (SELECT 1 FROM integrity_alert_sessions s WHERE s.alert_id = integrity_alerts.id)")
 	}
 	for last := uint(0); ; {

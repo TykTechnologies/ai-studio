@@ -214,6 +214,9 @@ var (
 	mdItalicUnder = regexp.MustCompile(`(^|[\s(])_([^_\s](?:[^_]*[^_\s])?)_([\s).,;:!?]|$)`)
 )
 
+// InAppText is text as SendOne stores it, for a caller that stores it itself.
+func InAppText(text string) string { return stripMarkup(text) }
+
 // PlainText is a name from outside for a notification's title or content that
 // does not go through SendOne or NotifyWithOptions: without what stripMarkup takes
 // for tags and links, but with every other character that it has.

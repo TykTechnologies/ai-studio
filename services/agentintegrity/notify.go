@@ -20,7 +20,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 const (
@@ -110,7 +109,7 @@ func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
 	for _, id := range admins {
 		m := &models.Notification{NotificationID: hourlyCap.Prefix + ":" + e.ID + ":" + strconv.FormatUint(uint64(id), 10),
 			UserID: id, Type: notificationType, Title: title, Content: body, Link: link(ev.AlertID), SentAt: n.now().UTC()}
-		created, err := n.notify(ctx, m)
+		created, err := hourlyCap.Store(n.db.WithContext(ctx), m, page)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("notify user %d of integrity alert event %s: %w", id, e.ID, err))
 			continue
@@ -120,41 +119,6 @@ func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
 		}
 	}
 	return errors.Join(failed...)
-}
-
-// notify stores m, or counts it when its user had the hour's already. It returns
-// the notification to email, if there is one. The user's row is locked, so two
-// replicas do not count from the same number, nor both store m.
-func (n *Notifications) notify(ctx context.Context, m *models.Notification) (email *models.Notification, err error) {
-	err = n.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var locked []uint
-		if err := tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ?", m.UserID).Pluck("id", &locked).Error; err != nil {
-			return err
-		}
-		// Unscoped: one that the user deleted, or that is only counted, is there too.
-		var existing int64
-		if err := tx.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", m.NotificationID).Count(&existing).Error; err != nil {
-			return err
-		}
-		if len(locked) == 0 || existing > 0 {
-			return nil // deleted meanwhile, or the event came again
-		}
-		sent, err := hourlyCap.Sent(tx, locked, m.SentAt)
-		if err != nil {
-			return err
-		}
-		email = m
-		if sent[m.UserID] >= hourlyCap.PerHour {
-			if email, err = hourlyCap.Count(tx, m.NotificationID, m.UserID, m.SentAt, page); err != nil || email == nil {
-				return err
-			}
-		}
-		return tx.Create(email).Error
-	})
-	if err != nil {
-		return nil, err
-	}
-	return email, nil
 }
 
 // fact is a line of the text.

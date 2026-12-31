@@ -7,13 +7,13 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // HourlyCap limits how many notifications of one kind a user gets in a UTC
 // hour. The events past it are counted in one more notification, the summary.
 // Each event has a record of its own for each user, <Prefix>:<event>:<user>, so
-// an event that comes again can be told by its record. The caller looks for
-// that, and stores and emails the notifications.
+// an event that comes again can be told by its record.
 type HourlyCap struct {
 	PerHour int64
 	// Kind names the events in errors.
@@ -31,58 +31,86 @@ type HourlyCap struct {
 	SummaryTitle, SummaryText string
 }
 
-// Sent is how many notifications each of the users got in the hour of at,
-// those deleted since included.
-func (c HourlyCap) Sent(db *gorm.DB, users []uint, at time.Time) (map[uint]int64, error) {
-	return c.count(db, users, c.Type, at.UTC().Truncate(time.Hour))
+// Store stores n, the notification of an event for one user, or counts the event
+// when n.UserID had the hour's already; link is the summary's. It returns the
+// notification that is new, for an email: n, the summary, or nil if there is none,
+// also when the event came again. All of it is one transaction that has the user's
+// row locked, so replicas that publish at once keep to PerHour together, and an
+// event is only recorded with what it adds.
+func (c HourlyCap) Store(db *gorm.DB, n *models.Notification, link string) (created *models.Notification, err error) {
+	err = db.Transaction(func(tx *gorm.DB) error {
+		var locked []uint
+		if err := tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ?", n.UserID).Pluck("id", &locked).Error; err != nil {
+			return fmt.Errorf("lock user %d: %w", n.UserID, err)
+		}
+		// Unscoped: one that the user deleted, or that is only counted, is there too.
+		var existing int64
+		if err := tx.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", n.NotificationID).Count(&existing).Error; err != nil {
+			return fmt.Errorf("check %s notification: %w", c.Kind, err)
+		}
+		if len(locked) == 0 || existing > 0 {
+			return nil // deleted meanwhile, or the event came again
+		}
+		sent, err := c.count(tx, n.UserID, c.Type, n.SentAt)
+		if err != nil {
+			return err
+		}
+		created = n
+		if sent >= c.PerHour {
+			if created, err = c.overflow(tx, n, link); err != nil || created == nil {
+				return err
+			}
+		}
+		if err := tx.Create(created).Error; err != nil {
+			return fmt.Errorf("store %s notification: %w", c.Kind, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
 }
 
-// count counts the events' records of typ per user since hour, deleted ones
-// included.
-func (c HourlyCap) count(db *gorm.DB, users []uint, typ string, hour time.Time) (map[uint]int64, error) {
-	var rows []struct {
-		UserID uint
-		N      int64
+// count counts a user's records of events of typ in the hour of at, those deleted
+// since included.
+func (c HourlyCap) count(tx *gorm.DB, user uint, typ string, at time.Time) (n int64, err error) {
+	hour := at.UTC().Truncate(time.Hour)
+	if err := tx.Unscoped().Model(&models.Notification{}).
+		Where("user_id = ? AND type = ? AND notification_id LIKE ? AND sent_at >= ? AND sent_at < ?", user, typ, c.Prefix+":%", hour, hour.Add(time.Hour)).
+		Count(&n).Error; err != nil {
+		return 0, fmt.Errorf("count %s notifications: %w", c.Kind, err)
 	}
-	if err := db.Unscoped().Model(&models.Notification{}).Select("user_id, count(*) AS n").
-		Where("user_id IN ? AND type = ? AND notification_id LIKE ? AND sent_at >= ?", users, typ, c.Prefix+":%", hour).
-		Group("user_id").Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("count %s notifications: %w", c.Kind, err)
-	}
-	out := make(map[uint]int64, len(rows))
-	for _, r := range rows {
-		out[r.UserID] = r.N
-	}
-	return out, nil
+	return n, nil
 }
 
-// Count counts an event past the cap for user. It records it under id as a
-// hidden marker (deleted, so no inbox shows it), which keeps an event that
-// comes again from counting twice, and sets the hour's summary to the number
-// of markers, unread again. The first time in the hour there is no summary yet,
-// and Count returns the one to store.
-func (c HourlyCap) Count(db *gorm.DB, id string, user uint, at time.Time, link string) (summary *models.Notification, err error) {
-	at = at.UTC()
+// overflow counts the event of n in the summary of the hour. It records it as a
+// hidden marker (deleted, so no inbox shows it), which keeps an event that comes
+// again from counting twice, and sets the summary to the number of markers, unread
+// again. The first time in the hour there is no summary yet, and overflow returns
+// the one to store.
+func (c HourlyCap) overflow(tx *gorm.DB, n *models.Notification, link string) (summary *models.Notification, err error) {
+	at := n.SentAt.UTC()
 	hour := at.Truncate(time.Hour)
 	marker := models.Notification{
-		NotificationID: id,
-		UserID:         user,
+		NotificationID: n.NotificationID,
+		UserID:         n.UserID,
 		Type:           c.CountedType,
 		Title:          c.CountedTitle,
 		Read:           true,
 		SentAt:         at,
 		DeletedAt:      gorm.DeletedAt{Time: at, Valid: true},
 	}
-	if err := db.Create(&marker).Error; err != nil {
-		return nil, fmt.Errorf("record %s overflow for user %d: %w", c.Kind, user, err)
+	if err := tx.Create(&marker).Error; err != nil {
+		return nil, fmt.Errorf("record %s overflow: %w", c.Kind, err)
 	}
-	more, err := c.count(db, []uint{user}, c.CountedType, hour)
+	more, err := c.count(tx, n.UserID, c.CountedType, at)
 	if err != nil {
 		return nil, err
 	}
-	content := fmt.Sprintf(c.SummaryText, more[user], hour.Format("15:04"))
-	sid := c.Prefix + "_summary:" + strconv.FormatUint(uint64(user), 10) + ":" + hour.Format("2006010215")
-	res := db.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", sid).
+	content := fmt.Sprintf(c.SummaryText, more, hour.Format("15:04"))
+	sid := c.Prefix + "_summary:" + strconv.FormatUint(uint64(n.UserID), 10) + ":" + hour.Format("2006010215")
+	res := tx.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", sid).
 		Updates(map[string]any{"content": content, "read": false, "deleted_at": nil})
 	if res.Error != nil {
 		return nil, fmt.Errorf("update %s summary: %w", c.Kind, res.Error)
@@ -92,7 +120,7 @@ func (c HourlyCap) Count(db *gorm.DB, id string, user uint, at time.Time, link s
 	}
 	return &models.Notification{
 		NotificationID: sid,
-		UserID:         user,
+		UserID:         n.UserID,
 		Type:           c.Type,
 		Title:          c.SummaryTitle,
 		Content:        content,

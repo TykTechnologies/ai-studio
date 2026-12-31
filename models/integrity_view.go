@@ -2,6 +2,7 @@ package models
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -45,7 +46,8 @@ type IntegrityAlertFilter struct {
 func (f IntegrityAlertFilter) of(db *gorm.DB) *gorm.DB {
 	q := db.Table("integrity_alerts a").
 		Joins("LEFT JOIN tool_definition_pins p ON a.kind = ? AND p.id = a.version_id", IntegrityToolDefinition).
-		Joins("LEFT JOIN instruction_file_versions f ON a.kind = ? AND f.id = a.version_id", IntegrityInstructionFile)
+		Joins("LEFT JOIN instruction_file_versions f ON a.kind = ? AND f.id = a.version_id", IntegrityInstructionFile).
+		Where("a.status <> ?", IntegrityAlertNever)
 	if len(f.IDs) > 0 {
 		q = q.Where("a.id IN ?", f.IDs)
 	}
@@ -80,7 +82,10 @@ func (f IntegrityAlertFilter) of(db *gorm.DB) *gorm.DB {
 func notWatchedSQL(pin string) (sql string, args []any) {
 	row := "FROM integrity_tool_watches w WHERE w.namespace = " + pin + ".namespace AND w.agent_type = " + pin + ".agent_type AND w.server = " + pin + ".server AND w.tool = " + pin + ".tool"
 	var own []string
-	for t := range varyingTools {
+	tools := slices.SortedFunc(maps.Keys(varyingTools), func(a, b ownTool) int {
+		return cmp.Or(cmp.Compare(a.agentType, b.agentType), cmp.Compare(a.tool, b.tool))
+	})
+	for _, t := range tools {
 		own = append(own, "("+pin+".agent_type = ? AND "+pin+".tool = ?)")
 		args = append(args, t.agentType, t.tool)
 	}

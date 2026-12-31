@@ -1,6 +1,7 @@
 package notifications_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/notifications"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 func TestHourlyCap(t *testing.T) {
@@ -19,52 +21,65 @@ func TestHourlyCap(t *testing.T) {
 	c := notifications.HourlyCap{PerHour: 2, Kind: "test", Type: "test", CountedType: "test_overflow", Prefix: "test",
 		CountedTitle: "Counted", SummaryTitle: "More", SummaryText: "%d more since %s"}
 	at := time.Date(2026, 12, 31, 9, 59, 0, 0, time.UTC)
-	add := func(id string, user uint, typ string, at time.Time) {
-		require.NoError(t, db.Create(&models.Notification{NotificationID: id, UserID: user, Type: typ, Title: id, SentAt: at}).Error)
+	user := models.User{Email: "a@example.com", Name: "a"}
+	require.NoError(t, db.Create(&user).Error)
+	try := func(event string, at time.Time) (*models.Notification, error) {
+		return c.Store(db, &models.Notification{NotificationID: fmt.Sprintf("test:%s:%d", event, user.ID), UserID: user.ID, Type: "test", Title: event, SentAt: at}, "/page")
 	}
-	add("test:a:1", 1, "test", at)
-	add("test:b:1", 1, "test", at.Add(-time.Hour)) // the hour before
-	add("test:c:2", 2, "test", at)
-	add("test:d:2", 2, "test", at.Add(-time.Minute))
-	add("other:e:2", 2, "other", at)
-	require.NoError(t, db.Where("notification_id = ?", "test:d:2").Delete(&models.Notification{}).Error)
-	sent := func(at time.Time) map[uint]int64 {
-		got, err := c.Sent(db, []uint{1, 2, 3}, at)
+	store := func(event string, at time.Time) *models.Notification {
+		t.Helper()
+		n, err := try(event, at)
 		require.NoError(t, err)
-		return got
+		return n
 	}
-	assert.Equal(t, map[uint]int64{1: 1, 2: 2}, sent(at), "with those that the user deleted")
-
-	inbox := func(user uint) (out []models.Notification) {
-		require.NoError(t, db.Where("user_id = ?", user).Order("id").Find(&out).Error)
+	inbox := func() (out []models.Notification) {
+		require.NoError(t, db.Where("user_id = ?", user.ID).Order("id").Find(&out).Error)
 		return out
 	}
+
+	assert.Equal(t, "before", store("before", at.Add(-time.Hour)).Title)
+	assert.Equal(t, "after", store("after", at.Add(time.Hour)).Title)
+	assert.Equal(t, "a", store("a", at).Title)
+	assert.Nil(t, store("a", at), "it came again")
+	b := store("b", at)
+	require.NoError(t, db.Delete(b).Error)
+	assert.Nil(t, store("b", at), "also when the user deleted it")
+	require.Len(t, inbox(), 3)
+
+	// The event is not recorded when its summary is not stored: it would not be
+	// counted when it comes again.
+	fail := true
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("fail", func(tx *gorm.DB) {
+		if n, ok := tx.Statement.Dest.(*models.Notification); ok && fail && n.Title == "More" {
+			_ = tx.AddError(errors.New("no database"))
+		}
+	}))
+	_, err := try("over1", at)
+	require.ErrorContains(t, err, "no database")
+	fail = false
+
 	for i := 1; i <= 3; i++ {
-		summary, err := c.Count(db, fmt.Sprintf("test:over%d:2", i), 2, at, "/page")
-		require.NoError(t, err)
+		summary := store(fmt.Sprintf("over%d", i), at)
+		got := inbox()
+		require.Len(t, got, 4)
 		if i == 1 {
-			require.NotNil(t, summary)
-			assert.Equal(t, models.Notification{NotificationID: "test_summary:2:2026123109", UserID: 2, Type: "test", Title: "More",
-				Content: "1 more since 09:00", Link: "/page", SentAt: at}, *summary)
-			assert.Len(t, inbox(2), 2, "the caller stores it")
-			require.NoError(t, db.Create(summary).Error)
+			require.NotNil(t, summary, "the deleted one counts")
+			assert.Equal(t, []any{fmt.Sprintf("test_summary:%d:2026123109", user.ID), "test", "More", "/page"}, []any{summary.NotificationID, summary.Type, summary.Title, summary.Link})
 		} else {
 			assert.Nil(t, summary, "it is there already")
 		}
-		got := inbox(2)
-		require.Len(t, got, 3)
-		assert.Equal(t, fmt.Sprintf("%d more since 09:00", i), got[2].Content)
-		assert.False(t, got[2].Read, "news again")
+		assert.Equal(t, fmt.Sprintf("%d more since 09:00", i), got[3].Content)
+		assert.False(t, got[3].Read, "news again")
+		assert.Nil(t, store(fmt.Sprintf("over%d", i), at), "an event counts once")
 		// Read or deleted, the next event brings it back.
-		require.NoError(t, db.Model(&got[2]).Update("read", true).Error)
+		require.NoError(t, db.Model(&got[3]).Update("read", true).Error)
 		if i == 2 {
-			require.NoError(t, db.Delete(&got[2]).Error)
+			require.NoError(t, db.Delete(&got[3]).Error)
 		}
 	}
-	assert.Equal(t, map[uint]int64{1: 1, 2: 2}, sent(at), "neither the summary nor what it counts is one of them")
-	assert.Empty(t, sent(at.Add(time.Minute)), "the next hour starts anew")
+	assert.Contains(t, inbox()[3].Content, "3 more")
+	assert.Equal(t, "after2", store("after2", at.Add(time.Hour)).Title, "the next hour has a count of its own")
 
-	_, err := c.Count(db, "test:over1:2", 2, at, "/page")
-	require.ErrorContains(t, err, "record test overflow for user 2", "an event counts once")
-	assert.Contains(t, inbox(2)[2].Content, "3 more")
+	require.NoError(t, db.Delete(&user).Error)
+	assert.Nil(t, store("gone", at.Add(5*time.Hour)), "the user is deleted")
 }

@@ -658,73 +658,43 @@ const IntegrityAlertSessions = 1000
 // withRoom are those of rows, which are sorted by alert, that their alerts have
 // room for.
 func withRoom(tx *gorm.DB, rows []IntegrityAlertSession) ([]IntegrityAlertSession, error) {
-	type inAlert struct {
-		AlertID uint
-		N       int
-	}
-	perAlert := func(q *gorm.DB, alerts []uint) (map[uint]int, error) {
-		n := map[uint]int{}
-		for batch := range slices.Chunk(alerts, integrityBatch) {
-			var counts []inAlert
-			if err := q.Session(&gorm.Session{}).Model(&IntegrityAlertSession{}).Select("alert_id, COUNT(*) AS n").Where("alert_id IN ?", batch).
-				Group("alert_id").Find(&counts).Error; err != nil {
-				return nil, err
-			}
-			for _, c := range counts {
-				n[c.AlertID] = c.N
-			}
-		}
-		return n, nil
-	}
 	adding, alerts := map[uint]int{}, []uint(nil)
 	for _, s := range rows {
 		if adding[s.AlertID]++; adding[s.AlertID] == 1 {
 			alerts = append(alerts, s.AlertID)
 		}
 	}
-	all, err := perAlert(tx, alerts)
-	if err != nil {
-		return nil, err
+	room := map[uint][2]int{} // of alerts without room for all: for sessions without a hiding path, and with one
+	for batch := range slices.Chunk(alerts, integrityBatch) {
+		var counts []struct {
+			AlertID   uint
+			N, Hiding int
+		}
+		if err := tx.Model(&IntegrityAlertSession{}).Select("alert_id, COUNT(*) AS n, SUM(CASE WHEN hiding_path THEN 1 ELSE 0 END) AS hiding").
+			Where("alert_id IN ?", batch).Group("alert_id").Find(&counts).Error; err != nil {
+			return nil, err
+		}
+		for _, c := range counts {
+			if c.N+adding[c.AlertID] > IntegrityAlertSessions {
+				room[c.AlertID] = [2]int{IntegrityAlertSessions + 1 - (c.N - c.Hiding), IntegrityAlertSessions + 1 - c.Hiding}
+			}
+		}
 	}
-	// Most alerts have room for all, and need no closer look.
-	alerts = slices.DeleteFunc(alerts, func(id uint) bool { return all[id]+adding[id] <= IntegrityAlertSessions })
-	if len(alerts) == 0 {
+	for id, n := range adding { // the first sessions of an alert can be too many too
+		if _, counted := room[id]; !counted && n > IntegrityAlertSessions {
+			room[id] = [2]int{IntegrityAlertSessions + 1, IntegrityAlertSessions + 1}
+		}
+	}
+	if len(room) == 0 {
 		return rows, nil
 	}
-	hidden, err := perAlert(tx.Where("hiding_path = ?", true), alerts)
+	there, err := sessionsThere(tx, rows, room)
 	if err != nil {
 		return nil, err
-	}
-	type session struct {
-		AlertID, AppID, UserID uint
-		SessionID              string
-	}
-	there := map[session]bool{}
-	var ids []string
-	for _, s := range rows {
-		if _, full := slices.BinarySearch(alerts, s.AlertID); full {
-			ids = append(ids, s.SessionID)
-		}
-	}
-	for ids := range slices.Chunk(distinct(ids), integrityBatch) {
-		for batch := range slices.Chunk(alerts, integrityBatch) {
-			var known []session
-			if err := tx.Model(&IntegrityAlertSession{}).Select("alert_id", "app_id", "user_id", "session_id").
-				Where("alert_id IN ? AND session_id IN ?", batch, ids).Find(&known).Error; err != nil {
-				return nil, err
-			}
-			for _, s := range known {
-				there[s] = true
-			}
-		}
-	}
-	room := map[uint][2]int{} // for sessions without a hiding path, and with one
-	for _, id := range alerts {
-		room[id] = [2]int{IntegrityAlertSessions + 1 - (all[id] - hidden[id]), IntegrityAlertSessions + 1 - hidden[id]}
 	}
 	return slices.DeleteFunc(rows, func(s IntegrityAlertSession) bool {
 		left, full := room[s.AlertID]
-		if !full || there[session{s.AlertID, s.AppID, s.UserID, s.SessionID}] {
+		if !full || there[alertSession{s.AlertID, s.AppID, s.UserID, s.SessionID}] {
 			return false
 		}
 		if left[hiding(s)] <= 0 {
@@ -734,6 +704,49 @@ func withRoom(tx *gorm.DB, rows []IntegrityAlertSession) ([]IntegrityAlertSessio
 		room[s.AlertID] = left
 		return false
 	}), nil
+}
+
+// alertSession is the key of an IntegrityAlertSession.
+type alertSession struct {
+	AlertID, AppID, UserID uint
+	SessionID              string
+}
+
+// sessionsThere are those of rows that are in the alerts of full already.
+func sessionsThere(tx *gorm.DB, rows []IntegrityAlertSession, full map[uint][2]int) (map[alertSession]bool, error) {
+	there := map[alertSession]bool{}
+	var alerts []uint
+	var keys []alertSession // of sessions, whatever the alert
+	for _, s := range rows {
+		if _, ok := full[s.AlertID]; ok {
+			alerts = append(alerts, s.AlertID)
+			keys = append(keys, alertSession{0, s.AppID, s.UserID, s.SessionID})
+		}
+	}
+	alerts = distinct(alerts)
+	slices.SortFunc(keys, func(a, b alertSession) int {
+		return cmp.Or(cmp.Compare(a.AppID, b.AppID), cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.SessionID, b.SessionID))
+	})
+	for some := range slices.Chunk(slices.Compact(keys), integrityBatch) {
+		var apps, users []uint
+		var ids []string
+		for _, k := range some {
+			apps, users, ids = append(apps, k.AppID), append(users, k.UserID), append(ids, k.SessionID)
+		}
+		apps, users, ids = distinct(apps), distinct(users), distinct(ids)
+		for batch := range slices.Chunk(alerts, integrityBatch) {
+			var known []alertSession
+			// All columns of the primary key, so the database reads no other session.
+			if err := tx.Model(&IntegrityAlertSession{}).Select("alert_id", "app_id", "user_id", "session_id").
+				Where("alert_id IN ? AND app_id IN ? AND user_id IN ? AND session_id IN ?", batch, apps, users, ids).Find(&known).Error; err != nil {
+				return nil, err
+			}
+			for _, s := range known {
+				there[s] = true
+			}
+		}
+	}
+	return there, nil
 }
 
 func hiding(s IntegrityAlertSession) int {

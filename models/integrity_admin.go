@@ -24,9 +24,10 @@ func versionTableOf(kind IntegrityKind) (versionTable, error) {
 // anything; who approved the version first stays.
 //
 // A call that has the version may be stored at the same moment, by a transaction
-// that read it before the approval. So the version has an alert afterwards, a
-// closed one, also when it had none: that transaction then finds it, or this one
-// waits for the alert it opened. Both lock the version before the alert.
+// that read it before the approval. So a version that had no alert has a row
+// instead of one afterwards (IntegrityAlertNever): that transaction then finds it,
+// or this one waits for the alert it opened. Both lock the version before the
+// alert.
 func ApproveIntegrityVersion(db *gorm.DB, kind IntegrityKind, versionID, by uint, now time.Time) (changed bool, err error) {
 	t, err := versionTableOf(kind)
 	if err != nil {
@@ -39,21 +40,23 @@ func ApproveIntegrityVersion(db *gorm.DB, kind IntegrityKind, versionID, by uint
 			Select("status", "flags", "last_seen_at").Where("id = ?", versionID).Take(&v).Error; err != nil {
 			return err
 		}
-		if v.Status != IntegrityApproved {
-			changed = true
-			if err := tx.Table(t.name).Where("id = ?", versionID).
-				Updates(map[string]any{"status": IntegrityApproved, "approved_by": by, "approved_at": now}).Error; err != nil {
-				return err
-			}
+		closed := map[string]any{"status": IntegrityAlertApproved, "closed_by": by, "closed_at": now}
+		if v.Status == IntegrityApproved {
+			res := tx.Model(&IntegrityAlert{}).Where("kind = ? AND version_id = ? AND status = ?", kind, versionID, IntegrityAlertOpen).Updates(closed)
+			changed = res.RowsAffected > 0
+			return res.Error
 		}
-		closed := tx.Clauses(clause.OnConflict{
+		changed = true
+		if err := tx.Table(t.name).Where("id = ?", versionID).
+			Updates(map[string]any{"status": IntegrityApproved, "approved_by": by, "approved_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "kind"}, {Name: "version_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"status", "closed_by", "closed_at"}),
+			DoUpdates: clause.Assignments(closed),
 			Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("integrity_alerts.status = ?", IntegrityAlertOpen)}},
-		}).Create(&IntegrityAlert{Kind: kind, VersionID: versionID, Status: IntegrityAlertApproved, Flags: v.Flags,
-			OpenedAt: v.LastSeenAt, LastSeenAt: v.LastSeenAt, ClosedBy: by, ClosedAt: &now})
-		changed = changed || closed.RowsAffected > 0
-		return closed.Error
+		}).Create(&IntegrityAlert{Kind: kind, VersionID: versionID, Status: IntegrityAlertNever, Flags: v.Flags,
+			OpenedAt: v.LastSeenAt, LastSeenAt: v.LastSeenAt, ClosedBy: by, ClosedAt: &now}).Error
 	})
 	return changed && err == nil, err
 }

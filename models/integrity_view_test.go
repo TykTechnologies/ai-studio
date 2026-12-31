@@ -94,6 +94,57 @@ func TestListIntegrityAlerts_Postgres(t *testing.T) {
 	})
 }
 
+// The list leaves out exactly the open alerts that a sighting would not open now:
+// whether a tool is watched is said once in Go and once in SQL.
+func TestListIntegrityAlerts_WatchedAsStored_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		check := func(namespace, agentType, server, tool string, watch *bool, flags []string) {
+			tx := db.Begin()
+			defer tx.Rollback()
+			see := func(v byte, flags []string) int {
+				c := toolCall("s", v, now, flags...)
+				c.Call.EdgeNamespace, c.AgentType, c.Tools[0].Server, c.Tools[0].Tool = &namespace, agentType, server, tool
+				opened, err := models.StoreToolDefinitions(tx, []*models.LedgerCallRows{c}, now)
+				require.NoError(t, err)
+				return len(opened.Alerts)
+			}
+			see(1, nil)
+			require.NoError(t, tx.Exec("UPDATE tool_definition_pins SET status = ?, approved_at = ?", models.IntegrityApproved, now).Error)
+			if watch != nil {
+				require.NoError(t, tx.Create(&models.IntegrityToolWatch{Namespace: namespace, AgentType: agentType, Server: server, Tool: tool, Watched: *watch, ChangedAt: now}).Error)
+			}
+			opens := see(2, flags)
+			if opens == 0 { // as if it had been watched until now
+				var p models.ToolDefinitionPin
+				require.NoError(t, tx.Where("status = ?", models.IntegrityPending).Take(&p).Error)
+				require.NoError(t, tx.Create(&models.IntegrityAlert{Kind: models.IntegrityToolDefinition, VersionID: p.ID, Status: models.IntegrityAlertOpen, Flags: p.Flags, OpenedAt: now, LastSeenAt: now}).Error)
+			}
+			_, listed, err := models.ListIntegrityAlerts(tx, models.IntegrityAlertFilter{}, 0, 5)
+			require.NoError(t, err)
+			_, all, err := models.ListIntegrityAlerts(tx, models.IntegrityAlertFilter{NotWatched: true}, 0, 5)
+			require.NoError(t, err)
+			assert.EqualValues(t, opens, listed, "%q %q %q %q %v %v", namespace, agentType, server, tool, watch, flags)
+			assert.EqualValues(t, 1, all)
+		}
+		yes, no := true, false
+		for _, namespace := range []string{models.DefaultNamespace, "edge"} {
+			for _, agentType := range []string{agentident.Codex, agentident.ClaudeCode, "Codex", ""} {
+				for _, server := range []string{"", "docs"} {
+					for _, tool := range []string{"functions/exec", "exec", "functions/Exec", ""} {
+						for _, watch := range []*bool{nil, &yes, &no} {
+							for _, flags := range [][]string{nil, {}, {contextledger.FlagTags}} {
+								check(namespace, agentType, server, tool, watch, flags)
+							}
+						}
+					}
+				}
+			}
+		}
+	})
+}
+
 // The open alerts of a tool that is not watched any more leave the list, except
 // those for what a definition hides. They are there when they are asked for,
 // and when the tool is watched again.
