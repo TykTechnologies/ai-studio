@@ -96,17 +96,22 @@
       ]
     },
     {
-      "id": "agent-sessions",
-      "text": "Agent sessions",
-      "path": "/admin/agent-sessions",
-      "icon": "account-tree",
-      "permission": "traces:read"
-    },
-    {
       "id": "coding-agents",
-      "text": "Coding agents",
+      "text": "Agents",
       "icon": "terminal",
       "items": [
+        {
+          "id": "agent-identities",
+          "text": "Agent identities",
+          "path": "/admin/agent-identities",
+          "permission": "apps:read"
+        },
+        {
+          "id": "agent-sessions",
+          "text": "Agent traces",
+          "path": "/admin/agent-sessions",
+          "permission": "traces:read"
+        },
         {
           "id": "coding-sessions",
           "text": "Coding sessions",
@@ -235,12 +240,6 @@
           "id": "portal-apps",
           "text": "Apps",
           "path": "/admin/apps",
-          "permission": "apps:read"
-        },
-        {
-          "id": "agent-identities",
-          "text": "Agents",
-          "path": "/admin/agent-identities",
           "permission": "apps:read"
         },
         {

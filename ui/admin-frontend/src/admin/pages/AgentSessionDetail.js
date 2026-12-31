@@ -19,7 +19,7 @@ import { useEdition } from "../context/EditionContext";
 import { isEnterpriseFeature, isPermissionDenied } from "../utils/apiErrors";
 import { P } from "../rbac/permissions";
 
-// Agent session detail (spec §6.2; Enterprise): header, summary strip,
+// Agent trace detail (spec §6.2; Enterprise): header, summary strip,
 // timeline strip, the main views (keys 1/2) and the span drawer, all on one
 // shared selection model and time range.
 
@@ -90,9 +90,9 @@ const AgentSessionDetail = () => {
   const title = (
     <TitleBox top="var(--studio-header-height)">
       {/* The page title never carries the session name or external id. */}
-      <Typography variant="headingXLarge">Agent session</Typography>
+      <Typography variant="headingXLarge">Agent trace</Typography>
       <SecondaryLinkButton component={RouterLink} to="/admin/agent-sessions" startIcon={<ArrowBackIcon />}>
-        Back to sessions
+        Back to agent traces
       </SecondaryLinkButton>
     </TitleBox>
   );
