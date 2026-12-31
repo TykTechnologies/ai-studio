@@ -3416,16 +3416,19 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 		// Apply modifications to the request body for next filter
 		// Prefer Messages array if provided, otherwise use Payload
 		if len(output.Messages) > 0 {
-			reconstructed, err := []byte(nil), errNotInPlace
-			if !filter.IsGuardrail() {
-				reconstructed, err = view.apply(output.Messages, bodyBytes)
-			}
-			if errors.Is(err, errNotInPlace) {
+			var reconstructed []byte
+			var err error
+			if filter.IsGuardrail() {
 				// Use message reconstructor to rebuild vendor-specific JSON
 				reconstructed, err = p.messageReconstructorRegistry.Reconstruct(format, output.Messages, bodyBytes)
+			} else if reconstructed, err = view.apply(output.Messages, bodyBytes); errors.Is(err, errNotInPlace) {
+				reconstructed, err = view.rebuild(p.messageReconstructorRegistry, output.Messages, bodyBytes)
 			}
 			if err != nil {
 				return nil, fmt.Errorf("failed to reconstruct request in filter '%s': %v", filter.Name, err)
+			}
+			if bytes.Equal(reconstructed, bodyBytes) {
+				continue
 			}
 			scriptInput.RawInput = string(reconstructed)
 			bodyBytes = reconstructed

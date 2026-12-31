@@ -35,6 +35,9 @@ type scriptMessages struct {
 	// inPlace is false when only the format's reconstructor can write the
 	// messages back.
 	inPlace bool
+	// shape is the format whose reconstructor rebuilds the body when the
+	// messages can't be written in place; "" when none can.
+	shape string
 	// covered, when set, says that the string at a path is in messages, for
 	// messages without leaves.
 	covered func(leaf segments.Segment) bool
@@ -65,7 +68,7 @@ func (v *scriptMessages) add(role llms.ChatMessageType, leaf segments.Segment) {
 // readScriptMessages builds the view of body. base are the messages the
 // format's extractor found.
 func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, base []llms.MessageContent) *scriptMessages {
-	v := &scriptMessages{}
+	v := &scriptMessages{shape: strings.ToLower(format)}
 	units, err := segments.Generic(body)
 	doc, docErr := segments.Parse(segments.FormatOpenAI, body) // the format only matters to Units
 	if err != nil || docErr != nil {
@@ -103,6 +106,11 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 		v.inPlace = true
 		if !v.readChat(r, format, doc, leaves) {
 			// A prompt, or a body of a shape nobody knows: every string.
+			switch format {
+			case segments.FormatBedrock, "huggingface": // never had a reconstructor, which is an error
+			default:
+				v.shape = ""
+			}
 			for _, l := range leaves {
 				if l.Path != "/model" {
 					v.add(llms.ChatMessageTypeHuman, l)
@@ -142,18 +150,27 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 	case google && doc.Raw("/contents") != nil:
 		list, parts, system = "contents", "parts", []string{"/systemInstruction/parts", "/system_instruction/parts"}
 	case doc.Raw("/messages") == nil:
-		if format != segments.FormatOllama || doc.Raw("/prompt") == nil {
+		switch input := doc.Raw("/input"); {
+		case format == segments.FormatOllama && doc.Raw("/prompt") != nil:
+			list, v.shape = "", ""
+		case format == segments.FormatOllama && len(input) > 0 && input[0] == '[' && doc.Raw("/input/0/role") != nil:
+			// OpenAI's Responses API on Ollama.
+			list, system, shape, v.shape = "input", []string{"/instructions"}, segments.FormatOpenAIResponses, ""
+		default:
 			return false
 		}
-		list = ""
 	case format == segments.FormatAnthropic, doc.Raw("/anthropic_version") != nil:
 		shape = segments.FormatAnthropic
-	case format == segments.FormatBedrock:
+	case format == segments.FormatBedrock && !typedContents(doc):
 	case !google && r != nil && strings.HasSuffix(r.URL.Path, "/v1/messages"):
 		// Anthropic's API on an OpenAI-compatible server or Ollama.
 		shape = segments.FormatAnthropic
 	default:
 		shape, system = segments.FormatOpenAI, nil
+	}
+
+	if list == "messages" && (google || format == segments.FormatOllama || format == segments.FormatOpenAI) {
+		v.shape = shape
 	}
 
 	// The texts of each place, and what the segmenter found besides them.
@@ -173,7 +190,7 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 				}
 				last = max(last, u.Message)
 				for _, l := range u.Leaves {
-					if c := contentOf(l.Path); (c != "" && list != "") || strings.HasSuffix(l.Path, "/refusal") {
+					if c := contentOf(l.Path); (c != "" && list != "") || strings.HasSuffix(l.Path, "/refusal") || inToolOrThinking(doc, l.Path) {
 						continue
 					}
 					extra[u.Message] = append(extra[u.Message], scriptMessage{role: roleOfUnit(u.Role), text: l.Text, leaves: []segments.Segment{l}})
@@ -190,7 +207,15 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 	v.messages = append(v.messages, extra[-1]...)
 	contents := chatContents(doc, shape, list, parts)
 	for i, c := range contents {
-		v.messages = append(v.messages, chatMessage(c, at[c.path]))
+		switch {
+		case c.path == "": // an item that is no message
+		case (c.role == llms.ChatMessageTypeTool || c.role == llms.ChatMessageTypeFunction) && format != segments.FormatOpenAI && format != segments.FormatOllama:
+			// A tool result, which only OpenAI's and Ollama's scripts see.
+			v.messages = append(v.messages, scriptMessage{role: c.role})
+			continue
+		default:
+			v.messages = append(v.messages, chatMessage(c, at[c.path]))
+		}
 		v.messages = append(v.messages, extra[i]...)
 	}
 	for i := len(contents); i <= last; i++ {
@@ -229,13 +254,19 @@ func chatContents(doc *segments.Doc, shape, list, parts string) []chatContent {
 		}
 		var m struct {
 			Role any `json:"role"`
+			Type any `json:"type"`
 		}
 		_ = json.Unmarshal(item, &m)
+		if list == "input" && m.Type != nil && m.Type != "message" {
+			continue // a tool's call or output, reasoning
+		}
 		name, _ := m.Role.(string)
 		role := llms.ChatMessageTypeHuman
 		switch {
-		case name == "assistant" && list == "messages", name == "model" && list == "contents":
+		case name == "assistant" && list != "contents", name == "model" && list == "contents":
 			role = llms.ChatMessageTypeAI
+		case name == "system" && list == "input":
+			role = llms.ChatMessageTypeSystem
 		case shape == segments.FormatOpenAI || shape == segments.FormatOllama:
 			switch name {
 			case "system", "tool", "function":
@@ -256,7 +287,9 @@ func contentOf(path string) string {
 	switch t[0] {
 	case "system":
 		n = 1
-	case "messages":
+	case "instructions":
+		n = 1
+	case "messages", "input":
 		if len(t) < 3 || t[2] != "content" {
 			return ""
 		}
@@ -276,6 +309,33 @@ func contentOf(path string) string {
 		return "/" + strings.Join(t[:n], "/")
 	}
 	return ""
+}
+
+// typedContents reports messages in OpenAI's shape on Bedrock, which some
+// models take on InvokeModel: Converse contents are lists of untyped blocks.
+func typedContents(doc *segments.Doc) bool {
+	for i := 0; ; i++ {
+		path := "/messages/" + strconv.Itoa(i)
+		if doc.Raw(path) == nil {
+			return false
+		}
+		content := doc.Raw(path + "/content")
+		if (len(content) > 0 && content[0] == '"') || doc.Raw(path+"/content/0/type") != nil {
+			return true
+		}
+	}
+}
+
+// inToolOrThinking reports a string of a part, of a type its format does not
+// define, that is by its type a tool's call or result, or thinking.
+func inToolOrThinking(doc *segments.Doc, path string) bool {
+	t := strings.SplitN(path, "/", 6) // "", messages, i, content, k, rest
+	if len(t) < 6 || t[3] != "content" {
+		return false
+	}
+	var typ string
+	_ = json.Unmarshal(doc.Raw(strings.Join(t[:5], "/")+"/type"), &typ)
+	return strings.Contains(typ, "tool") || strings.Contains(typ, "thinking") || strings.Contains(typ, "reasoning")
 }
 
 func roleOfUnit(role string) llms.ChatMessageType {
@@ -450,7 +510,7 @@ var errNotInPlace = errors.New("the messages can't be written back in place")
 // from. Only changed texts are replaced; every other byte stays. The error is
 // errNotInPlace when the messages are not v's, one for one with the same roles.
 func (v *scriptMessages) apply(messages []map[string]interface{}, body []byte) ([]byte, error) {
-	if !v.inPlace || len(messages) != len(v.messages) {
+	if len(messages) != len(v.messages) {
 		return nil, errNotInPlace
 	}
 	var edits []segments.Edit
@@ -462,6 +522,9 @@ func (v *scriptMessages) apply(messages []map[string]interface{}, body []byte) (
 		}
 		if text == m.text {
 			continue
+		}
+		if !v.inPlace {
+			return nil, errNotInPlace
 		}
 		var e []segments.Edit
 		var err error
@@ -476,6 +539,31 @@ func (v *scriptMessages) apply(messages []map[string]interface{}, body []byte) (
 		edits = append(edits, e...)
 	}
 	return segments.Apply(body, edits)
+}
+
+// rebuild is what happens to messages apply can't write back: the body is
+// rebuilt from them by the reconstructor of its shape, which keeps only roles
+// and texts. A prompt has no messages to rebuild, so its body stays as it is.
+func (v *scriptMessages) rebuild(reg *MessageReconstructorRegistry, messages []map[string]interface{}, body []byte) ([]byte, error) {
+	switch v.shape {
+	case "":
+		return body, nil
+	case requestFilterFormatOpenAIDecisions, requestFilterFormatSystemOne:
+		// The choices, levels and criteria among the system messages would
+		// be taken for instructions: only the evidence is written.
+		messages = slices.DeleteFunc(slices.Clone(messages), func(m map[string]interface{}) bool { return m["role"] == "system" })
+	case segments.FormatGoogleAI, segments.FormatVertex:
+		// The reconstructor writes systemInstruction; Google refuses both.
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(body, &fields) == nil && fields["system_instruction"] != nil {
+			delete(fields, "system_instruction")
+			var err error
+			if body, err = json.Marshal(fields); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return reg.Reconstruct(v.shape, messages, body)
 }
 
 func scriptRoleName(role llms.ChatMessageType) string {

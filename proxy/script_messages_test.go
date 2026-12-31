@@ -94,6 +94,13 @@ var scriptViews = []struct {
 	{"anthropic tool result alone", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":[{"type":"text","text":"r"}]}]}]}`, []string{"user: "}, false},
 	{"google tools", "google_ai", "/x", `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"f","response":{"r":"x"}}}]}]}`, []string{"user: "}, false},
 	{"converse tools", "bedrock", "/model/m/converse", `{"messages":[{"role":"user","content":[{"toolResult":{"toolUseId":"c","content":[{"text":"r"}]}}]}]}`, []string{"user: "}, false},
+	{"anthropic blocks in openai's format", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":"r"},{"type":"thinking","thinking":"hm"},{"type":"text","text":"SECRET"}]}]}`, []string{"user: SECRET"}, false},
+	{"huggingface tools", "huggingface", "/x", `{"messages":[{"role":"user","content":"SECRET"},{"role":"tool","tool_call_id":"c","content":"r"}]}`, []string{"user: SECRET", "tool: "}, false},
+	{"google openai path, tools", "google_ai", "/x", `{"messages":[{"role":"tool","tool_call_id":"c","content":"r"},{"role":"user","content":"SECRET"}]}`, []string{"tool: ", "user: SECRET"}, false},
+	{"bedrock chat, tools", "bedrock", "/model/m/invoke", `{"messages":[{"role":"tool","content":"r"},{"role":"user","content":[{"type":"text","text":"SECRET"}]}]}`, []string{"tool: ", "user: SECRET"}, false},
+	{"converse reasoning", "bedrock", "/model/m/converse", `{"messages":[{"role":"assistant","content":[{"reasoningContent":{"reasoningText":{"text":"hm"}}},{"text":"SECRET"}]}]}`, []string{"assistant: SECRET"}, false},
+	{"ollama responses items", "ollama", "/v1/responses", `{"model":"m","instructions":"s SECRET","input":[{"role":"user","content":[{"type":"input_text","text":"a SECRET"}]},{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"hm"}]},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"type":"function_call_output","call_id":"c","output":"r"},{"type":"message","role":"assistant","content":"ok"}]}`,
+		[]string{"system: s SECRET", "user: a SECRET", "assistant: ok"}, false},
 	{"refusal", "openai", "/v1/chat/completions", `{"messages":[{"role":"assistant","content":null,"refusal":"no"}]}`, []string{"assistant: "}, false},
 	{"a user's name", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","name":"x","content":"a"}]}`, []string{"user: a"}, false},
 	{"text under a tool argument's id", "anthropic", "/v1/messages", `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"c","input":{"id":"x"}}]}]}`, []string{"assistant: "}, false},
@@ -113,13 +120,15 @@ func TestScriptMessages_EveryShape(t *testing.T) {
 			v, texts, out := viewOf(t, p, tc.format, tc.path, tc.body)
 			assert.Equal(t, tc.want, texts)
 			assert.Equal(t, tc.complete, v.complete, "complete")
-			if len(out) == 0 || tc.format == requestFilterFormatOpenAIInput || tc.format == requestFilterFormatOpenAIResponses {
+			if len(out) == 0 {
 				return
 			}
-
 			same, err := v.apply(out, []byte(tc.body))
 			require.NoError(t, err)
 			assert.Equal(t, tc.body, string(same), "unchanged messages keep the body")
+			if tc.format == requestFilterFormatOpenAIInput || tc.format == requestFilterFormatOpenAIResponses {
+				return // their reconstructors write changes
+			}
 
 			for i := range out {
 				out[i]["content"] = strings.ReplaceAll(out[i]["content"].(string), "SECRET", "[X]")
@@ -189,6 +198,40 @@ func TestScriptMessages_Apply(t *testing.T) {
 	_, err := v.apply(out, []byte(decision))
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, errNotInPlace, "today's rebuild would drop the edit")
+}
+
+// Messages a script added or removed: the body is rebuilt in its own shape, or
+// kept when it has no messages.
+func TestScriptMessages_Rebuild(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	for _, tc := range []struct{ name, format, path, body, want string }{
+		{"openai", "openai", "/x", `{"messages":[{"role":"user","content":"a"},{"role":"user","content":"b"}]}`, `{"messages":[{"role":"user","content":"a"}]}`},
+		{"google openai path", "google_ai", "/x", `{"messages":[{"role":"user","content":"a"},{"role":"user","content":"b"}]}`, `{"messages":[{"role":"user","content":"a"}]}`},
+		{"vertex rawPredict", "vertex", "/x", `{"anthropic_version":"v","system":"s","messages":[{"role":"user","content":"b"}]}`, `{"anthropic_version":"v","system":"s","messages":[]}`},
+		{"ollama /v1/messages", "ollama", "/v1/messages", `{"system":"s","messages":[{"role":"user","content":"b"}]}`, `{"system":"s","messages":[]}`},
+		{"google system_instruction", "google_ai", "/x", `{"system_instruction":{"parts":[{"text":"s"}]},"contents":[{"role":"user","parts":[{"text":"b"}]}]}`, `{"systemInstruction":{"parts":[{"text":"s"}]},"contents":[]}`},
+		{"decision", requestFilterFormatOpenAIDecisions, "/v1/decisions", `{"input":"e","questions":[{"instructions":"i","choices":[{"value":"a"}]}]}`, `{"input":"e","questions":[{"instructions":"i","choices":[{"value":"a"}]}]}`},
+		{"ollama generate", "ollama", "/x", `{"system":"s","prompt":"a"}`, `{"system":"s","prompt":"a"}`},
+		{"ollama responses", "ollama", "/x", `{"input":[{"role":"user","content":"a"},{"role":"user","content":"b"}]}`, `{"input":[{"role":"user","content":"a"},{"role":"user","content":"b"}]}`},
+		{"anthropic complete", "anthropic", "/x", `{"prompt":"a","stop":"b"}`, `{"prompt":"a","stop":"b"}`},
+	} {
+		v, _, out := viewOf(t, p, tc.format, tc.path, tc.body)
+		require.Greater(t, len(out), 1, tc.name)
+		out = out[:len(out)-1]
+		if tc.name == "decision" { // the choice and the evidence are left
+			_, _, out = viewOf(t, p, tc.format, tc.path, tc.body)
+			out = out[1:]
+		}
+		_, err := v.apply(out, []byte(tc.body))
+		require.ErrorIs(t, err, errNotInPlace, tc.name)
+		got, err := v.rebuild(p.messageReconstructorRegistry, out, []byte(tc.body))
+		require.NoError(t, err, tc.name)
+		assert.JSONEq(t, tc.want, string(got), tc.name)
+	}
+	v, _, out := viewOf(t, p, "bedrock", "/model/m/converse", `{"messages":[{"role":"user","content":[{"text":"a"}]},{"role":"user","content":[{"text":"b"}]}]}`)
+	_, err := v.rebuild(p.messageReconstructorRegistry, out[:1], nil)
+	assert.ErrorContains(t, err, "no message reconstructor", "as before")
 }
 
 func BenchmarkScriptMessages(b *testing.B) {
