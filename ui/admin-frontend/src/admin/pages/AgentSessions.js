@@ -60,6 +60,8 @@ import { usePermissions } from "../context/PermissionsContext";
 // match the raw id, but results show pseudonyms (jyx.174, option B).
 const PSEUDONYM_FILTER_HINT = "Matches the exact id sent by the client; results show pseudonyms.";
 
+const USER_HINT = "Exact match on the first user the agent acted for";
+
 const LIVE_REFRESH_MS = 5000;
 
 const STATUS_COLOURS = { active: "info", closed: "default", error: "error" };
@@ -503,6 +505,14 @@ const AgentSessions = () => {
               <Grid item xs={12} md={4}>
                 <TextField fullWidth size="small" label="End user" name="endUser" value={state.endUser} onChange={setStateField("endUser")}
                   helperText={canReadContent ? "The user id the client declared" : PSEUDONYM_FILTER_HINT} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="User" name="onBehalfOf" value={state.onBehalfOf} onChange={setStateField("onBehalfOf")}
+                  helperText={canReadContent ? USER_HINT : `${USER_HINT}; results show pseudonyms.`} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Acting agent" name="actingAgent" value={state.actingAgent} onChange={setStateField("actingAgent")}
+                  helperText="Exact agent ID, as the list shows it" />
               </Grid>
               {[
                 ["costMin", "Minimum cost"],

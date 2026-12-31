@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import { TitleBox, StyledPaper } from "../styles/sharedStyles";
 import DateRangePicker from "../components/common/DateRangePicker";
+import RemovedByRetention from "../components/common/RemovedByRetention";
 import DownloadIcon from "@mui/icons-material/Download";
 import SecurityIcon from "@mui/icons-material/Security";
 
@@ -55,6 +56,20 @@ const rangeError = (start, end) => {
   if (days > MAX_RANGE_DAYS) return `The date range must not exceed ${MAX_RANGE_DAYS} days`;
   return null;
 };
+
+const DAY = 24 * 60 * 60 * 1000;
+
+// previousStart is the first day of the period before, of the same length, that
+// the summary's trends compare with (GetSummary).
+const previousStart = ({ start, end }) =>
+  new Date(2 * Date.parse(start) - Date.parse(end) - DAY).toISOString().split("T")[0];
+
+// chatRecordsStart is where the chat records begin that the page's figures come
+// from. A budget is measured over its period as of the end of the range, or now
+// when that is earlier (budgetWindow), and the longest is a month. Only the trend
+// of the budget alerts can need earlier ones, as it goes by the start of the range.
+const chatRecordsStart = (range) =>
+  new Date(Math.min(Date.parse(previousStart(range)), Math.min(Date.parse(range.end) + DAY, Date.now()) - 31 * DAY)).toISOString();
 
 const PERMISSION_DENIED_MESSAGE = "Your role does not include access to the compliance overview";
 
@@ -312,6 +327,17 @@ const ComplianceOverview = () => {
         </Box>
       ) : (
         <Box sx={{ p: 3 }}>
+          <RemovedByRetention
+            from={{
+              llm_chat_records: chatRecordsStart(range),
+              proxy_logs: previousStart(range),
+              compliance_events: previousStart(range),
+            }}
+            sx={{ mb: 3 }}
+          >
+            {`This page covers ${range.start} to ${range.end}, its trends compare with the days from ${previousStart(range)} on, and budgets count from the start of their budget period, so figures and trends can be incomplete.`}
+          </RemovedByRetention>
+
           {/* Summary Cards */}
           <PanelContent panel={panels.summary} label={PANELS.summary.label}>
             {(summary) => <SummaryCards summary={summary} />}

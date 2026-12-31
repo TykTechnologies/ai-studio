@@ -74,6 +74,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import IconButton from "@mui/material/IconButton";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
+import RemovedByRetention from "../common/RemovedByRetention";
 import AgentCaption from "../coding-agents/AgentCaption";
 import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
@@ -1169,6 +1170,7 @@ const AppDetails = () => {
               {formatLogWindow(logWindow)}
             </Alert>
           )}
+          <RemovedByRetention from={{ proxy_logs: startDate }} sx={{ mb: 2 }} />
           <Box sx={{ mb: 2, maxWidth: 400 }}>
             <SearchInput
               value={proxyLogSearchTerm}

@@ -4,8 +4,9 @@
 // Only filters that carry no personal data or free text live in the page URL
 // (security review, jyx.28): the time range, App and Studio user ids,
 // status, source, the yes/no filters, numeric ranges, the sort and an exact
-// session UUID. Agent, model and tool names, the end user and an external
-// session id stay in component state and travel in the POST body.
+// session UUID. Agent, model and tool names, the end user, the user and agent
+// that the calls were made for and by, and an external session id stay in
+// component state and travel in the POST body.
 
 export const RANGES = [
   { value: "1h", label: "Last hour", ms: 3600e3 },
@@ -48,7 +49,7 @@ export const emptyUrlFilters = () => ({
 });
 
 /** Filters held in component state only (never in a URL). */
-export const emptyStateFilters = () => ({ agent: "", model: "", tool: "", endUser: "", externalId: "" });
+export const emptyStateFilters = () => ({ agent: "", model: "", tool: "", endUser: "", onBehalfOf: "", actingAgent: "", externalId: "" });
 
 /**
  * Reads the URL filters, dropping anything malformed so a hand-edited link
@@ -144,6 +145,8 @@ export const toQueryBody = (url, state, { now = new Date(), cursor, limit = PAGE
   if (trimmed(state.model)) body.model = trimmed(state.model);
   if (trimmed(state.tool)) body.tool = trimmed(state.tool);
   if (trimmed(state.endUser)) body.end_user = trimmed(state.endUser);
+  if (trimmed(state.onBehalfOf)) body.on_behalf_of = trimmed(state.onBehalfOf);
+  if (trimmed(state.actingAgent)) body.acting_agent = trimmed(state.actingAgent);
   if (trimmed(state.externalId)) body.external_id = trimmed(state.externalId);
   if (cursor) body.cursor = cursor;
   return body;
