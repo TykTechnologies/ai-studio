@@ -315,13 +315,13 @@ describe("CodingSessionDetail", () => {
 describe("CodingSessionDetail with agent traces", () => {
   const TRACE = "0192a4c8-7f00-7000-8000-000000000001";
   const SPAN = "00f067aa0ba902b7";
-  const trace = (over = {}) => ({ session_id: TRACE, app_id: 7, started_at: "2026-12-22T10:00:00Z", calls: 3, first_span_id: SPAN, ...over });
+  const trace = (over = {}) => ({ trace_session_id: TRACE, app_id: 7, started_at: "2026-12-22T10:00:00Z", calls: 3, first_span_id: SPAN, ...over });
   const linked = (over = {}) => call({ trace_session_id: TRACE, trace_span_id: SPAN, ...over });
   let traces;
 
   beforeEach(() => {
     mockEnterprise = true;
-    traces = () => Promise.resolve({ data: { data: [trace()], total_count: 1 } });
+    traces = () => Promise.resolve({ data: { data: [trace()], meta: { total_count: 1 } } });
     const answer = apiClient.get.getMockImplementation();
     apiClient.get.mockImplementation((url) => (url === `${LIST}/5/traces` ? traces() : answer(url)));
   });
@@ -332,15 +332,15 @@ describe("CodingSessionDetail with agent traces", () => {
   });
 
   it("lists several traces with their start and calls", async () => {
-    const other = trace({ session_id: "0192a4c8-7f00-7000-8000-000000000002", first_span_id: "00f067aa0ba902b8", started_at: "2026-12-22T09:00:00Z", calls: 1 });
-    traces = () => Promise.resolve({ data: { data: [trace(), other], total_count: 120 } });
+    const other = trace({ trace_session_id: "0192a4c8-7f00-7000-8000-000000000002", first_span_id: "00f067aa0ba902b8", started_at: "2026-12-22T09:00:00Z", calls: 1 });
+    traces = () => Promise.resolve({ data: { data: [trace(), other], meta: { total_count: 120 } } });
     renderAt("/admin/coding-sessions/5");
     fireEvent.click(await screen.findByRole("button", { name: "Open trace (120)" }));
     const items = screen.getAllByRole("menuitem");
     expect(items.map((i) => i.textContent)).toEqual([expect.stringMatching(/ · 3 calls$/), expect.stringMatching(/ · 1 call$/)]);
     expect(screen.getByText("Only the latest 2 are listed.")).toBeInTheDocument();
     fireEvent.click(items[1]);
-    expect(screen.getByTestId("where")).toHaveTextContent(`/admin/agent-sessions/${other.session_id}?span=${other.first_span_id}`);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/admin/agent-sessions/${other.trace_session_id}?span=${other.first_span_id}`);
   });
 
   it.each([
@@ -350,7 +350,7 @@ describe("CodingSessionDetail with agent traces", () => {
     ["unavailable", /^No trace found for this session\. A recent call can take a minute/],
     ["a_newer_reason", /^No trace found for this session/],
   ])("says why the session has no trace: %s", async (reason, text) => {
-    traces = () => Promise.resolve({ data: { data: [], total_count: 0, missing_reason: reason } });
+    traces = () => Promise.resolve({ data: { data: [], meta: { total_count: 0 }, missing_reason: reason } });
     renderAt("/admin/coding-sessions/5");
     expect(await screen.findByText(text)).toBeInTheDocument();
   });
@@ -385,7 +385,7 @@ describe("CodingSessionDetail with agent traces", () => {
   });
 
   it("has no trace column while tracing is off", async () => {
-    traces = () => Promise.resolve({ data: { data: [], total_count: 0, missing_reason: "tracing_off" } });
+    traces = () => Promise.resolve({ data: { data: [], meta: { total_count: 0 }, missing_reason: "tracing_off" } });
     renderAt("/admin/coding-sessions/5");
     expect(await screen.findByText("claude-sonnet-5-6")).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Trace" })).not.toBeInTheDocument();

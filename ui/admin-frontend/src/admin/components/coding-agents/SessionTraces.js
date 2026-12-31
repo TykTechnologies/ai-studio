@@ -28,11 +28,11 @@ const SessionTraces = ({ id }) => {
 
   if (error) return error;
   if (!traces) return "Loading…";
-  const { data, total_count: total, missing_reason: reason } = traces;
+  const { data, meta, missing_reason: reason } = traces;
   if (data.length === 0) return sessionReason(reason);
   if (data.length === 1) {
     return (
-      <Link component={RouterLink} to={tracePath(data[0].session_id, data[0].first_span_id)}>
+      <Link component={RouterLink} to={tracePath(data[0].trace_session_id, data[0].first_span_id)}>
         Open trace
       </Link>
     );
@@ -47,7 +47,7 @@ const SessionTraces = ({ id }) => {
         aria-expanded={Boolean(anchor)}
         aria-controls={anchor ? MENU_ID : undefined}
       >
-        Open trace ({total})
+        Open trace ({meta.total_count})
       </Link>
       <Menu
         id={MENU_ID}
@@ -57,12 +57,12 @@ const SessionTraces = ({ id }) => {
         slotProps={{ paper: { sx: { maxHeight: 320 } } }}
       >
         {data.map((t) => (
-          <MenuItem key={t.session_id} component={RouterLink} to={tracePath(t.session_id, t.first_span_id)}>
+          <MenuItem key={t.trace_session_id} component={RouterLink} to={tracePath(t.trace_session_id, t.first_span_id)}>
             {formatTime(t.started_at)} · {t.calls === 1 ? "1 call" : `${t.calls} calls`}
           </MenuItem>
         ))}
       </Menu>
-      {total > data.length && (
+      {meta.total_count > data.length && (
         <Typography variant="caption" color="text.secondary" component="div">
           Only the latest {data.length} are listed.
         </Typography>

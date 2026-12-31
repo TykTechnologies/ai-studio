@@ -25,7 +25,7 @@ export const codingSessionService = {
   calls: (id, params) => page(`/analytics/coding-sessions/${encodeURIComponent(id)}/calls`, params),
 
   // The agent traces with calls of the session, or of those it started, latest
-  // first (Enterprise, needs traces:read): { data, total_count, missing_reason }.
+  // first (Enterprise, needs traces:read): { data, meta, missing_reason }.
   traces: async (id) => {
     const response = await apiClient.get(`/analytics/coding-sessions/${encodeURIComponent(id)}/traces`);
     return response.data;
