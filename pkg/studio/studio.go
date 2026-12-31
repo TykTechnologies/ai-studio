@@ -870,6 +870,7 @@ func New(opts Options) (_ *Studio, err error) {
 	// Before the recorder starts: it must not take what this process stores for
 	// proof that the clock is right.
 	s.retention = retention.New(s.db, conf.Performance)
+	s.retention.SetNode(nodeID)
 	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog(), analytics.WithLedgerRollups())
 	if len(opts.AnalyticsSinks) > 0 {
 		s.analyticsPrimary = analytics.GetHandler()

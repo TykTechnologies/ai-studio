@@ -55,13 +55,14 @@ func TestE2E_SessionCap(t *testing.T) {
 	s.push(t, e.id)
 
 	const one, two = "c8f8137c-8377-4e3d-81ad-c20c1b346bb2", "01a29c67-44bb-75b3-8c8a-bf8c0432992f"
+	agent := "claude-cli/2.1.355 (external, cli)"
 	post := func(key, session string) (int, string) {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodPost, e.baseURL+"/llm/rest/"+models.LLMRouteSlug(llm.Name)+"/v1/chat/completions", strings.NewReader(chat()))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("User-Agent", "claude-cli/2.1.355 (external, cli)")
+		req.Header.Set("User-Agent", agent)
 		if session != "" {
 			req.Header.Set("X-Claude-Code-Session-Id", session)
 		}
@@ -102,4 +103,23 @@ func TestE2E_SessionCap(t *testing.T) {
 	older, err := s.svc.EdgeService.EdgesWithoutSessionCaps(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, older)
+	older, err = s.svc.EdgeService.EdgesWithoutSessionClassCaps(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, older)
+
+	// A cap for autonomous sessions, instead: the session that was refused goes on, and
+	// one that runs with -p stops.
+	_, _, err = s.svc.SetSessionCaps(context.Background(), models.SessionCapProject, strconv.FormatUint(uint64(project.ID), 10),
+		[]models.SessionCap{{Amount: 0.05, AutonomyClass: models.AutonomyAutonomous}})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		code, _ := post(alice, one)
+		return code == http.StatusOK
+	}, 20*time.Second, 100*time.Millisecond, "the cap for every session is gone")
+	agent = "claude-cli/2.1.355 (external, sdk-cli)"
+	const three = "33333333-3333-4333-8333-333333333333"
+	require.Eventually(t, func() bool {
+		code, _ := post(alice, three)
+		return code == http.StatusForbidden
+	}, 20*time.Second, 100*time.Millisecond, "the autonomous session stops")
 }

@@ -59,14 +59,15 @@ func TestSessionCaps_API(t *testing.T) {
 		set := []SessionCap{{Amount: 1.5}}
 		assert.Equal(t, set, view(do("PUT", path, `{"caps":[{"amount":1.5}]}`)).Caps)
 		for body, want := range map[string]string{
-			`{"caps":[{"amount":0}]}`:                         "above 0",
-			`{"caps":[{"amount":-1}]}`:                        "above 0",
-			`{"caps":[{"amount":1e999}]}`:                     "malformed",
-			`{"caps":[{"amount":"NaN"}]}`:                     "malformed",
-			`{"caps":[{}]}`:                                   "above 0",
-			`{"caps":[{"amount":1},{"amount":2}]}`:            "only one",
-			`{"caps":[{"amount":1,"autonomy_class":"bold"}]}`: "malformed",
-			`{"caps":[{"amount":1,"action":"downgrade"}]}`:    "malformed",
+			`{"caps":[{"amount":0}]}`:                               "above 0",
+			`{"caps":[{"amount":-1}]}`:                              "above 0",
+			`{"caps":[{"amount":1e999}]}`:                           "malformed",
+			`{"caps":[{"amount":"NaN"}]}`:                           "malformed",
+			`{"caps":[{}]}`:                                         "above 0",
+			`{"caps":[{"amount":1},{"amount":2}]}`:                  "only one",
+			`{"caps":[{"amount":1,"autonomy_class":"bold"}]}`:       "every session, or for the autonomous ones",
+			`{"caps":[{"amount":0,"autonomy_class":"autonomous"}]}`: "above 0",
+			`{"caps":[{"amount":1,"action":"downgrade"}]}`:          "malformed",
 			`{}`: "caps is required",
 		} {
 			w := do("PUT", path, body)
@@ -90,6 +91,16 @@ func TestSessionCaps_API(t *testing.T) {
 	assert.True(t, *got.SomeEdgesWithoutSessionCaps)
 	require.Len(t, got.EdgesWithoutSessionCaps, 1)
 	assert.Equal(t, "old", got.EdgesWithoutSessionCaps[0].EdgeID)
+
+	// A Microgateway that only has the cap for every session is named once there is
+	// one for autonomous sessions.
+	require.NoError(t, db.Model(&models.EdgeInstance{}).Where("edge_id = ?", "old").
+		Updates(&models.EdgeInstance{Metadata: map[string]any{models.EdgeMetadataCapabilities: models.EdgeCapabilitySessionCaps}}).Error)
+	assert.False(t, *view(do("GET", project, `{}`)).SomeEdgesWithoutSessionCaps)
+	both := []SessionCap{{Amount: 2}, {Amount: 1, AutonomyClass: "autonomous"}}
+	got = view(do("PUT", project, `{"caps":[{"amount":1,"autonomy_class":"autonomous"},{"amount":2}]}`))
+	assert.Equal(t, both, got.Caps)
+	assert.True(t, *got.SomeEdgesWithoutSessionCaps)
 
 	assert.Empty(t, view(do("PUT", project, `{"caps":[]}`)).Caps)
 	for _, path := range []string{"/projects/9999", "/agent-types/nope"} {

@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -353,4 +354,60 @@ func TestCategoryNames_Postgres(t *testing.T) {
 
 func TestTurnsKeptFrom(t *testing.T) {
 	assert.Equal(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), TurnsKeptFrom(time.Date(2026, 4, 1, 23, 0, 0, 0, time.UTC)))
+}
+
+// A read whose request is cancelled, as when the reader goes on to another step,
+// stops its query and makes room for another.
+func TestReadToolCall_Cancel(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		_, _, err := models.CurrentLedgerKey(db)
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&models.LLMChatRecord{AppID: 1, TimeStamp: time.Now(),
+			AnalyticsIdentity: models.AnalyticsIdentity{IdentityUserID: new(uint(2)), SessionID: "s"}}).Error)
+		// A view that takes minutes to read.
+		require.NoError(t, db.Exec("ALTER TABLE llm_chat_records RENAME TO chat_rows").Error)
+		require.NoError(t, db.Exec(`CREATE VIEW llm_chat_records AS
+			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000000)
+			SELECT r.* FROM n CROSS JOIN chat_rows r`).Error)
+		started := make(chan struct{}, 10)
+		begin := func(tx *gorm.DB) {
+			if tx.Statement.Table == "llm_chat_records" {
+				started <- struct{}{}
+			}
+		}
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:started", begin))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := ReadToolCall(ctx, db, models.SessionKey{AppID: 1, UserID: 2, SessionID: "s"}, []string{"toolu_1"})
+			done <- err
+		}()
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatal("ended early: ", err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("no query")
+		}
+		assert.Len(t, sessionReads, 1)
+		time.Sleep(100 * time.Millisecond) // into the query
+		cancel()
+		select {
+		case err := <-done:
+			assert.Error(t, err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the cancelled read goes on")
+		}
+		assert.Empty(t, sessionReads)
+	})
+}
+
+// It also stops between the calls that it goes through after that.
+func TestToolResultsOf_Stops(t *testing.T) {
+	l, n := rawLedger(conversation(newHub(t, pgtest.OpenSQLite(t)), "s").arrived()), 0
+	require.Greater(t, len(l.records), 3)
+	l.toolResultsOf(nil, func() bool { n++; return n < 3 })
+	assert.Equal(t, 3, n)
 }

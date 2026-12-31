@@ -300,6 +300,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				ActingAgent:         event.ActingAgent,
 				Identity:            proxyLog.Identity,
 				TraceSpanID:         proxyLog.TraceSpanID,
+				TraceID:             proxyLog.TraceID,
 				RequestKind:         string(record.RequestKind),
 				DecisionQuestions:   record.DecisionQuestions,
 				DecisionRefusals:    record.DecisionRefusals,
@@ -350,6 +351,8 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 			OnBehalfOf:          event.OnBehalfOf,
 			ActingAgent:         event.ActingAgent,
 			Identity:            proxyLog.Identity,
+			TraceSpanID:         proxyLog.TraceSpanID,
+			TraceID:             proxyLog.TraceID,
 			RequestKind:         string(proxyLog.RequestKind),
 			GatewayRequestID:    proxyLog.RequestID,
 			ClientRequestID:     proxyLog.ClientRequestID,
@@ -649,7 +652,7 @@ func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRe
 // proxy.checkSessionCap.
 func sessionOf(record *models.LLMChatRecord) budget.Session {
 	userID, _ := record.BudgetIdentity()
-	of := budget.Session{AppID: record.AppID, UserID: userID, ID: record.SessionID, AgentType: record.AgentTypeID}
+	of := budget.Session{AppID: record.AppID, UserID: userID, ID: record.SessionID, AgentType: record.AgentTypeID, Autonomy: string(record.Autonomy)}
 	if record.SessionBinding == models.WorkUnitInferred { // the agent's own id
 		of.ParentID = record.ParentSessionID
 	}

@@ -60,13 +60,25 @@ func TestSessionCaps_Postgres(t *testing.T) {
 		assert.Equal(t, 2.0, after[0].Amount)
 		assert.Equal(t, []float64{2}, amounts(models.SessionCapProject, project))
 		for name, caps := range map[string][]models.SessionCap{
-			"two caps": {{Amount: 1}, {Amount: 2}},
-			// The client names its class: a cap for one could raise the general one.
-			"one for a class": {{Amount: 9, AutonomyClass: models.AutonomyInteractive}},
+			"two caps":                    {{Amount: 1}, {Amount: 2}},
+			"two for autonomous sessions": {{Amount: 1, AutonomyClass: models.AutonomyAutonomous}, {Amount: 2, AutonomyClass: models.AutonomyAutonomous}},
+			"one for another class":       {{Amount: 9, AutonomyClass: models.AutonomyInteractive}},
 		} {
 			_, _, err := s.SetSessionCaps(ctx, models.SessionCapProject, project, caps)
 			assert.ErrorIs(t, err, models.ErrSessionCap, name)
 		}
+
+		// Autonomous sessions can have one of their own, with or without the other.
+		autonomous := models.SessionCap{Amount: 1, AutonomyClass: models.AutonomyAutonomous}
+		_, after, err = s.SetSessionCaps(ctx, models.SessionCapProject, project, []models.SessionCap{autonomous, {Amount: 2}})
+		require.NoError(t, err)
+		require.Len(t, after, 2)
+		assert.Equal(t, []models.Autonomy{"", models.AutonomyAutonomous}, []models.Autonomy{after[0].AutonomyClass, after[1].AutonomyClass}, "the one for every session first")
+		assert.Equal(t, models.JSONMap{"any": 2.0, "autonomous": 1.0}, models.NewSessionCapSet(after).SessionCaps, "the audit record has both")
+		_, after, err = s.SetSessionCaps(ctx, models.SessionCapProject, project, []models.SessionCap{autonomous})
+		require.NoError(t, err)
+		require.Len(t, after, 1)
+		assert.Equal(t, models.AutonomyAutonomous, after[0].AutonomyClass)
 
 		// Two administrators at once: one cap stands, and no error.
 		var wg sync.WaitGroup

@@ -2,12 +2,15 @@ package retention
 
 import (
 	"context"
+	"errors"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -112,7 +115,7 @@ func TestPass_WrongClockAtStart_Postgres(t *testing.T) {
 		err := pass(s)
 		require.ErrorIs(t, err, ErrClock)
 		assert.ErrorContains(t, err, "365 days after the newest record")
-		assert.Equal(t, s.watch.started.uptime+clockHold, s.watch.heldUntil)
+		assert.Equal(t, s.clock().uptime+clockHold, s.watch.heldUntil)
 
 		// Records of this process, or from a clock that was ahead, don't end it.
 		future := record(time.Now())
@@ -133,16 +136,100 @@ func TestPass_WrongClockAtStart_Postgres(t *testing.T) {
 	})
 }
 
-// A replica that has run for long needs no look at the records.
-func TestPass_NoLookAfterTheHold(t *testing.T) {
-	db := pgtest.OpenSQLite(t)
-	s, c := startStudio(t, db, 0)
-	r := record(time.Now().Add(-365 * day24))
-	r.CreatedAt = r.TimeStamp
-	store(t, db, r)
-	c.run(clockHold)
-	_, err := s.pass(context.Background())
-	require.NoError(t, err)
+// lookedLate stands for a Studio whose clock, and the database's, are 30 days
+// ahead. They can't be moved here, so the records are older instead: the newest is
+// 30 days old, and one of 50 days stands for one that is really 20 days old. The
+// clock of s starts behind by uptime, as run moves it: once s has run that long, it
+// agrees with the database's, which a pass on Postgres needs.
+func lookedLate(t *testing.T, db *gorm.DB, uptime time.Duration) (s *Service, c *testClock, left func() int64) {
+	t.Helper()
+	purger(t, db, nil)
+	require.NoError(t, db.Exec("DELETE FROM proxy_logs").Error)
+	storeEvent(t, db, logs, ago(50), ago(50))
+	storeEvent(t, db, logs, ago(30), ago(30))
+	s, c = startStudio(t, db, -uptime)
+	keep(db, chats, nil)
+	return s, c, func() (n int64) {
+		t.Helper()
+		require.NoError(t, db.Model(&models.ProxyLog{}).Count(&n).Error)
+		return n
+	}
+}
+
+func never() bool { return false }
+
+// Every replica looks when it starts, so the day to correct the clock begins with
+// a warning also when the first pass that may delete comes later. For an unused
+// installation whose clock is right, that day is normally over by then.
+func TestPurge_WrongClockAtStart_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		for name, first := range map[string]struct {
+			leads func() bool
+			days  *int
+		}{
+			"standby":            {never, ptr(40)},
+			"no period":          {always, nil},
+			"standby, no period": {never, nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				ctx := context.Background()
+				s, c, left := lookedLate(t, db, clockHold+time.Minute)
+				keep(db, logs, first.days)
+				_, err := s.Purge(ctx, first.leads)
+				require.NoError(t, err)
+				assert.Contains(t, s.watch.logged, "days after the newest record")
+
+				keep(db, logs, ptr(40))
+				c.run(clockHold - time.Minute)
+				_, err = s.Purge(ctx, always)
+				require.ErrorIs(t, err, ErrClock, "it leads and has a period before the day is over")
+				require.ErrorContains(t, err, "days after the newest record")
+				assert.EqualValues(t, 2, left())
+				c.run(2 * time.Minute)
+				_, err = s.Purge(ctx, always)
+				require.NoError(t, err)
+				assert.EqualValues(t, 1, left())
+			})
+		}
+	})
+}
+
+// The day begins when the doubt is found, however long Studio has run by then.
+func TestPurge_LooksUntilItSucceeds_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s, c, left := lookedLate(t, db, 2*clockHold+2*time.Hour)
+		keep(db, logs, ptr(40))
+		broken, fails := errors.New("no answer"), true
+		require.NoError(t, db.Callback().Query().Before("*").Register("test:unread", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Model.(*models.ProxyLog); ok && fails {
+				_ = tx.AddError(broken)
+			}
+		}))
+		for _, leads := range []func() bool{never, always} {
+			_, err := s.Purge(ctx, leads)
+			require.ErrorIs(t, err, broken)
+		}
+		keep(db, logs, nil)
+		_, err := s.Purge(ctx, always)
+		require.ErrorIs(t, err, broken, "also when everything is kept")
+		keep(db, logs, ptr(40))
+
+		c.run(clockHold + time.Hour)
+		fails = false
+		_, err = s.Purge(ctx, always)
+		require.ErrorIs(t, err, ErrClock)
+		require.ErrorContains(t, err, "days after the newest record") // not that the clocks differ
+		c.run(clockHold - time.Minute)
+		_, err = s.Purge(ctx, always)
+		require.ErrorIs(t, err, ErrClock)
+		require.ErrorContains(t, err, "days after the newest record") // not that the clocks differ
+		assert.EqualValues(t, 2, left())
+		c.run(time.Hour + time.Minute)
+		_, err = s.Purge(ctx, always)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, left())
+	})
 }
 
 func TestPass_ClocksDiffer_Postgres(t *testing.T) {
@@ -168,6 +255,24 @@ func TestPass_ClocksDiffer_Postgres(t *testing.T) {
 	}
 }
 
+// Each time that the clocks differ counts once, also when it is for the same reason.
+func TestPass_ClocksDifferAgain_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 2)
+	h := metrics.Init()
+	s, c := startStudio(t, db, 0)
+	for i, want := range []string{"1", "2"} {
+		for _, ahead := range []time.Duration{-time.Hour, -time.Hour, 0} {
+			c.ahead = ahead
+			s.watch.last = c.read() // or the correction is a jump ahead
+			_, err := s.pass(context.Background())
+			assert.Equal(t, ahead != 0, errors.Is(err, ErrClock), "%d: %v", i, err)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+		assert.Regexp(t, `(?m)^aistudio_retention_failures_total\{dataset="all".*\} `+want+`$`, rec.Body.String())
+	}
+}
+
 // A jump while a pass runs doesn't make anything expire, nor does it shorten the
 // wait after a seal.
 func TestPass_ClockJumpsDuringPass(t *testing.T) {
@@ -189,7 +294,7 @@ func TestPass_ClockJumpsDuringPass(t *testing.T) {
 	c.ahead += 30 * day24
 	c.uptime += reportTime - 10*time.Second
 	require.ErrorIs(t, p.Seal(ctx, day, settled), ErrNotExpired)
-	n, err := p.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40), nil)
+	n, err := p.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40), &position{}, nil)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	assert.Zero(t, deleteDay(t, p, expired))

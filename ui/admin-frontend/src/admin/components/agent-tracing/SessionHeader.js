@@ -1,14 +1,17 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Chip, Menu, MenuItem, Stack, Tooltip, Typography } from "@mui/material";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
-import { OpenCodingSession } from "./CodingSessionLinks";
+import { OpenCodingSession, useCodingSessions } from "./CodingSessionLinks";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
 import Unverified from "../common/Unverified";
 import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
+import { governanceFacts } from "../coding-agents/governanceFacts";
+import useAgentTypeCatalog from "../coding-agents/useAgentTypeCatalog";
+import { codingSessionService } from "../../services/codingSessionService";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
 
@@ -35,6 +38,42 @@ const Fact = ({ label, children }) => (
   </Box>
 );
 
+/** The rules the trace's only coding session ran under, as its own page shows them. */
+const CodingSessionFacts = ({ id }) => {
+  const catalog = useAgentTypeCatalog();
+  const [session, setSession] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    codingSessionService
+      .get(id)
+      .then((s) => current && setSession(s))
+      .catch(() => current && setFailed(true));
+    return () => {
+      current = false;
+    };
+  }, [id]);
+
+  if (failed) {
+    return (
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1.5 }}>
+        Could not load the rules of the coding session.
+      </Typography>
+    );
+  }
+  if (!session) return null;
+  return (
+    <Stack direction="row" spacing={4} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap data-testid="coding-session-facts">
+      {governanceFacts(session, catalog).map(([label, content]) => (
+        <Fact key={label} label={label}>
+          {content}
+        </Fact>
+      ))}
+    </Stack>
+  );
+};
+
 const download = (blob, filename) => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -50,6 +89,9 @@ export const SessionHeader = ({ onNotify }) => {
   const { detail, viewer } = useSessionDetail();
   const s = detail.session;
   const [anchor, setAnchor] = useState(null);
+  const codingSessions = useCodingSessions(s.id);
+  // Several are not mixed into one summary.
+  const only = codingSessions.data.length === 1 ? codingSessions.data[0] : null;
 
   const runExport = async (format, content) => {
     setAnchor(null);
@@ -100,7 +142,7 @@ export const SessionHeader = ({ onNotify }) => {
           </Button>
         )}
         <Box sx={{ flexGrow: 1 }} />
-        <OpenCodingSession sessionId={s.id} />
+        <OpenCodingSession sessions={codingSessions} />
         <Button
           variant="outlined"
           endIcon={<ArrowDropDownIcon />}
@@ -147,6 +189,7 @@ export const SessionHeader = ({ onNotify }) => {
           </Typography>
         </Fact>
       </Stack>
+      {only && <CodingSessionFacts key={only.id} id={only.id} />}
     </Box>
   );
 };

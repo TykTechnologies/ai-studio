@@ -54,7 +54,7 @@ func sealedAgo(t *testing.T, db *gorm.DB, d time.Duration) {
 
 func deleteDay(t *testing.T, s *Service, day time.Time) int {
 	t.Helper()
-	n, err := s.deleteSealedBatch(context.Background(), day, nil)
+	n, err := s.deleteSealedBatch(context.Background(), day, &position{}, nil)
 	require.NoError(t, err)
 	return int(n)
 }
@@ -235,7 +235,7 @@ func TestExpired_EarlierClock_Postgres(t *testing.T) {
 		keep(db, dataset, ptr(40))
 		storeEvent(t, db, dataset, recent, recent)
 		studio(365 * 24 * time.Hour)
-		n, err := s.deleteEventsBatch(ctx, dataset, ago(5), nil)
+		n, err := s.deleteEventsBatch(ctx, dataset, ago(5), &position{}, nil)
 		require.NoError(t, err)
 		assert.Zero(t, n, dataset)
 	}
@@ -468,7 +468,7 @@ func TestDelete_Crash_Postgres(t *testing.T) {
 			crashes := 0
 			for n := 1; ; n++ {
 				at(n)
-				deleted, err := s.deleteSealedBatch(ctx, day, nil)
+				deleted, err := s.deleteSealedBatch(ctx, day, &position{}, nil)
 				done := moments() < n
 				at(0)
 				if done {
@@ -499,7 +499,7 @@ func TestDelete_TwoAtOnce_Postgres(t *testing.T) {
 	sealedAgo(t, db, time.Hour)
 	for range 6 {
 		for _, err := range pgtest.Concurrently(4, func(int) error {
-			_, err := s.deleteSealedBatch(context.Background(), day, nil)
+			_, err := s.deleteSealedBatch(context.Background(), day, &position{}, nil)
 			_, check := s.checkDay(context.Background(), day)
 			return errors.Join(err, check)
 		}) {
@@ -525,8 +525,10 @@ func TestDelete_RecordMoved_Postgres(t *testing.T) {
 	for range 3 {
 		storeEvent(t, db, models.RetentionProxyLogs, day, day)
 	}
-	chats := func() (int64, error) { return s.deleteSealedBatch(ctx, day, nil) }
-	logs := func() (int64, error) { return s.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40), nil) }
+	chats := func() (int64, error) { return s.deleteSealedBatch(ctx, day, &position{}, nil) }
+	logs := func() (int64, error) {
+		return s.deleteEventsBatch(ctx, models.RetentionProxyLogs, ago(40), &position{}, nil)
+	}
 	for _, c := range []struct {
 		table, column string
 		del           func() (int64, error)
@@ -602,7 +604,7 @@ func TestDeleteEvents_Postgres(t *testing.T) {
 			require.NoError(t, db.Exec("UPDATE "+table+" SET deleted_at = ? WHERE id = 7", before).Error)
 			del := func(what string, want int64, cutoff time.Time) {
 				t.Helper()
-				n, err := s.deleteEventsBatch(ctx, dataset, cutoff, nil)
+				n, err := s.deleteEventsBatch(ctx, dataset, cutoff, &position{}, nil)
 				require.NoError(t, err)
 				assert.Equal(t, want, n, "%s: %s", dataset, what)
 			}
@@ -628,7 +630,7 @@ func TestDeleteEvents_Postgres(t *testing.T) {
 			require.NoError(t, db.Table(table).Order("id").Pluck("id", &left).Error)
 			assert.Equal(t, []uint{3, 4, 5, 6}, left, dataset)
 		}
-		_, err := New(db, performance(35)).deleteEventsBatch(ctx, models.RetentionChatRecords, ago(40), nil)
+		_, err := New(db, performance(35)).deleteEventsBatch(ctx, models.RetentionChatRecords, ago(40), &position{}, nil)
 		require.ErrorIs(t, err, ErrInvalid, "chat records are sealed first")
 	})
 }
@@ -670,7 +672,7 @@ func TestDeleteEvents_Batches_Postgres(t *testing.T) {
 		for _, dataset := range []models.RetentionDataset{models.RetentionProxyLogs, models.RetentionComplianceEvents} {
 			keep(db, dataset, ptr(40))
 			for _, want := range []int64{deleteBatch, 5, 0} {
-				n, err := s.deleteEventsBatch(ctx, dataset, ago(40), nil)
+				n, err := s.deleteEventsBatch(ctx, dataset, ago(40), &position{}, nil)
 				require.NoError(t, err)
 				assert.Equal(t, want, n, dataset)
 			}

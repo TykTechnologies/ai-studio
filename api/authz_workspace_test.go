@@ -27,6 +27,11 @@ type workspaceFixture struct {
 func newWorkspaceFixture(t *testing.T) *workspaceFixture {
 	t.Helper()
 	api, _, _ := setupAuthzAPI(t)
+	return workspaceFixtureOf(t, api)
+}
+
+func workspaceFixtureOf(t *testing.T, api *API) *workspaceFixture {
+	t.Helper()
 	db := api.service.DB
 	def, err := api.service.DefaultWorkspaceID()
 	require.NoError(t, err)

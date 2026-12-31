@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -133,6 +134,80 @@ func (l Links) CallTraces(ctx context.Context, v Viewer, calls map[uint]time.Tim
 		}
 	}
 	return out, nil
+}
+
+// ToolStep is a span that stands for a tool call.
+type ToolStep struct {
+	ToolCallIDs []string // the vendor's
+	// Session is the coding session of the model call that asked for the tool,
+	// nil when it was not found. It is not looked for without ToolCallIDs.
+	Session *models.SessionKey
+}
+
+// ToolStepSession returns a tool step with its coding session. Another span is a
+// BadRequestError.
+func (l Links) ToolStepSession(ctx context.Context, v Viewer, appID uint, spanID []byte) (ToolStep, error) {
+	db, scope, err := l.open(ctx, v)
+	if err != nil {
+		return ToolStep{}, err
+	}
+	span, err := models.GetAgentTraceSpan(db, scope, appID, spanID)
+	if err != nil {
+		return ToolStep{}, notFound(err)
+	}
+	switch span.Kind {
+	case "inferred_client_tool", string(agenttrace.KindToolCall), string(agenttrace.KindDatasourceCall):
+	default:
+		return ToolStep{}, BadRequest("The span is not a tool step")
+	}
+	step := ToolStep{ToolCallIDs: span.ToolCallIDs}
+	if len(step.ToolCallIDs) > 0 {
+		step.Session, err = askingSession(db, scope, span)
+	}
+	return step, err
+}
+
+// maxAttempts is how many usage records of a model call are looked at.
+const maxAttempts = 100
+
+// askingSession is the coding session of the model call that asked for a tool
+// step, nil when there is none. The call is the step's parent, or the one it was
+// caused by when its parent is another.
+func askingSession(db *gorm.DB, scope models.AgentTraceAppScope, step *models.AgentTraceSpan) (*models.SessionKey, error) {
+	var asked [][]byte
+	if len(step.ParentSpanID) > 0 {
+		asked = append(asked, step.ParentSpanID)
+	}
+	links, err := models.ListAgentTraceSpanLinks(db, step.AppID, [][]byte{step.SpanID}, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range links {
+		if l.LinkType == "caused_by" {
+			asked = append(asked, l.LinkedSpanID)
+		}
+	}
+	for _, id := range asked {
+		calls, err := models.SpanCalls(db, scope, step.AppID, id, maxAttempts)
+		if err != nil {
+			return nil, err
+		}
+		for i := len(calls) - 1; i >= 0; i-- { // the last attempt first
+			if calls[i].WorkUnitID == nil {
+				continue
+			}
+			var unit models.WorkUnit
+			err := db.First(&unit, *calls[i].WorkUnitID).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				continue // deleted just now
+			}
+			if err != nil {
+				return nil, err
+			}
+			return &models.SessionKey{AppID: unit.AppID, UserID: unit.UserID, SessionID: unit.ExternalKey}, nil
+		}
+	}
+	return nil, nil
 }
 
 func notFound(err error) error {

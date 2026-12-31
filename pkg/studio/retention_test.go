@@ -2,6 +2,8 @@ package studio
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
@@ -105,11 +107,27 @@ func TestStudioKeepsEverythingByDefault_Postgres(t *testing.T) {
 
 		days := 60
 		require.NoError(t, db.Create(&models.RetentionSetting{Dataset: models.RetentionProxyLogs, RetentionDays: &days}).Error)
-		passed(func(*Studio) {
+		opts.Config.Performance.RetentionDays = 45
+		admin := models.NewUser()
+		admin.Email, admin.Name, admin.IsAdmin, admin.EmailVerified = "retention@example.com", "Retention", true, true
+		require.NoError(t, admin.Create(db))
+		passed(func(s *Studio) {
 			assert.Eventually(t, func() bool {
 				var n int64
 				return db.Model(&models.ProxyLog{}).Where("time_stamp < ?", month).Count(&n).Error == nil && n == 1
 			}, 20*time.Second, 20*time.Millisecond, "Studio's own pass deletes nothing")
+			// The state is this replica's, or a former leader could overwrite the next
+			// one's. The API reads the minimum by Studio's configuration.
+			var status models.RetentionStatus
+			require.NoError(t, db.First(&status).Error)
+			assert.NotEmpty(t, status.Node)
+			assert.Equal(t, s.nodeID, status.Node)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/retention-settings", nil)
+			req.Header.Set("Authorization", "Bearer "+admin.APIKey)
+			w := httptest.NewRecorder()
+			s.HTTPHandler().ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"minimum_days":46`)
 		})
 		assert.Equal(t, map[string]int64{"llm_chat_records": 4, "proxy_logs": 1, "compliance_events": 4}, before(t, db, month))
 		assert.Zero(t, count(&models.UsageDailyState{}), "a day was sealed")

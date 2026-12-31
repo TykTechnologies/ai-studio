@@ -142,10 +142,29 @@ func TestPurge_Again_Postgres(t *testing.T) {
 		for range 3 {
 			storeEvent(t, db, logs, ago(50), ago(50))
 			require.Eventually(t, func() bool {
+				nextDay(s) // each time: the pass before can still be about to finish
 				var n int64
 				return db.Model(&models.ProxyLog{}).Count(&n).Error == nil && n == 0
 			}, 10*time.Second, 20*time.Millisecond)
 		}
+	})
+}
+
+// standby never leads.
+type standby struct{ alone }
+
+func (standby) IsLeader() bool { return false }
+
+// The loop also checks the clock while another replica leads.
+func TestStart_StandbyChecksClock_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _, _ := lookedLate(t, db, time.Hour)
+		defer s.Start(standby{}, (&auditTrail{}).service)()
+		assert.Eventually(t, func() bool {
+			s.watch.mu.Lock()
+			defer s.watch.mu.Unlock()
+			return s.watch.logged != ""
+		}, 10*time.Second, 10*time.Millisecond)
 	})
 }
 
@@ -193,6 +212,7 @@ func TestPurge_OlderReplica_Postgres(t *testing.T) {
 		old(t, db, ago(60), 1)
 		old(t, db, ago(50), 2)
 		storeEvent(t, db, logs, ago(50), ago(50))
+		nextDay(s)
 		untouched := func() {
 			t.Helper()
 			assert.EqualValues(t, 3, count(t, db, &models.LLMChatRecord{}))
@@ -433,6 +453,7 @@ func TestPurge_Audit_Postgres(t *testing.T) {
 		assert.Empty(t, trail.routes())
 
 		storeEvent(t, db, logs, ago(50), ago(50))
+		nextDay(s)
 		pass()
 		require.Len(t, trail.records, 1)
 		r := trail.records[0]
@@ -554,6 +575,27 @@ func TestPurge_Metrics(t *testing.T) {
 	pass()
 	pass()
 	assert.Equal(t, "5", metric(fmt.Sprintf(failures, wholePass)), "each failed pass")
+}
+
+// A doubt when Studio starts is logged at once, but is a failure only when it keeps
+// something from being deleted.
+func TestPurge_MetricsOfDoubtAtStart(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	h := metrics.Init()
+	s, _, _ := lookedLate(t, db, time.Hour)
+	failures := func(leads func() bool) bool {
+		s.runPass(context.Background(), leads, func() audit.Service { return nil })
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+		return regexp.MustCompile(`(?m)^aistudio_retention_failures_total\{dataset="all".*\} 1$`).MatchString(rec.Body.String())
+	}
+	assert.False(t, failures(always), "everything is kept")
+	assert.NotEmpty(t, s.watch.logged)
+	keep(db, logs, ptr(40))
+	assert.False(t, failures(never), "another replica leads")
+	for range 2 {
+		assert.True(t, failures(always), "once")
+	}
 }
 
 // rollups are the hours that the spend anomalies and the performance pages show.

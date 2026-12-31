@@ -5,12 +5,12 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
@@ -75,11 +75,23 @@ type sessionSpend struct {
 	// parent is the session that started this one, "" for none that is known.
 	// agentType is its own. Both are the first that it spent with.
 	parent, agentType string
+	// autonomy is how the agent said it runs with the session's latest request that
+	// says so. It is not stored: after a restart, the caps for a class count again for
+	// a session above another once it sends a request itself.
+	autonomy string
 
 	spent    float64 // of the sessions below it too, and pending included
 	pending  float64 // not stored yet
 	last     time.Time
 	storedAt time.Time // last, as it is stored
+}
+
+// runs takes how the agent says it runs, if it does: "unknown" says no more than
+// nothing.
+func (e *sessionSpend) runs(autonomy string) {
+	if agentident.KnownAutonomy(autonomy) {
+		e.autonomy = autonomy
+	}
 }
 
 // edgeSessionSpends is shared by the budget sync handler, the budget service
@@ -117,9 +129,9 @@ func (s *SessionSpends) chain(of budget.Session) []sessionKey {
 }
 
 // Reached reports whether the session or one above it has spent a cap of its own.
-// Each counts with its own agent type; the project is that of their App. All of them
-// are in use then.
-func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
+// Each counts with its own agent type and autonomy class; the project is that of
+// their App. All of them are in use then.
+func (s *SessionSpends) Reached(of budget.Session, caps budget.SessionCaps) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now, reached := s.now(), false
@@ -135,10 +147,12 @@ func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
 		types := []string{e.agentType}
 		if i == 0 {
 			types = append(types, of.AgentType)
+			e.runs(of.Autonomy)
 		}
+		of.Autonomy = e.autonomy
 		for _, of.AgentType = range types {
-			limit, ok := caps.lowest(of)
-			reached = reached || ok && e.spent >= limit
+			limit, ok := caps.Lowest(of)
+			reached = reached || ok && e.spent >= limit.Amount
 		}
 	}
 	return reached
@@ -164,6 +178,7 @@ func (s *SessionSpends) Record(of budget.Session, amount float64) {
 		}
 		if i == 0 {
 			e.agentType = cmp.Or(e.agentType, models.DiscoveredAgentTypeID(of.AgentType))
+			e.runs(of.Autonomy)
 			if len(chain) > 1 {
 				e.parent = cmp.Or(e.parent, chain[1].id)
 			}
@@ -306,38 +321,3 @@ func (s *SessionSpends) cleanup(run func(func(tx *gorm.DB) error) error) error {
 
 // errSessionCap names neither the session nor the amount.
 var errSessionCap = errors.New("budget exceeded: session spend cap exceeded")
-
-// sessionCapKey is the project or agent type a cap is for.
-type sessionCapKey struct{ scope, id string }
-
-// sessionCaps are the caps by what they are for.
-type sessionCaps map[sessionCapKey]float64
-
-func newSessionCaps(list []budget.SessionCapData) sessionCaps {
-	caps := make(sessionCaps, len(list))
-	for _, c := range list {
-		caps[sessionCapKey{c.Scope, c.ScopeID}] = c.Amount
-	}
-	return caps
-}
-
-// lowest returns the lower one of the caps of a session's project and agent
-// type.
-func (c sessionCaps) lowest(of budget.Session) (amount float64, ok bool) {
-	if len(c) == 0 {
-		return 0, false
-	}
-	add := func(scope, id string) {
-		if v, has := c[sessionCapKey{scope, id}]; has && (!ok || v < amount) {
-			amount, ok = v, true
-		}
-	}
-	if of.ProjectID != 0 {
-		add(models.SessionCapProject, strconv.FormatUint(uint64(of.ProjectID), 10))
-	}
-	if of.AgentType != "" {
-		// A client may declare acme-bot for the catalog's acme_bot.
-		add(models.SessionCapAgentType, models.DiscoveredAgentTypeID(of.AgentType))
-	}
-	return amount, ok
-}

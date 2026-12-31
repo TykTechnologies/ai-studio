@@ -2,6 +2,7 @@ package models_test
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -41,6 +42,31 @@ func tracedCall(t *testing.T, db *gorm.DB, app, user uint, session, parent strin
 	storeCalls(t, db, r)
 	require.NoError(t, db.Create(&models.ProxyLog{AppID: app, RequestID: request, TraceSpanID: span, TimeStamp: r.TimeStamp}).Error)
 	return r
+}
+
+// callWithOwnSpan is tracedCall after the proxy log of a traced call was
+// deleted: the span id is on the usage record alone.
+func callWithOwnSpan(t *testing.T, db *gorm.DB, app, user uint, session, parent string, second int, request, span string) *models.LLMChatRecord {
+	t.Helper()
+	if span == "" {
+		return tracedCall(t, db, app, user, session, parent, second, request, span)
+	}
+	r := sessionCall(app, user, session, parent, second)
+	r.RequestID, r.TraceSpanID = request, span
+	storeCalls(t, db, r)
+	return r
+}
+
+type callFunc = func(t *testing.T, db *gorm.DB, app, user uint, session, parent string, second int, request, span string) *models.LLMChatRecord
+
+// eachTracePath runs fn on each engine with calls that have their span id on
+// the proxy log, and with calls that have it themselves.
+func eachTracePath(t *testing.T, fn func(t *testing.T, db *gorm.DB, tracedCall callFunc)) {
+	for name, call := range map[string]callFunc{"proxy log": tracedCall, "own span": callWithOwnSpan} {
+		t.Run(name, func(t *testing.T) {
+			eachTraceDB(t, func(t *testing.T, db *gorm.DB) { fn(t, db, call) })
+		})
+	}
 }
 
 func traceSession(t *testing.T, db *gorm.DB, app uint, id string, second int) {
@@ -125,8 +151,113 @@ func TestCallTraces(t *testing.T) {
 	})
 }
 
-func TestSessionTraces(t *testing.T) {
+// The span id on the usage record counts before that of its proxy log, and
+// only within its App.
+func TestCallTraces_OwnSpan(t *testing.T) {
 	eachTraceDB(t, func(t *testing.T, db *gorm.DB) {
+		traceSession(t, db, 1, traceA, 0)
+		traceSession(t, db, 2, traceB, 0)
+		traceSpan(t, db, 1, traceA, spanHex(1), 0)
+		traceSpan(t, db, 2, traceB, spanHex(1), 0) // the same span id in another App
+		traceSpan(t, db, 2, traceB, spanHex(2), 0)
+		traceSpan(t, db, 1, traceA, spanHex(3), 0)
+
+		one := callWithOwnSpan(t, db, 1, 7, "s", "", 0, "same", spanHex(1))
+		two := callWithOwnSpan(t, db, 2, 7, "s", "", 0, "same", spanHex(1))
+		notMine := callWithOwnSpan(t, db, 1, 7, "s", "", 1, "not-mine", spanHex(2)) // only App 2 has it
+		malformed := callWithOwnSpan(t, db, 1, 7, "s", "", 2, "malformed", "zz")
+		// Its own id has no span; the log's, which has one, does not replace it.
+		both := callWithOwnSpan(t, db, 1, 7, "s", "", 3, "both", spanHex(8))
+		require.NoError(t, db.Create(&models.ProxyLog{AppID: 1, RequestID: "both", TraceSpanID: spanHex(3)}).Error)
+		// Traced, whatever its log says.
+		traced := callWithOwnSpan(t, db, 1, 7, "s", "", 4, "traced", spanHex(9))
+		require.NoError(t, db.Create(&models.ProxyLog{AppID: 1, RequestID: "traced"}).Error)
+
+		found := models.CallTrace{SessionID: traceA, SpanID: spanHex(1)}
+		assert.Equal(t, []models.CallTrace{found, {SessionID: traceB, SpanID: spanHex(1)}, {}, {}, {}, {}},
+			callTraces(t, db, everyApp, one, two, notMine, malformed, both, traced))
+		assert.Equal(t, []models.CallTrace{found, {}}, callTraces(t, db, onlyApps(1), one, two), "outside the scope")
+		assert.Equal(t, []models.CallTrace{{}}, callTraces(t, db, onlyApps(), one))
+	})
+}
+
+// Starting on a database from before the trace and call ids adds the columns,
+// also to partitions that exist, and leaves the rows as they were.
+func TestTraceIDColumnsUpgrade(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		start := func() {
+			require.NoError(t, models.InitModels(db))
+			require.NoError(t, db.AutoMigrate(append(models.AnalyticsModels(), models.AgentTraceModels()...)...))
+			require.NoError(t, models.EnsureConcurrentIndexes(t.Context(), db))
+		}
+		start()
+		traceSpan(t, db, 1, traceA, spanHex(1), 0)
+		require.NoError(t, db.Create(&models.LLMChatRecord{Name: "old", RequestID: "r", TimeStamp: time.Now()}).Error)
+		require.NoError(t, db.Create(&models.ProxyLog{ModelName: "old", RequestID: "r", TimeStamp: time.Now()}).Error)
+		decisionPartitions(t, db, e)
+		now := time.Now().UTC()
+		_, err := models.SaveToolDecisions(db, []*models.ToolDecision{decision("old", now)}, now)
+		require.NoError(t, err)
+
+		require.NoError(t, db.Exec("DROP INDEX IF EXISTS "+models.ChatRecordTraceSpanIndex).Error)
+		added := map[string]map[string]any{
+			"llm_chat_records":  {"trace_span_id": nil},
+			"proxy_logs":        {"trace_id": nil},
+			"tool_decisions":    {"tool_call_id": "", "turn_id": ""},
+			"agent_trace_spans": {"client_turn_id": nil},
+		}
+		row := func(table string) map[string]any {
+			got := map[string]any{}
+			require.NoError(t, db.Table(table).Take(&got).Error)
+			return got
+		}
+		before := map[string]map[string]any{}
+		for table, cols := range added {
+			for col := range cols {
+				require.NoError(t, db.Exec("ALTER TABLE "+table+" DROP COLUMN "+col).Error)
+			}
+			pgtest.FreshConnections(t, db)
+			before[table] = row(table)
+		}
+
+		start()
+		pgtest.FreshConnections(t, db)
+
+		for table, cols := range added {
+			after := row(table)
+			for col, want := range cols {
+				got, ok := after[col]
+				assert.True(t, ok, "%s.%s", table, col)
+				assert.Equal(t, want, got, "%s.%s", table, col)
+				delete(after, col)
+			}
+			assert.Equal(t, before[table], after, table)
+		}
+		d := decision("new", now)
+		d.ToolCallID, d.TurnID = "call_1", "turn_1"
+		_, err = models.SaveToolDecisions(db, []*models.ToolDecision{d}, now)
+		require.NoError(t, err)
+		var got models.ToolDecision
+		require.NoError(t, db.Where("decision_id = ?", "new").Take(&got).Error)
+		assert.Equal(t, [2]string{"call_1", "turn_1"}, [2]string{got.ToolCallID, got.TurnID})
+
+		ready, err := models.ConcurrentIndexReady(t.Context(), db, models.ChatRecordTraceSpanIndex)
+		require.NoError(t, err)
+		assert.True(t, ready)
+	})
+}
+
+// The client's turn id stays inside: a trace's JSON has none.
+func TestAgentTraceSpan_ClientTurnIDNotInJSON(t *testing.T) {
+	turn := "0192a4c8-7f00-7000-8000-0000000000ff"
+	out, err := json.Marshal(models.AgentTraceSpan{ClientTurnID: &turn})
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), turn)
+	assert.NotContains(t, string(out), "client_turn_id")
+}
+
+func TestSessionTraces(t *testing.T) {
+	eachTracePath(t, func(t *testing.T, db *gorm.DB, tracedCall callFunc) {
 		traceSession(t, db, 1, traceA, 0)
 		traceSession(t, db, 1, traceB, 50)
 		traceSession(t, db, 1, traceC, 90)
@@ -177,7 +308,7 @@ func TestSessionTraces(t *testing.T) {
 }
 
 func TestGetSessionTraceFacts(t *testing.T) {
-	eachTraceDB(t, func(t *testing.T, db *gorm.DB) {
+	eachTracePath(t, func(t *testing.T, db *gorm.DB, tracedCall callFunc) {
 		tracedCall(t, db, 1, 7, "s", "", 0, "r1", "")
 		last := tracedCall(t, db, 1, 7, "sub", "s", 5, "r2", spanHex(1))
 		f, err := models.GetSessionTraceFacts(db, sessionUnit(t, db, 1, 7, "s").ID)
@@ -193,7 +324,7 @@ func TestGetSessionTraceFacts(t *testing.T) {
 }
 
 func TestTraceCodingSessions(t *testing.T) {
-	eachTraceDB(t, func(t *testing.T, db *gorm.DB) {
+	eachTracePath(t, func(t *testing.T, db *gorm.DB, tracedCall callFunc) {
 		traceSession(t, db, 1, traceA, 0)
 		traceSession(t, db, 2, traceB, 0)
 		for i := 1; i <= 4; i++ {
@@ -252,7 +383,7 @@ func TestTraceCodingSessions(t *testing.T) {
 }
 
 func TestSpanCalls(t *testing.T) {
-	eachTraceDB(t, func(t *testing.T, db *gorm.DB) {
+	eachTracePath(t, func(t *testing.T, db *gorm.DB, tracedCall callFunc) {
 		span, err := hex.DecodeString(spanHex(1))
 		require.NoError(t, err)
 		for app, trace := range map[uint]string{1: traceA, 2: traceB} {
