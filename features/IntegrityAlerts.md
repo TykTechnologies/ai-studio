@@ -37,8 +37,10 @@ It runs on the [context ledger](ContextLedger.md): what the ledger doesn't recor
 ## When an alert opens
 
 - **Tool definition:** it has a flag, or the tool has another approved version and is watched. Every tool is, until an administrator stops watching it (`integrity_tool_watches`). Codex's `functions/exec` has more than one normal version: each opens an alert the first time, once another is approved.
-- **Instruction file:** it hides something, the session had another version of it, or `ledger_settings.require_approved_files` is on. A text that may be pasted (`confidence` low) counts only for what it hides (`seenFile.alarming`).
-- **A change in a session therefore opens an alert only where the place in the request is certain:** for Claude Code, files added after a tool result and its notice of a change on disk; for Codex, the files after a compaction. Claude Code's root `CLAUDE.md` is certain only in the first block of a request, so the copy after a resume or a compaction isn't, nor is Codex's on a resume. The edge compares with its own memory of the thread (`capture/state.go`).
+- **Instruction file:** it hides something, the session had another version of it, or `ledger_settings.require_approved_files` is on. A text that may be pasted (`confidence` low) needs no approval.
+- **A change in a session** has the flag `changed_in_session`, or `changed_maybe_pasted` (set by the hub, `models.FlagMaybePasted`) if the sighting has low confidence. An alert can have both: the change was sure later. It counts per sighting, not per version, as a pasted text can be a file elsewhere.
+- **What is sure** depends on the place in the request: Claude Code's first block, files after a tool result, its notice of a change on disk, and Codex's files before `<environment_context>`. Claude Code's re-read block on a resume and its start block after a compaction are not, nor is Codex's text on a resume: a pasted copy looks the same, or can. An automatic compaction is not recorded.
+- **A low-confidence text is a change** only of a file that the thread had for sure.
 - **A closed alert opens again** only for a file whose path hides something.
 
 ## Notifications

@@ -18,7 +18,7 @@ A coding agent does what its instructions say. Some of them come from others: an
 |---|---|---|
 | Hides text from a reader | Yes, at first sight | Yes, at first sight, also in the file's path |
 | Differs from the approved version | Yes | Only with the [setting below](#alert-for-every-file-that-is-not-approved) |
-| Changes during a session | No alert of its own | Only in [some cases](#changes-during-a-session) |
+| Changes during a session | No alert of its own | [Yes](#changes-during-a-session) |
 | New, and nobody approved it | No. It waits on the tab **Tool definitions** | Only with the setting below |
 
 **Hidden text** means characters that change the order in which text is shown, letters that are never shown, and several other invisible characters in a row. The usual ones in emoji and in scripts such as Arabic or Hindi don't count.
@@ -62,12 +62,25 @@ Some tools have a different description in each project. Select **Stop watching*
 
 ### Changes during a session
 
-**Most changes of an instruction file during a session open no alert.** If somebody edits the `CLAUDE.md` in the project's main folder while a session runs, you usually get none, also not when the session is resumed or compacted. AI Studio can't tell for certain that the text it gets then is the file. These changes do open one:
+An alert opens when a session gets another version of an instruction file than before.
 
-- **Claude Code:** a file that it adds while it works, such as the `CLAUDE.md` of a subfolder or a rules file, when it sends the file again with another text. Also when it reports that an instruction file of the session has changed on disk.
-- **Codex:** when it sends its files again after a compaction, and they have changed. When you resume a session, they open none.
+**Expect these alerts after harmless edits, too,** such as a `git pull` or a change of branch while a session is open. Each new version opens one alert in a namespace, however many sessions get it. If you know that a file is about to change, approve the new version first: once any session has had it, you find it on the tab **Instruction files**. An approved version opens no alert.
 
-A Microgateway compares only with what it remembers of a session. After a restart, on another replica, or when its memory for sessions is full, it doesn't notice a change.
+**The alert comes when the agent gets the new text,** not when somebody saves the file:
+
+| Files | When the agent gets the new text | What the alert says |
+|---|---|---|
+| **Claude Code,** loaded at the start, such as the `CLAUDE.md` in the project's main folder | When you resume the session, or after a compaction | Changed during a session, or pasted by the user |
+| **Claude Code,** loaded while it works, such as the `CLAUDE.md` of a subfolder or a rules file | When it loads the file again, or reports that it has changed on disk | Changed during a session |
+| **Codex** | When you resume the session | Changed during a session, or pasted by the user |
+| **Codex** | After a compaction | Changed during a session |
+
+**"Or pasted by the user"** means that the text looks as if the agent sent the file, but a copy that a user pastes would look the same. It has to be a copy with the text that the agent itself puts around the file. Notifications say it too, and webhooks have the flag `changed_maybe_pasted`. If a later call shows for certain that it was the file, the alert says only **Changed during a session**, and no second alert opens.
+
+**Limits:**
+
+- **A Microgateway compares with what it remembers of a session.** It forgets after a restart, on another replica, or when its memory for sessions is full. A change that comes with a compaction after that isn't noticed. When you resume a session, the agent sends the old and the new text together, so the change is still noticed.
+- **Automatic compaction has not been tested,** only one that a user starts.
 
 ### Alert for every file that is not approved
 
