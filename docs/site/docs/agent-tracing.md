@@ -295,7 +295,7 @@ AI Studio marks a name that was not verified: "(asserted by the agent)", "(decla
 - **The end user**, also when it is shown as a pseudonym. The session API and the JSON export say `declared` in `end_user_verification`. The exception is an end user who is also the `on_behalf_of` user: the name is shown once, with the mark of the `on_behalf_of` user, if it has one.
 - **Agent names** from the `X-Tyk-Agent-Name` or `X-Tyk-Agent-Path` header, from the [compatible header](#compatible-headers) `Helicone-Session-Path`, from baggage, or of a coding tool recognized by its request headers, unless its type was verified (see below). The mark is on the sessions list, the session's summary, the timeline, the sub-agents in the transcript and the Markdown export. The JSON export has `declared` on each agent.
 
-**Claude Code, Codex and OpenCode can be verified.** The session's summary and the timeline show "(verified)" when a sign-in token or a registered agent's credential established the [agent type](./coding-agents.md#which-agent-type-wins) on every call of the agent and its sub-agents. The first lane of the timeline can also hold calls that name no agent; it is marked verified only if those calls are too. While a page shows only part of a session, it says "(verified in the loaded steps)", and without any stored call "(verification not known)". The sessions list can't tell, so it says "(declared)": open the session to see. The Markdown export always says "(declared, not verified)".
+**Claude Code, Codex and OpenCode can be verified.** The session's summary and the timeline show "(verified)" when a sign-in token or a registered agent's credential established the [agent type](./coding-agents.md#which-agent-type-wins) on every model call of the agent and its sub-agents. This verifies the agent type of the credential, not which program made the call. The first lane of the timeline can also hold calls that name no agent; it is marked verified only if those calls are too. While a page shows only part of a session, it says "(verified in the loaded steps)", and without any stored call "(verification not known)". The sessions list can't tell, so it says "(declared)": open the session to see. The Markdown export always says "(declared, not verified)".
 
 A name the client declares never replaces the acting agent, which comes from the call's token or key, or from an auth plugin.
 
@@ -584,16 +584,16 @@ A turn is exported once, as a whole, when it has ended **and** has had no new ca
 - the session's next turn starts;
 - it has had no call for that same time.
 
-So expect a turn in your tracing backend a little over 5 minutes after its last call. In AI Studio you see its calls sooner. The wait is there because a turn can go on after the main answer: a Claude Code sub-agent in the background keeps making calls in the turn that started it.
+So a turn usually reaches your tracing backend a little over 5 minutes after its last call. It takes longer when the session's next turn ended it, because the wait then starts at that next turn. In AI Studio you see its calls sooner. The wait is there because a turn can go on after the main answer: a Claude Code sub-agent in the background keeps making calls in the turn that started it.
 
 ::: warning The export is not a complete audit record
 Calls that join a turn after it was exported are stored in AI Studio but not exported. The traces in AI Studio have these calls, but they aren't a complete audit record either: sampling, a full capture queue, retention and purges leave calls out.
 :::
 
-A call can join a turn that was already exported when it comes after a longer silence than the timeout, and the client names its turns (Claude Code's prompt ID, Codex's turn ID or a client trace). Examples are:
+A call can join a turn that was already exported when it finishes too late for the wait, and the client names its turns (Claude Code's prompt ID, Codex's turn ID or a client trace). Examples are:
 
 - a long tool run, or an agent that waits for a permission;
-- a background sub-agent that was silent for that long;
+- a background sub-agent that was silent for that long, or that makes a long call after a shorter pause;
 - Claude Code's `/compact`, long after the answer;
 - a client that uses a turn ID again.
 
@@ -602,7 +602,7 @@ With other clients, such a call starts a new turn, which is exported.
 **Changing the timeout.** A shorter one exports turns sooner, but more late calls are missing from the export. A longer one catches later calls, but every turn arrives later.
 
 - The setting also decides when AI Studio closes a turn that is still waiting, for example for a tool result. So it changes how such turns appear in AI Studio too.
-- Calls are assembled about 30 seconds after they arrive, and that comes out of the wait. With 5 minutes, a silence of up to about 4.5 minutes is covered. A value near 30 seconds covers almost nothing.
+- A call counts once it has finished and been assembled, about 30 seconds later (up to about 10 seconds more through a Microgateway). So with 5 minutes, the pause and the next call together can take about 4.5 minutes. A value near 30 seconds covers almost nothing.
 
 Two more limits:
 
