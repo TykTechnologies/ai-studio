@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 const (
@@ -24,6 +25,11 @@ const (
 	// only one at a time, and those that wait look again after some time.
 	postgresPause = 20 * time.Millisecond
 	sqlitePause   = 50 * time.Millisecond
+
+	// checkTime is how long checkDeleted may take, and checkUpTo how many records
+	// it counts.
+	checkTime = 30 * time.Second
+	checkUpTo = 1000
 )
 
 // errStopped is why a task stops with more to do: not a failure.
@@ -443,7 +449,7 @@ func (s *Service) purgeChatRecords(ctx context.Context, w *work) error {
 			stop = purge()
 		}
 	}
-	if stop == nil && len(failed) == 0 && (w.due || w.run.RowsRemoved > 0 || !s.keptCounted(models.RetentionChatRecords, cutoff)) {
+	if stop == nil && len(failed) == 0 && s.toCheck(w) {
 		stop = s.checkDeleted(ctx, cutoff, searched)
 	}
 	if stop == nil {
@@ -565,25 +571,81 @@ func (s *Service) sealedDays(ctx context.Context, cutoff time.Time) ([]time.Time
 }
 
 // checkDeleted fails when chat records that had to go are still there after a run
-// that got through all days. It finds them by their time, and not as the run did.
-// Late ones aren't in a summary, so they don't count, nor does a day that was
-// sealed too recently for the last search. searched is when that began, by the
-// clock that the deletion uses: the time of the count can be much later, as it can
-// wait for a lock or take long.
+// that got through all days. It reads chat records only of days of which
+// usage_daily_state says that some are left, and by their time, not as the run
+// found them. So a healthy run doesn't read again what it has deleted.
+//
+// Late records aren't in those numbers, and neither are records that were deleted
+// softly: the run deletes those too, but it isn't noticed here if they stay. A day
+// that was sealed too recently for the last search doesn't count. searched is when
+// that began, by the clock that the deletion uses: the time of the count can be
+// much later, as it can wait for a lock.
+//
+// A check that takes too long is given up until the cutoff changes.
 func (s *Service) checkDeleted(ctx context.Context, cutoff, searched time.Time) error {
+	limited, cancel := context.WithTimeout(ctx, s.checkFor)
+	defer cancel()
+	left, err := s.leftBehind(limited, cutoff, searched)
+	givenUp := err != nil && limited.Err() != nil && ctx.Err() == nil
+	switch {
+	case givenUp:
+		logger.Warnf("Retention: it wasn't checked whether all expired chat records were deleted, as that took longer than %s", s.checkFor)
+	case err != nil:
+		return err
+	case left >= checkUpTo:
+		return fmt.Errorf("expired chat records that were not deleted: at least %d", left)
+	case left > 0:
+		return fmt.Errorf("expired chat records that were not deleted: %d", left)
+	}
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	s.watch.checked = checked{cutoff: cutoff, givenUp: givenUp}
+	return nil
+}
+
+// leftBehind counts the records for checkDeleted, up to checkUpTo.
+func (s *Service) leftBehind(ctx context.Context, cutoff, searched time.Time) (left int64, err error) {
+	db := s.db.WithContext(ctx)
+	var days []models.UsageDailyState
+	if err := db.Where("day < ? AND records > purged", cutoff).Order("day").Find(&days).Error; err != nil || len(days) == 0 {
+		return 0, err
+	}
 	limits, err := s.Limits(ctx, models.RetentionChatRecords)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	db := s.db.WithContext(ctx)
-	var left int64
-	err = db.Raw(`SELECT COUNT(*) FROM llm_chat_records r JOIN usage_daily_state s ON s.through_id >= r.id AND s.day = `+stateDaySQL(db)+`
-		WHERE ? AND ? AND ?`, models.TimeRange(db, "r.time_stamp", time.Time{}, cutoff), inSummary(db, searched),
-		s.expired(db, models.RetentionChatRecords, cutoff, limits.Minimum)).Scan(&left).Error
-	if err == nil && left > 0 {
-		err = fmt.Errorf("%d expired chat records were not deleted", left)
+	before := clause.Expr{SQL: "?", Vars: []any{searched.UTC().Add(-reportTime)}}
+	for _, state := range days {
+		day := models.UTCDay(state.Day)
+		var n int64
+		err := db.Raw(`SELECT COUNT(*) FROM (SELECT 1 FROM llm_chat_records r JOIN usage_daily_state s ON s.day = ?
+			WHERE ? AND r.id <= s.through_id AND ? AND ? LIMIT ?) x`, day, models.TimeRange(db, "r.time_stamp", day, day.AddDate(0, 0, 1)),
+			inSummary(db, before), s.expired(db, models.RetentionChatRecords, cutoff, limits.Minimum), checkUpTo-left).Scan(&n).Error
+		if err != nil {
+			return left, err
+		}
+		if left += n; left >= checkUpTo {
+			break
+		}
 	}
-	return err
+	return left, nil
+}
+
+// checked is the last check that didn't fail.
+type checked struct {
+	cutoff  time.Time
+	givenUp bool
+}
+
+// toCheck says whether a run that got through all its work is checked: once for
+// each cutoff, and after each that did something, unless a check was given up.
+func (s *Service) toCheck(w *work) bool {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	if !s.watch.checked.cutoff.Equal(w.run.Cutoff) {
+		return true
+	}
+	return !s.watch.checked.givenUp && (w.due || w.run.RowsRemoved > 0)
 }
 
 // purgeLate adds the late chat records to the summaries.
@@ -618,19 +680,15 @@ func (s *Service) finished(dataset models.RetentionDataset, cutoff time.Time) bo
 	return s.watch.finished[dataset].Equal(cutoff)
 }
 
-// keptCounted says whether countKept has counted for this cutoff.
-func (s *Service) keptCounted(dataset models.RetentionDataset, cutoff time.Time) bool {
-	s.watch.mu.Lock()
-	defer s.watch.mu.Unlock()
-	return s.watch.keptAt[dataset].Equal(cutoff)
-}
-
 // countKept counts the records that are never deleted, because they have no time,
 // or, before cutoff, no usable time at which they were stored. It logs the number
 // when it changes. It counts once for each cutoff, so once a day: that reads all
 // that is kept, and with old statistics Postgres can read the whole table.
 func (s *Service) countKept(ctx context.Context, dataset models.RetentionDataset, cutoff time.Time) error {
-	if s.keptCounted(dataset, cutoff) {
+	s.watch.mu.Lock()
+	counted := s.watch.keptAt[dataset].Equal(cutoff)
+	s.watch.mu.Unlock()
+	if counted {
 		return nil
 	}
 	db := s.db.WithContext(ctx)

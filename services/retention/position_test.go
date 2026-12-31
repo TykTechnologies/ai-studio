@@ -495,6 +495,9 @@ func TestPurge_EmptyBatchIsNotTheEnd_Postgres(t *testing.T) {
 			other := db.Begin()
 			defer other.Rollback()
 			require.NoError(t, other.Exec("DELETE FROM "+string(dataset)+" WHERE id IN (SELECT id FROM "+string(dataset)+" ORDER BY time_stamp, id LIMIT ?)", deleteBatch).Error)
+			if dataset == chats {
+				require.NoError(t, other.Exec("UPDATE usage_daily_state SET purged = purged + ?", deleteBatch).Error)
+			}
 			done := make(chan []Run, 1)
 			go func() {
 				runs, _ := s.Purge(context.Background(), always)

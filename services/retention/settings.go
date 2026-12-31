@@ -41,6 +41,7 @@ type Service struct {
 	// except in tests.
 	lateAfter time.Duration
 	every     time.Duration // purgeInterval, except in tests
+	checkFor  time.Duration // checkTime, except in tests
 	node      string        // SetNode
 	// previewTime is how long Preview searches: previewTime, except in tests.
 	previewTime  time.Duration
@@ -51,7 +52,7 @@ type Service struct {
 // the one that purges before this process stores any chat record, proxy log or
 // compliance event (lookForNewest).
 func New(db *gorm.DB, conf config.PerformanceConfig) *Service {
-	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock()), lateAfter: reportTime, every: purgeInterval, previewTime: previewTime, previewCount: previewCount}
+	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock()), lateAfter: reportTime, every: purgeInterval, checkFor: checkTime, previewTime: previewTime, previewCount: previewCount}
 	s.now = func() time.Time { return s.clock().wall }
 	return s
 }
