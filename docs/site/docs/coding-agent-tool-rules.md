@@ -94,7 +94,7 @@ The [decision log](#the-decision-log) shows [the reason](./coding-agent-tool-rul
 
 Such a rule also stays in force while the machine has no valid copy of the rules, and it blocks every tool call if the hook itself is broken, for example because `tyk-ai` is missing. This takes effect once the [new files are installed](./coding-agent-tool-rules-machines.md#when-you-need-new-files).
 
-**Such a rule also blocks calls that have nothing to do with it.** A rule about `terraform` also blocks a Python command, because the check can't see what the code does. In one sample of 6,074 commands that agents ran while working on a repository, a rule for a program that none of them used would have blocked 37%. That was one repository, on Linux, with many scripted commands, so your share will differ. On Windows it can be higher. The most common reasons were code for an interpreter in the command, variables, and `docker run` or `docker exec`.
+**Such a rule also blocks calls that have nothing to do with it.** A rule about `terraform` also blocks a Python command, because the check can't see what the code does. It blocks many ordinary commands too, such as those that run code for an interpreter, use variables, or start something with `docker run` or `docker exec`. So try the rule as **Log only** first, and filter **Check** by **Not fully checked** in the [decision log](#the-decision-log) to see how many calls it would block.
 
 A `read:` rule with this setting also blocks every search in a folder with the agent's own search tool, because the call doesn't say which files it reads. On Windows, it can block every call in a folder on a [network share](./coding-agent-tool-rules-machines.md#windows).
 
