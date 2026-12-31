@@ -35,7 +35,16 @@ func rules(t testing.TB, lines ...string) *Set {
 	return s
 }
 
-func shell(command string) Call { return Call{Kind: permission.Shell, Command: command} }
+// assertGap checks that no rule decided, since a program can run what is not
+// known. TestGapReasons has the reasons.
+func assertGap(t testing.TB, d Decision, command string) {
+	t.Helper()
+	if d.Outcome != "" || d.Gap != NotUnderstood && d.Gap != RunsCode {
+		t.Errorf("%q: %+v", command, d)
+	}
+}
+
+func shell(command string) Call { return Call{Kind: permission.Shell, Command: command, Shell: POSIX} }
 
 func TestEvaluate_Precedence(t *testing.T) {
 	const allow, ask, deny = "allow shell:git *", "ask shell:git push*", "deny shell:*--force*"
@@ -162,7 +171,6 @@ func TestEvaluate_Shell(t *testing.T) {
 		{rm, "echo $[1<<2]\nrm x\n2]", Deny},
 		{rm, "a[1<<2]=x\nrm x\n2]=x", Deny},
 		{rm, "cat <<EOF\nrm x", Deny},
-		{rm, "((cat <<EOF\nrm x\nEOF\n) )", ""},
 		{rm, "echo $((rm x) )", Deny},
 		{rm, `$"rm" x`, Deny},
 		{rm, "echo $$[; rm x", Deny},
@@ -253,6 +261,7 @@ func TestEvaluate_Shell(t *testing.T) {
 		{"deny shell:deploy.sh*", "bash -s deploy.sh <<< ls", ""},
 		// What cannot be parsed: the parts that were found, and the raw text.
 		{rm, "x ) ; rm -rf /", Deny},
+		{rm, "((cat <<EOF\nrm x\nEOF\n) )", Deny},
 		{rm, "rm 'x", Deny},
 		{"deny shell:*rm -rf*", "echo 'a; rm -rf /", Deny},
 		{"ask shell:*rm -rf*", "echo $(rm -rf /", Ask},
@@ -274,8 +283,11 @@ func TestEvaluate_NullDevice(t *testing.T) {
 			assert.Equal(t, Decision{}, rules(t, "deny shell:other *").Evaluate(call), "%s on %s", command, os)
 		}
 	}
-	for os, gap := range map[string]string{"linux": "", "windows": NotEvaluable} {
+	for os, gap := range map[string]string{"linux": "", "windows": NotUnderstood} {
 		assert.Equal(t, Decision{Gap: gap}, rules(t, "deny shell:other *").Evaluate(Call{Kind: permission.Shell, Command: "ls; >/dev/null", OS: os}), os)
+		for _, command := range []string{"ls; >/dev/null", ">/dev/null"} {
+			assert.Equal(t, Decision{Gap: gap}, rules(t, "deny shell:other *").Evaluate(Call{Kind: permission.Shell, Command: command, OS: os, Shell: PowerShell}), "%q in PowerShell on %s", command, os)
+		}
 	}
 }
 
@@ -332,10 +344,9 @@ func TestEvaluate_ShellAllow(t *testing.T) {
 
 // What is not understood is a gap, unless a rule matches anyway.
 func TestEvaluate_ShellGap(t *testing.T) {
-	gap := Decision{Gap: NotEvaluable}
 	s := rules(t, "ask shell:rm *", "allow shell:echo *")
 	for _, command := range []string{"$x y", "`a` b", "echo ${x:-y}", "echo $'\\x41'", "x=(a)", "((x=1))", "echo 'a", "echo )", "cat <<EOF\nx", "echo 'rm x' | sh", "bash -s"} {
-		assert.Equal(t, gap, s.Evaluate(shell(command)), "%q", command)
+		assertGap(t, s.Evaluate(shell(command)), command)
 	}
 	for _, command := range []string{"ls", "ls $x", `ls "$x" $(pwd) > y`, "cat <<EOF\nx\nEOF", `ls "${x:-y}"`, "for i in a; do ls; done"} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
@@ -347,7 +358,6 @@ func TestEvaluate_ShellGap(t *testing.T) {
 // An argument that the line does not say is a gap for the rules that it could
 // make match, and only for them.
 func TestEvaluate_ShellUnknownArguments(t *testing.T) {
-	gap := Decision{Gap: NotEvaluable}
 	s := rules(t, "deny shell:git push *--force*", "deny shell:rm *", "allow shell:git *")
 	for _, command := range []string{
 		"F=--force; git push $F", "git push ${F}", `git push "$F"`, "git push --f$F", "git push $(x)", "git push `x`", "git push {--fo,x}rce", "git push *", "git push --forc?", "git push --forc[e]",
@@ -362,21 +372,21 @@ func TestEvaluate_ShellUnknownArguments(t *testing.T) {
 		"echo x | sh $F", "bash $F -c 'ls x'", "echo x | bash -e $(true)", "sh $F x",
 		"source $F", ". $F a", ". ./a.s?", "source $F ./a", "mapfile $F ls a", "readarray $F a", "alias $F", "trap $F", "cmd $F /c ls", "pwsh $F -Command ls",
 		"source <(ls)", "<(ls)", "echo x | . /./dev/stdin", "echo x | . ../dev/fd/0", "echo x | pwsh -Command -", "pwsh -c", "fish -C 'cd x; ls' a", "bash --rcfile <(ls) -i", "bash --rcfile $F -c ls",
-		"find . $F", "find $F -name x", "echo x | xargs find .",
-		strings.Repeat("env ", 100) + "ls",
+		"find . $F", "find $F -name x", "echo x | xargs find .", "i=1; a[$i]+=2",
 	} {
-		assert.Equal(t, gap, s.Evaluate(shell(command)), "%q", command)
+		assertGap(t, s.Evaluate(shell(command)), command)
 	}
+	assert.Equal(t, WorkLimit, s.Evaluate(shell(strings.Repeat("env ", 100)+"ls")).Gap)
 	script := rules(t, "deny shell:deploy.sh *--force*")
 	windows := shell("echo a # & git push --force")
-	windows.OS = "windows"
+	windows.OS, windows.Shell = "windows", ""
 	assert.Equal(t, Deny, s.Evaluate(windows).Outcome, "a # is text in cmd.exe")
 	for _, command := range []string{"bash deploy.sh $F", ". deploy.sh $F", "echo --force | xargs sh ./deploy.sh"} {
-		assert.Equal(t, gap, script.Evaluate(shell(command)), "%q", command)
+		assertGap(t, script.Evaluate(shell(command)), command)
 	}
 	for _, command := range []string{
 		"echo $F", `npm test -- "$x" *.go`, "awk '{print $1}' f", `git commit -m "$(cat <<'E'` + "\nx\nE\n" + `)"`, "git push 'a*b' \"c*\" \\* a{b}c 'x$y' z$",
-		"D=$(date)", "a[1]=2", "a[$i]+=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". dev/env.sh", "diff <(ls a) <(ls b)", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
+		"D=$(date)", "a[1]=2", "find . -name '*.go' -exec grep x {} +", "ls | xargs wc -l", "sudo ls $x", ". ./activate", ". dev/env.sh", "diff <(ls a) <(ls b)", ". ./activate $x", "bash ./run.sh $x", "if [ -f x ]; then ls; fi",
 	} {
 		assert.Equal(t, Decision{}, s.Evaluate(shell(command)), "%q", command)
 	}
@@ -396,7 +406,7 @@ func TestEvaluate_WindowsShell(t *testing.T) {
 	c := shell(`npm test "a\"; rm x; #"`)
 	s := rules(t, "deny shell:rm *", "allow shell:npm test*")
 	assert.Equal(t, Decision{}, s.Evaluate(c))
-	c.OS = "windows"
+	c.OS, c.Shell = "windows", ""
 	assert.Equal(t, Deny, s.Evaluate(c).Outcome)
 	assert.Empty(t, rules(t, "allow shell:npm test*").Evaluate(c).Outcome)
 	c.Command = "npm test\rrm x"
@@ -406,7 +416,7 @@ func TestEvaluate_WindowsShell(t *testing.T) {
 	for _, command := range []string{"npm test 'a & rm x'", "npm test %x%", "npm test ^a", "npm test @x"} {
 		c.Command = command
 		assert.Empty(t, rules(t, "allow shell:npm test*").Evaluate(c).Outcome, command)
-		assert.Equal(t, Decision{Gap: NotEvaluable}, rules(t, "deny shell:x", "allow shell:npm test*").Evaluate(c), command)
+		assert.Equal(t, Decision{Gap: NotUnderstood}, rules(t, "deny shell:x", "allow shell:npm test*").Evaluate(c), command)
 	}
 	c.Command = "npm test 'a & rm x'"
 	assert.Equal(t, Deny, s.Evaluate(c).Outcome)
@@ -422,12 +432,12 @@ func TestEvaluate_WindowsShell(t *testing.T) {
 func TestEvaluate_WindowsQuotedLines(t *testing.T) {
 	set := rules(t, "allow shell:npm test*", "deny shell:git push *")
 	for command, want := range map[string]Decision{
-		"npm test \"a\nb c\"":        {Gap: NotEvaluable},
+		"npm test \"a\nb c\"":        {Gap: NotUnderstood},
 		"npm test \"a\ngit push x\"": {Outcome: Deny, RuleID: "1"},
 		"npm test \"a\"\nnpm test b": {Outcome: Allow, RuleID: "0"},
 	} {
 		c := shell(command)
-		c.OS = "windows"
+		c.OS, c.Shell = "windows", ""
 		assert.Equal(t, want, set.Evaluate(c), "%q", command)
 	}
 }
@@ -462,8 +472,9 @@ func TestEvaluate_Nesting(t *testing.T) {
 		start := time.Now()
 		assert.Empty(t, many.Evaluate(shell(line)).Outcome, name)
 		// It takes under a second, and much longer with the race detector. A shape
-		// whose time grows with the square of its length took 12 s and more.
-		assert.Less(t, time.Since(start), 10*time.Second, name)
+		// whose time grows with the square of its length took 12 s and more, about 28
+		// times the counted work.
+		assertBounded(t, time.Since(start), name)
 		assert.Empty(t, rules(t, "allow shell:*").Evaluate(shell(line)).Outcome, name)
 		assert.Equal(t, Deny, rules(t, "deny shell:*x*", "deny shell:echo*", "deny shell:(*").Evaluate(shell(line)).Outcome, name)
 	}
@@ -509,8 +520,8 @@ func TestEvaluate_Work(t *testing.T) {
 	} {
 		tc.call.Kind = permission.Kind(tc.kind)
 		set, start := full(tc.kind, tc.pattern), time.Now()
-		assert.Equal(t, Decision{Gap: NotEvaluable}, set.Evaluate(tc.call), "%.20s", tc.pattern)
-		assert.Less(t, time.Since(start), 10*time.Second, "%.20s", tc.pattern)
+		assert.Equal(t, Decision{Gap: WorkLimit}, set.Evaluate(tc.call), "%.20s", tc.pattern)
+		assertBounded(t, time.Since(start), tc.pattern[:min(20, len(tc.pattern))])
 	}
 	// A rule that comes first, or for the whole line, still counts.
 	set := full("shell", "*x*#")
@@ -552,22 +563,22 @@ func TestEvaluate_LargeScript(t *testing.T) {
 // Of a line over the limit, only the text as a whole counts.
 func TestEvaluate_LongLine(t *testing.T) {
 	line := "cat <<E\n" + strings.Repeat("some text\n", 1<<17) + "E\ngit push --force"
-	assert.Equal(t, Decision{Gap: NotEvaluable}, rules(t, "allow shell:*", "deny shell:rm *").Evaluate(shell(line)))
+	assert.Equal(t, Decision{Gap: WorkLimit}, rules(t, "allow shell:*", "deny shell:rm *").Evaluate(shell(line)))
 	assert.Empty(t, rules(t, "allow shell:*").Evaluate(shell(line)).Outcome)
 	assert.Equal(t, Deny, rules(t, "allow shell:*", "deny shell:*git push*--force*").Evaluate(shell(line)).Outcome)
 	assert.Equal(t, Ask, rules(t, "allow shell:*", "ask shell:cat *").Evaluate(shell(line)).Outcome)
 
 	many := manyRules(t)
 	start := time.Now()
-	assert.Equal(t, Decision{Gap: NotEvaluable}, many.Evaluate(shell(line)))
-	assert.Less(t, time.Since(start), 10*time.Second)
+	assert.Equal(t, Decision{Gap: WorkLimit}, many.Evaluate(shell(line)))
+	assertBounded(t, time.Since(start), "a script")
 }
 
 // An ask does not hide that a deny could not be decided.
 func TestEvaluate_AskWithGap(t *testing.T) {
 	d := rules(t, "ask shell:git push*", "deny shell:git push *--force*").Evaluate(shell("git push $x"))
 	assert.Equal(t, Ask, d.Outcome)
-	assert.Equal(t, NotEvaluable, d.Gap)
+	assert.Equal(t, NotUnderstood, d.Gap)
 	d = rules(t, "ask shell:git push --force*", "ask shell:git push*").Evaluate(shell("git push $x"))
 	assert.Equal(t, Ask, d.Outcome)
 	assert.Empty(t, d.Gap, "every deny was decided")
@@ -714,6 +725,29 @@ func TestEvaluate_UNC(t *testing.T) {
 	assert.Equal(t, gap, rules(t, "deny read:src/**").Evaluate(c))
 }
 
+// A path is compared as what it leads to.
+func TestEvaluate_PathLeadsUp(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, path, os string
+		want              Outcome
+	}{
+		{"**/scripts/**", "scripts/a", "linux", Allow},
+		{"**/scripts/**", "scripts/a/../b", "linux", Allow},
+		{"**/scripts/**", "a/../scripts/b", "linux", Allow},
+		{"**/scripts/**", "scripts/../x", "linux", ""},
+		{"*/scripts/*", "a/scripts/../x", "linux", ""},
+		{"**/scripts/**", `scripts\a`, "windows", Allow},
+		{"**/scripts/**", `scripts\..\x`, "windows", ""},
+		{"**/scripts/**", `scripts/..\x`, "windows", ""},
+		{"**/scripts/**", `scripts\.. \x`, "windows", ""},
+	} {
+		for _, kind := range []permission.Kind{permission.Read, permission.Write} {
+			got := rules(t, fmt.Sprintf("allow %s:%s", kind, tc.pattern)).Evaluate(Call{Kind: kind, Path: tc.path, Cwd: map[string]string{"linux": "/w", "windows": `C:\w`}[tc.os], OS: tc.os})
+			assert.Equal(t, tc.want, got.Outcome, "%s %s on %s: %+v", kind, tc.pattern, tc.path, got)
+		}
+	}
+}
+
 // Replay has no working directory, home or link target.
 func TestEvaluate_NotEvaluable(t *testing.T) {
 	for _, tc := range []struct {
@@ -755,6 +789,15 @@ func TestEvaluate_NotEvaluable(t *testing.T) {
 		{[]string{"allow read:a/**"}, Call{Path: `C:a\x`, OS: "windows"}, Decision{}},
 		{[]string{"deny read:a/**"}, Call{Path: `C:a\x`, Cwd: `C:\w`, OS: "windows"}, Decision{Outcome: Deny, RuleID: "0"}},
 		{[]string{"deny read:C:/a/**"}, Call{Path: `\a\x`, OS: "windows"}, Decision{Gap: NotEvaluable}},
+		// After a drive, ~ is a name in the current directory.
+		{[]string{"allow read:~/**"}, Call{Path: `C:~\x`, Cwd: `C:\w`, Home: `C:\h`, OS: "windows"}, Decision{}},
+		{[]string{"deny read:~/**"}, Call{Path: `C:~\x`, Cwd: `C:\w`, Home: `C:\h`, OS: "windows"}, Decision{}},
+		{[]string{"allow read:C:/w/**"}, Call{Path: `C:~\x`, Cwd: `C:\w`, Home: `C:\h`, OS: "windows"}, Decision{Outcome: Allow, RuleID: "0"}},
+		{[]string{"deny read:C:/w/**"}, Call{Path: `C:~`, Cwd: `C:\w`, Home: `C:\h`, OS: "windows"}, Decision{Outcome: Deny, RuleID: "0"}},
+		{[]string{"allow read:~/**"}, Call{Path: `D:~\x`, Cwd: `C:\w`, Home: `D:\h`, OS: "windows"}, Decision{}},
+		{[]string{"deny read:D:/w/**"}, Call{Path: `D:~\x`, Cwd: `C:\w`, Home: `D:\h`, OS: "windows"}, Decision{Gap: NotEvaluable}},
+		{[]string{"allow read:~/**"}, Call{Path: `\\?\C:~\x`, Cwd: `C:\w`, Home: `C:\h`, OS: "windows"}, Decision{}},
+		{[]string{"deny read:~/**"}, Call{Path: `~\x`, Cwd: `C:\w`, Home: `C:\h`, OS: "windows"}, Decision{Outcome: Deny, RuleID: "0"}},
 		{[]string{"deny read:~/a/**"}, Call{Path: `\h\a\x`, Home: `C:\h`, OS: "windows"}, Decision{Gap: NotEvaluable}},
 		{[]string{"deny read:/a/**"}, Call{Path: `\a\x`, OS: "windows"}, Decision{Outcome: Deny, RuleID: "0"}},
 	} {
@@ -806,9 +849,11 @@ func FuzzEvaluate(f *testing.F) {
 		for _, os := range []string{"linux", "darwin", "windows"} {
 			for _, cwd := range []string{"", "/w", `C:\w`} {
 				c := Call{Kind: permission.Kind(kind), Command: a, Path: a, ResolvedPath: b, Server: a, Tool: b, Cwd: cwd, Home: cwd, OS: os}
-				x, y := before.Evaluate(c), after.Evaluate(c)
-				if permissive[y.Outcome] > permissive[x.Outcome] {
-					t.Fatalf("%+v: a deny rule for %q turned %q into %q", c, deny, x.Outcome, y.Outcome)
+				for _, c.Shell = range []Shell{"", POSIX, PowerShell} {
+					x, y := before.Evaluate(c), after.Evaluate(c)
+					if permissive[y.Outcome] > permissive[x.Outcome] {
+						t.Fatalf("%+v: a deny rule for %q turned %q into %q", c, deny, x.Outcome, y.Outcome)
+					}
 				}
 			}
 		}

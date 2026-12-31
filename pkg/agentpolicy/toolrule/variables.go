@@ -22,6 +22,15 @@ var (
 	defaults = regexp.MustCompile(`\$\{((?:\([^)]*\))?!?[A-Za-z0-9_]+)(?:\[[^}=]*\])?:{0,2}=`)
 )
 
+// idle are values with which a pager or an editor does nothing of its own, and
+// Go reads no other file.
+var idle = regexp.MustCompile(`^(?:(?:PAGER|GIT_PAGER|GH_PAGER|AWS_PAGER|MANPAGER)=(?:cat)?|(?:EDITOR|VISUAL|GIT_EDITOR|GIT_SEQUENCE_EDITOR|KUBE_EDITOR)=(?:true|:)|GOWORK=(?:off)?)$`)
+
+// setsHarmlessVariable reports whether A=b can be set for a program.
+func setsHarmlessVariable(w word) bool {
+	return harmlessVariable(w.variable()) || !w.expands && idle.MatchString(w.text)
+}
+
 func harmlessVariable(name string) bool {
 	return identifier.MatchString(name) && (has(harmlessNames, name) || harmlessEnding.MatchString(name) && !programNames.MatchString(name))
 }
@@ -29,13 +38,19 @@ func harmlessVariable(name string) bool {
 // variable is the name in A=b, A+=b and A[1]=b.
 func (w word) variable() string {
 	name, _, _ := strings.Cut(w.text, "=")
-	name, _, _ = strings.Cut(name, "[")
+	name, _, part := strings.Cut(name, "[")
+	if part && has(zshTables, name) {
+		return "" // it can define a command
+	}
 	return strings.TrimSuffix(name, "+")
 }
 
 func shellVariable(name string) bool {
 	return identifier.MatchString(name) && (!programNames.MatchString(name) || has(harmlessNames, name))
 }
+
+// zshTables are the arrays through which zsh sets functions, aliases and options.
+const zshTables = "functions dis_functions aliases dis_aliases galiases dis_galiases saliases dis_saliases builtins dis_builtins commands options modules widgets keymaps nameddirs"
 
 const (
 	// makeNames are the ones that the rules of make itself run.
@@ -107,6 +122,9 @@ func (a arguments) operands(args []word) (rest []word, known bool) {
 		if w.text == "--" {
 			return args[i+1:], true
 		}
+		if has(a.flags, w.text) {
+			continue
+		}
 		_, _, next, known := a.option(w)
 		if !known {
 			return nil, false
@@ -120,15 +138,18 @@ func (a arguments) operands(args []word) (rest []word, known bool) {
 
 // setsHarmless reports whether the variables that a builtin of a shell sets, or
 // the options, start no program.
-func setsHarmless(name string, args []word, windows bool) bool {
+func setsHarmless(name string, args []word, foreign bool) bool {
 	a, ok := builtins[name]
 	if !ok {
-		return !windows || !has(renames, name) && (has(readsDrives, name) || !slices.ContainsFunc(args, func(w word) bool { return drive.MatchString(w.text) }))
+		return !foreign || !has(renames, name) && (has(readsDrives, name) || !slices.ContainsFunc(args, func(w word) bool { return drive.MatchString(w.text) }))
 	}
 	all := func(words []word, harmless func(string) bool) bool {
 		return !slices.ContainsFunc(words, func(w word) bool { return w.anyOption() || w.braces || !harmless(w.variable()) })
 	}
-	if name == "set" && (!windows || len(args) > 0 && strings.HasPrefix(args[0].text, "-")) {
+	exported := func(words []word) bool {
+		return !slices.ContainsFunc(words, func(w word) bool { return w.anyOption() || w.braces || !setsHarmlessVariable(w) })
+	}
+	if name == "set" && (!foreign || len(args) > 0 && strings.HasPrefix(args[0].text, "-")) {
 		return setsOptions(args)
 	}
 	if name == "printf" && len(args) > 0 && strings.HasPrefix(args[0].text, "-v") {
@@ -144,7 +165,7 @@ func setsHarmless(name string, args []word, windows bool) bool {
 	}
 	switch name {
 	case "export":
-		return all(rest, harmlessVariable)
+		return exported(rest)
 	case "setx":
 		return all(rest[:min(1, len(rest))], harmlessVariable)
 	case "set": // in cmd.exe
@@ -161,7 +182,7 @@ func setsHarmless(name string, args []word, windows bool) bool {
 		})
 	case "declare", "typeset", "readonly", "local":
 		if slices.ContainsFunc(args[:len(args)-len(rest)], func(w word) bool { return strings.Contains(w.text, "x") }) {
-			return all(rest, harmlessVariable)
+			return exported(rest)
 		}
 	}
 	return all(rest, shellVariable)
