@@ -4,7 +4,7 @@ A coding agent that isn't pointed at AI Studio doesn't show up in its analytics.
 
 This is an Enterprise feature.
 
-> **AI Studio stores the figures, but doesn't show them yet.** No page lists them and the API doesn't return them. The page **Vendor usage** shows only the connectors, how far each has imported and why one failed.
+**What the figures are for:** [Developer Costs](./coding-agent-developer-costs.md) shows them for each person and team, beside the calls through your gateways. The page **Vendor usage** shows only the connectors, how far each has imported and why one failed.
 
 > **It is the vendor's report, not a measurement.** AI Studio can't check it, and each vendor leaves something out. See [What each vendor reports](#what-each-vendor-reports).
 
@@ -125,6 +125,7 @@ In the Community Edition, these routes answer 402. Changes to connectors are in 
 
 ## See also
 
+- [Developer Costs](./coding-agent-developer-costs.md): what coding agents cost per person and team
 - [Coding Agents](./coding-agents.md): what AI Studio knows from the calls through the gateway
 - [Cost by Repository](./coding-agent-repository-cost.md)
 - [Secrets](./secrets.md)

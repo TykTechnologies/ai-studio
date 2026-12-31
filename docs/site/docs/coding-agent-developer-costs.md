@@ -1,0 +1,135 @@
+# Developer Costs (Enterprise)
+
+**Coding agents > Developer costs** shows what coding agents cost for each person and team. It puts two things side by side: the calls that went through your gateways, and what the vendors report and bill beside that, such as seats.
+
+> **The vendors' costs count against no budget,** and they appear in no other report or [spend anomaly](./spend-anomalies.md). Amounts in different currencies are never converted or added: you see one amount for each currency.
+
+## What you need
+
+- **To read the page:** the permissions `vendor-usage` read and `analytics` read. Of the built-in roles, Owner, Administrator and Auditor have both.
+- **For the vendors' costs:** a [connector](./coding-agent-vendor-usage.md) for each vendor. Without one, the page shows only the calls through gateways.
+- **For seats:** a [price that you enter](#enter-seat-prices), or for GitHub Copilot [a setting of its connector](#github-copilot).
+
+## Read the page
+
+Choose up to 400 days. The tab **Developers** lists people, **Teams** adds them up, and **Without a Studio user** has the rest. Select a team to see its developers.
+
+| Column | What it contains | In the total |
+|---|---|---|
+| Through gateways | Calls of coding agents through your gateways, at the [model prices](./model-prices.md) in AI Studio | Yes |
+| Seats and vendor plans | Seats, and use that a vendor bills beyond them | Yes |
+| Total | Both together | |
+| Vendor API keys (not in total) | What Anthropic and OpenAI report for use with their API keys | **No** |
+| Credits used | A quantity in the vendor's own unit, not money | **No** |
+
+**Why the vendors' API costs aren't in the total:** your gateway calls Anthropic and OpenAI with an API key too. The vendor's report can contain those calls, and they would count twice.
+
+**Which team a person counts for:** the team that pays for them [now](./team-budgets.md), also for days before they joined it.
+
+### See what makes up a person's costs
+
+Select a person to see every day that was counted and imported: the source, what it is for, the amount, whether it is in the total, and requests and tokens where the vendor reports them. **Calculated** means that the amount is this person's part of what the vendor bills for everyone.
+
+### Without a Studio user
+
+A vendor's user belongs to the AI Studio user with the same email address. The tab **Without a Studio user** lists the costs of nobody, so that the total is complete:
+
+| Row | Meaning |
+|---|---|
+| An address, user name or key, with the vendor | The vendor reports it, and no AI Studio user has it. GitHub Copilot reports user names: say who they are on the page **Vendor usage** |
+| Seats without a known active user | See [How a seat's cost is shared out](#how-a-seat-s-cost-is-shared-out) |
+| Not assigned to a user by the vendor | The vendor names nobody |
+| Calls through a gateway without a user | For example, an App without an owner |
+| Deleted users | Costs of users who were deleted in AI Studio, together and without names. They stay, so that earlier totals don't change |
+
+### How up to date it is
+
+- **Calls through gateways** are counted every few minutes.
+- **Vendors** report a day up to two days later, and can correct it afterwards.
+- **After the upgrade,** AI Studio counts the earlier days in the background, newest first. It takes breaks to keep the load on the database low, so this can take hours in a large installation. Until it is done, the page says from which day on the figures are complete.
+- **After prices are recalculated,** the days are counted again in the same way. Until then, the earlier ones have the costs of the old prices, and the page says so.
+
+## Enter seat prices
+
+Anthropic, OpenAI (for a ChatGPT workspace) and Grok Build don't report what a seat costs. Enter it on **Coding agents > Vendor usage**, in the section **Seat prices**. You need the permission `vendor-usage` write, and `delete` to delete a price.
+
+| Field | Meaning |
+|---|---|
+| Vendor | Whose seats these are |
+| From | The UTC day from which the price applies. It applies until the day of the vendor's next price |
+| Price of a seat per month | Digits after the fourth decimal are rounded |
+| Currency | A code of three letters, such as USD |
+| Seats | How many you pay for. Enter 0 to say that they cost nothing from that day on |
+
+A price for a day that already has one replaces it. If you delete a price, the one before it goes on. Changes are in the [audit trail](./audit-trail.md).
+
+### How a seat's cost is shared out
+
+- **Everyone who was active at the vendor in the month** counts with the price of one seat. Active means that the connector imported use of that person.
+- **What is left** is listed as **seats without a known active user**. Together, the parts are always the full amount.
+- **If more people were active than you have seats,** they share the full amount equally.
+- **Part of a month** costs its share of the days. Days in the future cost nothing yet.
+
+**For Claude, this depends on what Anthropic reports:**
+
+- **Claude Team, Pro and Max:** Anthropic doesn't report their use. Nobody is known to be active because of such a seat, so its cost is listed without a user.
+- **If the same organization also uses Claude Code with API keys,** those people are known to be active, and the seats' cost goes to them, whether or not they have a seat. In that case, look only at the total of the seats, not at single people.
+
+## GitHub Copilot
+
+> **Not yet compared with real Copilot costs.** This was made from GitHub's documentation. Compare the first month with GitHub's own bill before you rely on it.
+
+GitHub reports what Copilot costs, so you enter no price. **Reading costs is off.** To turn it on, edit the GitHub Copilot connector and switch on **Also read what GitHub bills**.
+
+**The token then needs more rights.** It needs the organization permission **Administration (read)**, which only an organization administrator can give. It lets the token read much more than costs, such as the settings and members of the organization. Without this setting, the connector works as before.
+
+GitHub bills the organization, not its users, so AI Studio calculates each person's part for each day:
+
+- **Seats:** the day's amount, divided equally among the people who hold a seat of that plan.
+- **AI credits:** the day's amount, divided by the credits that each person used.
+
+What to know:
+
+- **Costs start with the last week** before you turn the setting on.
+- **GitHub lists only today's seat holders.** The seat of somebody who has given it up since is divided among the others.
+- **Amounts are after discounts.** GitHub names no currency. AI Studio shows them as US dollars.
+- **If the token may not read the costs,** the import of this connector stops with an error that says so. Give the token the permission, or turn the setting off.
+
+## Personal data
+
+The page shows costs for each person, and names people at the vendor who may have no AI Studio account. See [Personal data](./coding-agent-vendor-usage.md#personal-data) for what is stored and when it goes. AI Studio keeps the daily costs of the gateway for 400 days. Tell your data protection officer or works council before you use the page, if your organization requires that.
+
+## API
+
+All paths are below `/api/v1`. In the Community Edition, these routes answer 402.
+
+| Route | Permission |
+|---|---|
+| `GET /analytics/developer-costs` | `vendor-usage` read and `analytics` read |
+| `GET /analytics/developer-costs/entries` | `vendor-usage` read and `analytics` read |
+| `GET /vendor-seat-prices` | `vendor-usage` read |
+| `PUT /vendor-seat-prices` | `vendor-usage` write |
+| `DELETE /vendor-seat-prices/{id}` | `vendor-usage` delete |
+
+```bash
+API=https://studio.example.com/api/v1
+AUTH="Authorization: Bearer $ADMIN_API_KEY"
+
+# December by team. group_by is developer (default), team or unmatched.
+curl "$API/analytics/developer-costs?start_date=2026-12-01&end_date=2026-12-31&group_by=team" -H "$AUTH"
+
+# What makes up the costs of one person.
+curl "$API/analytics/developer-costs/entries?start_date=2026-12-01&end_date=2026-12-31&user_id=42" -H "$AUTH"
+
+# 50 seats at 30 US dollars a month, from 1 December.
+curl -X PUT $API/vendor-seat-prices -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"vendor": "anthropic", "valid_from": "2026-12-01", "price": 30, "currency": "USD", "seats": 50}'
+```
+
+`total` always covers everyone, whatever you filter by. `progress` says how far the calls through gateways are counted. A page has 25 rows unless you set `page_size`, up to 200.
+
+## See also
+
+- [Vendor Usage](./coding-agent-vendor-usage.md): the connectors, and what each vendor leaves out
+- [Coding Agents](./coding-agents.md): cost per session and agent
+- [Cost by Repository](./coding-agent-repository-cost.md)
