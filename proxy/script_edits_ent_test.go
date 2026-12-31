@@ -415,3 +415,39 @@ func TestScriptFilters_KeyInAnotherLetterCase(t *testing.T) {
 		assert.Equal(t, tc[2], out)
 	}
 }
+
+// A script that rewrites every system message changes prompt text only: not
+// the type of a cache point or a part, nor a role.
+func TestScriptFilters_RewritesOnlyPromptText(t *testing.T) {
+	const script = `
+modified := []
+for msg in input.messages {
+    text := msg.content
+    if msg.role == "system" { text = "[P] " + text }
+    modified = append(modified, {role: msg.role, content: text})
+}
+output := {block: false, messages: modified, message: ""}`
+	const converse, invoke, claude, gemini = "/model/m/converse", "/model/m/invoke", "/v1/messages", "/v1beta/models/m:generateContent"
+	for _, tc := range []struct{ format, path, body, want string }{
+		{"bedrock", converse, `{"system":[{"text":"hi"},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":[{"text":"a"}]}]}`, `{"system":[{"text":"[P] hi"},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":[{"text":"a"}]}]}`},
+		{"bedrock", converse, `{"system":[{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":[{"text":"a"}]}]}`, ""},
+		{"bedrock", converse, `{"system":[{"text":""},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":[{"text":"a"}]}]}`, ""},
+		{"bedrock", converse, `{"system":[{"text":"hi"},{"cachePoint":{"type":"default"}}],"messages":[]}`, `{"system":[{"text":"[P] hi"},{"cachePoint":{"type":"default"}}],"messages":[]}`},
+		{"bedrock", converse, `{"system":[{"text":"hi"},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":"a"}]}`, `{"system":[{"text":"[P] hi"},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":"a"}]}`},
+		{"bedrock", invoke, `{"system":[{"text":"hi"},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":[{"type":"text","text":"a"}]}]}`, `{"system":[{"text":"[P] hi"},{"cachePoint":{"type":"default"}}],"messages":[{"role":"user","content":[{"type":"text","text":"a"}]}]}`},
+		{"bedrock", invoke, `{"anthropic_version":"bedrock-2023-05-31","system":[{"type":"text","text":"","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"a"}]}`, ""},
+		{"anthropic", claude, `{"system":[{"type":"text","text":""}],"messages":[{"role":"user","content":"a"}]}`, ""},
+		{"anthropic", claude, `{"system":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"a"}]}`, `{"system":[{"type":"text","text":"[P] hi","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"a"}]}`},
+		{"openai", "/v1/chat/completions", `{"system":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"a"}]}`, `{"system":[{"type":"text","text":"[P] hi","cache_control":{"type":"ephemeral"}}],"messages":[{"role":"user","content":"a"}]}`},
+		{"google_ai", gemini, `{"systemInstruction":{"role":"user","parts":[{"text":""}]},"contents":[{"role":"user","parts":[{"text":"a"}]}]}`, ""},
+		{"google_ai", gemini, `{"system_instruction":{"role":"user","parts":[{"text":""}]},"contents":[{"role":"user","parts":[{"text":"a"}]}]}`, ""},
+	} {
+		if tc.want == "" {
+			tc.want = tc.body
+		}
+		out, err := runEdit(t, script, "", tc.format, tc.path, tc.body)
+		if assert.NoError(t, err, tc.body) {
+			assert.Equal(t, tc.want, out)
+		}
+	}
+}

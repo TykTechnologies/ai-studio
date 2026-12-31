@@ -161,23 +161,26 @@ var promptRoles = func() map[string]llms.ChatMessageType {
 	return roles
 }()
 
+// promptText are the strings of a field of promptRoles that are prompt text:
+// the field itself, and in lists, contents and parts the strings and the
+// members named text. Any other string is a type, a role or an id.
+var promptText = regexp.MustCompile(`^/[^/]+(/\d+|/content|/parts)*(/text)?$`)
+
 // addPrompts adds the texts of promptRoles, in any letter case, that a body of
 // this shape has no use for: which fields the vendor reads is not certain. It
 // returns the paths of all strings in the view.
 func (v *scriptMessages) addPrompts(shape string, leaves []segments.Segment) map[string]bool {
-	seen, read := map[string]bool{}, map[string]bool{}
+	seen := map[string]bool{}
 	for _, m := range v.messages {
 		for _, l := range m.leaves {
-			root, _, _ := strings.Cut(l.Path[1:], "/")
-			seen[l.Path], read[root] = true, true
+			seen[l.Path] = true
 		}
 	}
 	for _, l := range leaves {
 		root, _, _ := strings.Cut(l.Path[1:], "/")
 		role, ok := promptRoles[nativeapi.FoldKey(root)]
 		switch {
-		case !ok || seen[l.Path] || l.Text == "":
-		case role == llms.ChatMessageTypeSystem && read[root]: // the type of a part
+		case !ok || seen[l.Path] || l.Text == "" || !promptText.MatchString(l.Path):
 		case root == "input" && shape == segments.FormatOpenAIResponses: // calls, outputs, reasoning
 		default:
 			v.messages = append(v.messages, scriptMessage{role: role, text: l.Text, leaves: []segments.Segment{l}})
