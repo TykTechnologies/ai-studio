@@ -126,9 +126,12 @@ func TestListAgentTraceSessions_Filters(t *testing.T) {
 		})
 		seedQuerySession(t, db, sid(2), 1, queryBase.Add(time.Minute), 500, func(s *AgentTraceSession) {
 			s.DurationMs, s.MinConfidence = 60000, "exact"
+			s.OnBehalfOf, s.ActingAgent = "alice@example.com", "bot-1"
 		})
 		seedQuerySession(t, db, sid(3), 1, queryBase.Add(-2*time.Hour), 10, nil) // outside the window
-		seedQuerySession(t, db, sid(4), 2, queryBase, 10, nil)
+		seedQuerySession(t, db, sid(4), 2, queryBase, 10, func(s *AgentTraceSession) {
+			s.OnBehalfOf, s.ActingAgent = "alice@example.com", "bot-2"
+		})
 		require.NoError(t, db.Create(&AgentTraceSessionModel{SessionID: sid(1), Name: "gpt-4.1"}).Error)
 		require.NoError(t, db.Create(&AgentTraceSessionTool{SessionID: sid(2), Name: "web_search"}).Error)
 		require.NoError(t, db.Create(&AgentTraceSessionAgent{SessionID: sid(2), Name: "planner"}).Error)
@@ -161,6 +164,13 @@ func TestListAgentTraceSessions_Filters(t *testing.T) {
 		assert.Equal(t, []string{sid(1)}, ids(with(func(f *AgentTraceSessionFilter) { f.WeakLinks = true })))
 		assert.Equal(t, []string{sid(1)}, ids(with(func(f *AgentTraceSessionFilter) { f.EndUser = "alice@example.com" })))
 		assert.Equal(t, []string{sid(1)}, ids(with(func(f *AgentTraceSessionFilter) { f.ExternalID = "conv-1" })))
+		assert.Equal(t, []string{sid(4), sid(2)}, ids(with(func(f *AgentTraceSessionFilter) { f.OnBehalfOf = "alice@example.com" })))
+		assert.Empty(t, ids(with(func(f *AgentTraceSessionFilter) { f.OnBehalfOf = "alice" })), "exact")
+		assert.Equal(t, []string{sid(2)}, ids(with(func(f *AgentTraceSessionFilter) { f.ActingAgent = "bot-1" })))
+		assert.Equal(t, []string{sid(4)}, ids(with(func(f *AgentTraceSessionFilter) { f.OnBehalfOf, f.ActingAgent = "alice@example.com", "bot-2" })))
+		assert.Equal(t, []string{sid(4)}, ids(with(func(f *AgentTraceSessionFilter) {
+			f.Scope, f.OnBehalfOf = AgentTraceAppScope{AppIDs: []uint{2}}, "alice@example.com"
+		})))
 		assert.Equal(t, []string{sid(2)}, ids(with(func(f *AgentTraceSessionFilter) { f.SessionID = sid(2) })))
 		assert.Equal(t, []string{sid(1)}, ids(with(func(f *AgentTraceSessionFilter) { f.Status, f.Source = "error", "inferred" })))
 		assert.Equal(t, []string{sid(1)}, ids(with(func(f *AgentTraceSessionFilter) { f.UserID = 7 })))

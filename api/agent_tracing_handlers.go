@@ -22,8 +22,8 @@ import (
 // implementation behind services/agenttracing, which the Community stub
 // answers with 402. Responses carry Cache-Control: no-store.
 //
-// Client-supplied identifiers that may be personal data (end_user,
-// external_id) and the in-session find term are accepted only in POST
+// Identifiers that may be personal data (end_user, external_id,
+// on_behalf_of) and the in-session find term are accepted only in POST
 // bodies, so they never reach URLs, browser history or access logs.
 
 func (a *API) registerAgentTracingRoutes(v1 *permRouter) {
@@ -113,6 +113,8 @@ type SessionQueryBody struct {
 	UserID           uint       `json:"user_id,omitempty"`
 	EndUser          string     `json:"end_user,omitempty"`
 	ExternalID       string     `json:"external_id,omitempty"`
+	OnBehalfOf       string     `json:"on_behalf_of,omitempty"`
+	ActingAgent      string     `json:"acting_agent,omitempty"`
 	SessionID        string     `json:"session_id,omitempty"`
 	Agent            string     `json:"agent,omitempty"`
 	Model            string     `json:"model,omitempty"`
@@ -133,7 +135,7 @@ type SessionQueryBody struct {
 
 // listAgentSessions godoc
 // @Summary List agent sessions (Enterprise)
-// @Description Sessions in a time range (default the last 24 h), newest first, with the spec §6.1 filters and cursor pagination. end_user and external_id are refused here: use POST /agent-tracing/sessions/query so they stay out of URLs.
+// @Description Sessions in a time range (default the last 24 h), newest first, with the spec §6.1 filters and cursor pagination. end_user, external_id and on_behalf_of are refused here: use POST /agent-tracing/sessions/query so they stay out of URLs.
 // @Tags agent-tracing
 // @Produce json
 // @Param from query string false "RFC 3339 start (default 24 h before to)"
@@ -142,6 +144,7 @@ type SessionQueryBody struct {
 // @Param user_id query int false "Studio user"
 // @Param session_id query string false "Exact session id"
 // @Param agent query string false "Agent name"
+// @Param acting_agent query string false "Agent that made the calls for a user, exactly as the session shows it: the first one it saw"
 // @Param model query string false "Model"
 // @Param tool query string false "Tool called"
 // @Param status query string false "active, closed or error"
@@ -161,9 +164,9 @@ type SessionQueryBody struct {
 // @Failure 402 {object} ErrorResponse
 // @Router /agent-tracing/sessions [get]
 func (a *API) listAgentSessions(c *gin.Context) {
-	if c.Query("end_user") != "" || c.Query("external_id") != "" {
+	if c.Query("end_user") != "" || c.Query("external_id") != "" || c.Query("on_behalf_of") != "" {
 		agentTracingError(c, http.StatusBadRequest, "Bad Request",
-			"end_user and external_id are not accepted in the URL; use POST /api/v1/agent-tracing/sessions/query")
+			"end_user, external_id and on_behalf_of are not accepted in the URL; use POST /api/v1/agent-tracing/sessions/query")
 		return
 	}
 	var body SessionQueryBody
@@ -176,7 +179,7 @@ func (a *API) listAgentSessions(c *gin.Context) {
 
 // queryAgentSessions godoc
 // @Summary Query agent sessions (Enterprise)
-// @Description The sessions list with every filter in the body, including end_user and external_id.
+// @Description The sessions list with every filter in the body, including end_user, external_id and on_behalf_of. on_behalf_of and acting_agent match exactly, and a session keeps the first of each that it sees: one whose later calls were for another user or by another agent is not found by those.
 // @Tags agent-tracing
 // @Accept json
 // @Produce json
@@ -450,6 +453,7 @@ func sessionQueryFromURL(c *gin.Context, body *SessionQueryBody) error {
 	uintParam("user_id", &body.UserID)
 	body.SessionID = str("session_id")
 	body.Agent, body.Model, body.Tool = str("agent"), str("model"), str("tool")
+	body.ActingAgent = str("acting_agent")
 	body.Status, body.Source = str("status"), str("source")
 	if w := boolParam("weak_links"); w != nil {
 		body.WeakLinks = *w
@@ -479,6 +483,7 @@ func sessionQueryFromBody(b SessionQueryBody, now time.Time) (agenttracing.Sessi
 	q := agenttracing.SessionQuery{
 		AppID: b.AppID, UserID: b.UserID,
 		EndUser: b.EndUser, ExternalID: b.ExternalID, SessionID: b.SessionID,
+		OnBehalfOf: b.OnBehalfOf, ActingAgent: b.ActingAgent,
 		Agent: b.Agent, Model: b.Model, Tool: b.Tool,
 		Status: b.Status, Source: b.Source, WeakLinks: b.WeakLinks,
 		HasErrors: b.HasErrors, HasGatewayEvents: b.HasGatewayEvents,
@@ -500,7 +505,7 @@ func sessionQueryFromBody(b SessionQueryBody, now time.Time) (agenttracing.Sessi
 	if q.SessionID != "" && !sessionIDPattern.MatchString(q.SessionID) {
 		return q, agenttracing.BadRequest("session_id must be a lowercase UUID")
 	}
-	for name, v := range map[string]string{"end_user": q.EndUser, "external_id": q.ExternalID, "agent": q.Agent, "model": q.Model, "tool": q.Tool} {
+	for name, v := range map[string]string{"end_user": q.EndUser, "external_id": q.ExternalID, "on_behalf_of": q.OnBehalfOf, "acting_agent": q.ActingAgent, "agent": q.Agent, "model": q.Model, "tool": q.Tool} {
 		if utf8.RuneCountInString(v) > maxNameFilterLen {
 			return q, agenttracing.BadRequest(name + " must be at most 255 characters")
 		}
