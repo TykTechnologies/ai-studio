@@ -27,12 +27,21 @@ const (
 	// capPerHour is how many of these notifications a user gets in a UTC hour. The
 	// rest are counted in one more.
 	capPerHour = 10
-	// notificationType is the Type of the notifications, and countedType that of the
-	// hidden records of events that are only counted.
+	// notificationType is the Type of the notifications.
 	notificationType = "integrity_alert"
-	countedType      = "integrity_alert_counted"
 	bodyTemplate     = "integrity_alert.tmpl"
 )
+
+var hourlyCap = notifications.HourlyCap{
+	PerHour:      capPerHour,
+	Kind:         "integrity alert",
+	Type:         notificationType,
+	CountedType:  "integrity_alert_overflow",
+	Prefix:       "integrity_alert",
+	CountedTitle: "Integrity alert (counted in the summary)",
+	SummaryTitle: "More integrity alerts",
+	SummaryText:  "%d more integrity alerts of coding agents since %s UTC. Open the list to see them all.",
+}
 
 // Mailer emails a recorded notification to its user, if they want emails
 // (services.NotificationService.EmailOne).
@@ -99,7 +108,7 @@ func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
 	}
 	var failed []error
 	for _, id := range admins {
-		m := &models.Notification{NotificationID: "integrity_alert:" + e.ID + ":" + strconv.FormatUint(uint64(id), 10),
+		m := &models.Notification{NotificationID: hourlyCap.Prefix + ":" + e.ID + ":" + strconv.FormatUint(uint64(id), 10),
 			UserID: id, Type: notificationType, Title: title, Content: body, Link: link(ev.AlertID), SentAt: n.now().UTC()}
 		created, err := n.notify(ctx, m)
 		if err != nil {
@@ -115,58 +124,32 @@ func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
 
 // notify stores m, or counts it when its user had the hour's already. It returns
 // the notification to email, if there is one. The user's row is locked, so two
-// replicas do not count from the same number.
+// replicas do not count from the same number, nor both store m.
 func (n *Notifications) notify(ctx context.Context, m *models.Notification) (email *models.Notification, err error) {
-	hour := m.SentAt.Truncate(time.Hour)
 	err = n.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var locked []uint
 		if err := tx.Model(&models.User{}).Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ?", m.UserID).Pluck("id", &locked).Error; err != nil {
 			return err
 		}
-		if len(locked) == 0 {
-			return nil // deleted meanwhile
+		// Unscoped: one that the user deleted, or that is only counted, is there too.
+		var existing int64
+		if err := tx.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", m.NotificationID).Count(&existing).Error; err != nil {
+			return err
 		}
-		insert := func(row *models.Notification) (created bool, err error) {
-			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "notification_id"}}, DoNothing: true}).Create(row)
-			return res.RowsAffected > 0, res.Error
+		if len(locked) == 0 || existing > 0 {
+			return nil // deleted meanwhile, or the event came again
 		}
-		had := func(typ string) (count int64, err error) {
-			return count, tx.Unscoped().Model(&models.Notification{}).Where("user_id = ? AND type = ? AND sent_at >= ?", m.UserID, typ, hour).Count(&count).Error
-		}
-		sent, err := had(notificationType)
+		sent, err := hourlyCap.Sent(tx, locked, m.SentAt)
 		if err != nil {
 			return err
 		}
-		if sent < capPerHour {
-			created, err := insert(m)
-			if created {
-				email = m
+		email = m
+		if sent[m.UserID] >= hourlyCap.PerHour {
+			if email, err = hourlyCap.Count(tx, m.NotificationID, m.UserID, m.SentAt, page); err != nil || email == nil {
+				return err
 			}
-			return err
 		}
-		// A deleted record, which no inbox shows, counts it once.
-		counted := *m
-		counted.Type, counted.Read, counted.DeletedAt = countedType, true, gorm.DeletedAt{Time: m.SentAt, Valid: true}
-		created, err := insert(&counted)
-		if err != nil || !created {
-			return err
-		}
-		more, err := had(countedType)
-		if err != nil {
-			return err
-		}
-		summary := &models.Notification{NotificationID: "integrity_alert_summary:" + strconv.FormatUint(uint64(m.UserID), 10) + ":" + hour.Format("2006010215"),
-			UserID: m.UserID, Type: countedType + "_summary", Title: "More integrity alerts", Link: page, SentAt: m.SentAt,
-			Content: fmt.Sprintf("%d more integrity alerts of coding agents since %s UTC. Open the list to see them all.", more, hour.Format("15:04"))}
-		if created, err = insert(summary); err != nil {
-			return err
-		}
-		if created {
-			email = summary
-			return nil
-		}
-		return tx.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", summary.NotificationID).
-			Updates(map[string]any{"content": summary.Content, "read": false, "deleted_at": nil}).Error
+		return tx.Create(email).Error
 	})
 	if err != nil {
 		return nil, err
