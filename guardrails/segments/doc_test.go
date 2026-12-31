@@ -205,11 +205,10 @@ func TestDoc_PathBytes(t *testing.T) {
 	body := []byte(`{"a":"x","bb":{"c":["y",1,{"dd":"z"}],"e":null},"f":[]}`)
 	doc, err := Parse(FormatOpenAI, body)
 	require.NoError(t, err)
-	units, err := Generic(body)
-	require.NoError(t, err)
 	sum := 0
-	for _, l := range units[0].Leaves {
-		sum += len(l.Path)
+	for _, path := range []string{"", "/a", "/bb", "/bb/c", "/bb/c/0", "/bb/c/1", "/bb/c/2", "/bb/c/2/dd", "/bb/e", "/f"} {
+		require.NotNil(t, doc.Raw(path), path)
+		sum += len(path)
 	}
 	assert.Equal(t, sum, doc.PathBytes())
 }

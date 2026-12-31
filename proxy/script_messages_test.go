@@ -511,3 +511,37 @@ func BenchmarkScriptMessages_MergeParts(b *testing.B) {
 		}
 	}
 }
+
+// The limit counts each value that has a path, whatever its kind, in any body
+// a script may be given.
+func TestScriptMessages_MaxPathBytes(t *testing.T) {
+	p := New(nil, nil, &Config{})
+	r := httptest.NewRequest("POST", "/x", nil)
+	for _, item := range []string{`"ab"`, "1", "null", "true", "{}", "[]"} {
+		value := `{"` + strings.Repeat("x", 100_000) + `":[` + list(1000, item) + `]}`
+		for _, body := range []string{
+			`{"messages":[{"role":"user","content":"a"}],"x":` + value + `}`,
+			`[` + value + `]`,
+		} {
+			assert.True(t, p.readScriptMessages(r, "openai", []byte(body), nil).unreadable, "%s in %.10s", item, body)
+		}
+	}
+}
+
+// A rewritten request that can't be read back is not sent: nothing says
+// whether it still holds a text the script changed.
+func TestWriteScriptMessages_ResultOverMaxPathBytes(t *testing.T) {
+	p := New(nil, nil, &Config{})
+	r := httptest.NewRequest("POST", "/v1/responses", nil)
+	const input = `{"input":[{"role":"user","content":"a secret"}]`
+	base, err := p.messageExtractorRegistry.Extract(requestFilterFormatOpenAIResponses, r, []byte(input+`}`))
+	require.NoError(t, err)
+	view := p.readScriptMessages(r, requestFilterFormatOpenAIResponses, []byte(input+`}`), base)
+	changed := []map[string]interface{}{{"role": "user", "content": "a word"}}
+
+	_, err = p.writeScriptMessages(r, requestFilterFormatOpenAIResponses, view, changed, []byte(input+`}`))
+	require.NoError(t, err)
+	_, err = p.writeScriptMessages(r, requestFilterFormatOpenAIResponses, view, changed,
+		[]byte(input+`,"x":{"`+strings.Repeat("x", 100_000)+`":[`+list(1000, "1")+`]}}`))
+	require.ErrorContains(t, err, "could not be read back")
+}

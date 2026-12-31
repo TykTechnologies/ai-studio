@@ -39,7 +39,9 @@ func (p *Proxy) writeScriptMessages(r *http.Request, format string, view *script
 		if err != nil {
 			return nil, err
 		}
-		after = p.readScriptMessages(r, format, out, base)
+		if after = p.readScriptMessages(r, format, out, base); after.unreadable {
+			return nil, errors.New("the changed request could not be read back")
+		}
 	}
 	left := map[string]int{}
 	for _, m := range after.messages {

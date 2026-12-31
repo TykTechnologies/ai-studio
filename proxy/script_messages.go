@@ -44,7 +44,7 @@ type scriptMessages struct {
 	unreadable bool
 }
 
-// maxPathBytes is the limit for the paths of a body's strings together
+// maxPathBytes is the limit for the paths of a body's values together
 // (segments.Doc.PathBytes). It is well above what ordinary requests have.
 func maxPathBytes(body []byte) int { return 32<<20 + 8*len(body) }
 
@@ -73,13 +73,13 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 		v.setBase(base)
 		return v // not JSON, or a repeated key
 	}
-	if raw := doc.Raw(""); len(raw) == 0 || raw[0] != '{' {
-		v.setBase(base)
-		return v // no request of any kind
-	}
 	if v.unreadable = doc.PathBytes() > maxPathBytes(body); v.unreadable {
 		v.setBase(base)
 		return v
+	}
+	if raw := doc.Raw(""); len(raw) == 0 || raw[0] != '{' {
+		v.setBase(base)
+		return v // no request of any kind
 	}
 	switch format = strings.ToLower(format); format {
 	case requestFilterFormatOpenAIDecisions, requestFilterFormatSystemOne:

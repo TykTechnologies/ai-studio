@@ -564,11 +564,15 @@ func (x *extraction) walk(u *Unit, n *node, path string, keys bool, skip func(st
 			if keys {
 				x.detect(u, k)
 			}
-			x.walk(u, n.vals[i], pointer(path, k), keys, skip)
+			if v := n.vals[i]; v.kind != nodeScalar {
+				x.walk(u, v, pointer(path, k), keys, skip)
+			}
 		}
 	case nodeArray:
 		for i, v := range n.vals {
-			x.walk(u, v, pointerIndex(path, i), keys, skip)
+			if v.kind != nodeScalar {
+				x.walk(u, v, pointerIndex(path, i), keys, skip)
+			}
 		}
 	}
 }

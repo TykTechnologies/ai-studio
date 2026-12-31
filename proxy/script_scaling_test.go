@@ -54,6 +54,19 @@ var largeShapes = []struct {
 		return `{"messages":[{"role":"user","content":[{"text":"a"}]}],"promptVariables":{` + members(n) + `}}`
 	}},
 	{"named members of a part", "openai", "/x", inMessageOnce(func(n int) string { return `{"` + strings.Repeat("x", 8*n) + `":{` + members(n) + `}}` })},
+	{"named numbers", "openai", "/x", namedItems("1")},
+	{"named nulls", "openai", "/x", namedItems("null")},
+	{"named empty objects", "openai", "/x", namedItems("{}")},
+	{"named empty lists", "openai", "/x", namedItems("[]")},
+	{"named numbers of the body", "openai", "/x", func(n int) string {
+		return `{"messages":[{"role":"user","content":"a"}],"` + strings.Repeat("x", 8*n) + `":[` + list(n, "1") + `]}`
+	}},
+	{"nested objects", "openai", "/x", inMessageOnce(func(n int) string {
+		return strings.Repeat(`{"t":"ab","a":`, n/4) + `[` + list(n, "1") + `]` + strings.Repeat("}", n/4)
+	})},
+	{"nested lists", "openai", "/x", inMessageOnce(func(n int) string {
+		return `{"a":` + strings.Repeat("[", n/4) + list(n, "1") + strings.Repeat("]", n/4) + `}`
+	})},
 	{"named members of inputs", "huggingface", "/x", func(n int) string { return `{"inputs":{"` + strings.Repeat("x", 8*n) + `":{` + members(n) + `}}}` }},
 }
 
@@ -65,6 +78,11 @@ func members(n int) string {
 		fmt.Fprintf(&b, `,"k%07d":"ab"`, i)
 	}
 	return b.String()[1:]
+}
+
+// namedItems is n items in a list whose name is as long as they are together.
+func namedItems(item string) func(n int) string {
+	return inMessageOnce(func(n int) string { return `{"` + strings.Repeat("x", 8*n) + `":[` + list(n, item) + `]}` })
 }
 
 func inMessageOnce(part func(n int) string) func(n int) string {
