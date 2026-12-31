@@ -27,6 +27,7 @@ import PermissionDeniedPanel from "../components/rbac/PermissionDeniedPanel";
 import CorrelationQualityBar from "../components/agent-tracing/CorrelationQualityBar";
 import CaptureSettingsDialog from "../components/agent-tracing/CaptureSettingsDialog";
 import Unverified from "../components/common/Unverified";
+import { isToolName } from "../components/agent-tracing/agentVerificationModel";
 import SessionUser from "../components/agent-tracing/SessionUser";
 import {
   PAGE_SIZE,
@@ -252,7 +253,16 @@ const AgentSessions = () => {
                 <Typography variant="body2" noWrap>
                   {`${s.agent_names.length} · ${names(s.agent_names)}`}
                 </Typography>
-                <Unverified verification="declared" />
+                {/* The list does not know how a coding tool was established. */}
+                {s.agent_names.some(isToolName) ? (
+                  <Tooltip title="Open the trace to see whether the agent is verified" describeChild>
+                    <Typography component="span" variant="caption" color="text.secondary" tabIndex={0}>
+                      (declared)
+                    </Typography>
+                  </Tooltip>
+                ) : (
+                  <Unverified verification="declared" />
+                )}
               </>
             )}
             <Typography variant="caption" color="text.secondary" display="block" noWrap>

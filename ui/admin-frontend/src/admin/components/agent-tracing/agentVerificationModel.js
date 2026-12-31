@@ -9,6 +9,9 @@ const TOOL_TYPES = new Map([
   ["opencode", "opencode"],
 ]);
 
+/** Whether an agent name is one that tracing gives, so that its type can be verified. */
+export const isToolName = (name) => TOOL_TYPES.has(name);
+
 /**
  * How each declared agent is marked, by id: "verified" when its name is its
  * agent type, and that type was verified on all its calls and those of its
