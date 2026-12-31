@@ -54,7 +54,9 @@ type SessionSpends struct {
 	parents map[sessionKey]*sessionParent
 	now     func() time.Time
 
-	// For the analytics writer only.
+	// storing is held while store runs: two gateways in one process, as in tests,
+	// share the counts. The rest is for it only.
+	storing              sync.Mutex
 	retryAt, nextCleanup time.Time
 	failing              bool
 }
@@ -182,6 +184,8 @@ func (s *SessionSpends) cutoff() time.Time {
 // to time. What cannot be written still counts here and is tried again. Only
 // the analytics writer calls it.
 func (s *SessionSpends) store(run func(func(tx *gorm.DB) error) error, last bool) {
+	s.storing.Lock()
+	defer s.storing.Unlock()
 	now := s.now()
 	if now.Before(s.retryAt) && !last {
 		return

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -328,4 +329,27 @@ func TestSessionCaps_WriterStoresThem(t *testing.T) {
 	x.w.Stop()
 	x.restart()
 	assert.InDelta(t, 0.6, x.svc.sessions.Spent(inProject(1, 5, "a")), 1e-9)
+}
+
+// Gateways in one process share the counts, and each has a writer.
+func TestSessionCaps_TwoWriters(t *testing.T) {
+	x := newSessionTest(t, setupEdgeSyncTestDB(t))
+	x.caps(projectCap(1))
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				x.svc.sessions.Record(inProject(1, 5, "a"), 0.01)
+				x.store()
+			}
+		}()
+	}
+	wg.Wait()
+	assert.InDelta(t, 0.4, x.svc.sessions.Spent(inProject(1, 5, "a")), 1e-9)
+	var spent []float64
+	require.NoError(t, x.svc.db.Model(&database.SessionSpend{}).Pluck("spent", &spent).Error)
+	require.Len(t, spent, 1)
+	assert.InDelta(t, 0.4, spent[0], 1e-9)
 }
