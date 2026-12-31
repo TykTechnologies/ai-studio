@@ -160,6 +160,10 @@ type AgentTraceSpan struct {
 	ParentConfidence string  `gorm:"size:16" json:"parent_confidence,omitempty"` // declared | exact | strong | weak
 	ParentRule       string  `gorm:"size:64" json:"parent_rule,omitempty"`       // e.g. tool_call_id, mcp_name_args
 	AgentRef         *string `gorm:"size:36" json:"agent_ref,omitempty"`         // agent_trace_agents.id
+	// ClientTurnID is the turn id (a UUID) that the client gave the call itself,
+	// NULL when it gave none and on older rows. It is internal: a trace's JSON
+	// and its exports leave it out.
+	ClientTurnID     *string `gorm:"size:64" json:"-"`
 	Kind             string  `gorm:"size:32;not null;index:idx_agent_trace_spans_app_kind_start,priority:2" json:"kind"`
 	Name             string  `gorm:"size:255;not null" json:"name"` // OTel span name
 

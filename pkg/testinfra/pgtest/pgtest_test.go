@@ -2,14 +2,20 @@ package pgtest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"runtime"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/testutil/schemasnapshot"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -125,4 +131,163 @@ func TestNoConnectionOutlivesItsTest_Postgres(t *testing.T) {
 		n, err := open()
 		return err == nil && n == 0
 	}, 30*time.Second, 10*time.Millisecond, "connections are left open")
+}
+
+// contents lists every row of db and where its sequences are, without what
+// differs from one migration to the next: times and random bytes.
+func contents(t *testing.T, db *gorm.DB) (out []string) {
+	t.Helper()
+	var tables []string
+	require.NoError(t, db.Raw("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()").Scan(&tables).Error)
+	require.NotEmpty(t, tables)
+	for _, table := range tables {
+		var rows []string
+		require.NoError(t, db.Raw(`SELECT to_jsonb(r)::text FROM "`+table+`" r`).Scan(&rows).Error)
+		for _, row := range rows {
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal([]byte(row), &fields))
+			for name, v := range fields {
+				if s, ok := v.(string); ok && (strings.HasSuffix(name, "_at") || strings.HasPrefix(s, `\x`)) {
+					fields[name] = "set"
+				}
+			}
+			masked, err := json.Marshal(fields)
+			require.NoError(t, err)
+			out = append(out, table+" "+string(masked))
+		}
+	}
+	var sequences []string
+	require.NoError(t, db.Raw(`SELECT sequencename || ' at ' || COALESCE(last_value::text, 'its start')
+		FROM pg_sequences WHERE schemaname = current_schema()`).Scan(&sequences).Error)
+	out = append(out, sequences...)
+	sort.Strings(out)
+	return out
+}
+
+// OpenPostgres gives what models.InitModels makes of an empty database: the
+// same schema, seeded rows and sequences.
+func TestCopyMatchesAFreshMigration_Postgres(t *testing.T) {
+	fresh := OpenEmptyPostgres(t, 4)
+	assert.Empty(t, tablesOf(t, fresh), "OpenEmptyPostgres is empty")
+	require.NoError(t, models.InitModels(fresh))
+	copied := OpenPostgres(t, 4)
+
+	want, err := schemasnapshot.Dump(fresh)
+	require.NoError(t, err)
+	got, err := schemasnapshot.Dump(copied)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	rows := contents(t, fresh)
+	assert.Contains(t, strings.Join(rows, "\n"), "workspaces {", "the seeded rows are compared")
+	assert.Equal(t, rows, contents(t, copied))
+}
+
+func tablesOf(t *testing.T, db *gorm.DB) (tables []string) {
+	t.Helper()
+	require.NoError(t, db.Raw("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()").Scan(&tables).Error)
+	return tables
+}
+
+// The tables are not in public, so that a query that names public instead of
+// the current schema fails.
+func TestTablesAreNotInPublic_Postgres(t *testing.T) {
+	for name, db := range map[string]*gorm.DB{"a copy": OpenPostgres(t, 2), "an empty database": OpenEmptyPostgres(t, 2)} {
+		require.NoError(t, db.Exec("CREATE TABLE made_by_a_test (n int)").Error)
+		var schema string
+		require.NoError(t, db.Raw("SELECT current_schema()").Scan(&schema).Error)
+		assert.NotEqual(t, "public", schema, name)
+		assert.Contains(t, tablesOf(t, db), "made_by_a_test", name)
+		var public, tables int
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_namespace WHERE nspname = 'public'").Scan(&public).Error)
+		assert.Equal(t, 1, public, "%s has the schema public", name)
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace").Scan(&tables).Error)
+		assert.Zero(t, tables, "public of %s", name)
+	}
+}
+
+// What one test writes is in no other copy, and URL leads to the test's own.
+func TestCopiesAreIsolated_Postgres(t *testing.T) {
+	a, b := OpenPostgres(t, 2), OpenPostgres(t, 2)
+	require.NoError(t, a.Create(&models.Group{Name: "only in a"}).Error)
+	require.NoError(t, a.Exec("CREATE TABLE only_in_a (n int)").Error)
+	c := OpenPostgres(t, 2)
+	again, err := gorm.Open(postgres.Open(URL(t, a)), quietConfig())
+	require.NoError(t, err)
+	CloseAtEnd(t, again)
+	for name, tc := range map[string]struct {
+		db   *gorm.DB
+		want int64
+	}{"a": {a, 1}, "b": {b, 0}, "a later copy": {c, 0}, "URL of a": {again, 1}} {
+		var n int64
+		require.NoError(t, tc.db.Model(&models.Group{}).Where("name = ?", "only in a").Count(&n).Error)
+		assert.Equal(t, tc.want, n, name)
+		assert.Equal(t, tc.want == 1, tc.db.Migrator().HasTable("only_in_a"), name)
+	}
+}
+
+// The order of an LLM's filters is in a join model that is registered on the
+// handle, so a copy of the database does not bring it.
+func TestFilterOrderOnACopy_Postgres(t *testing.T) {
+	db := OpenPostgres(t, 2)
+	a, b := &models.Filter{Name: "A"}, &models.Filter{Name: "B"}
+	require.NoError(t, db.Create(a).Error)
+	require.NoError(t, db.Create(b).Error)
+	llm := &models.LLM{Name: "ordered", Vendor: models.OPENAI, Active: true, Filters: []*models.Filter{b, a}}
+	require.NoError(t, llm.Create(db))
+	var got models.LLM
+	require.NoError(t, got.Get(db, llm.ID))
+	require.Len(t, got.Filters, 2)
+	assert.Equal(t, []string{"B", "A"}, []string{got.Filters[0].Name, got.Filters[1].Name})
+	// Written through the join model: a plain join table has no such column.
+	stmt := &gorm.Statement{DB: db}
+	require.NoError(t, stmt.Parse(&models.LLM{}))
+	join := stmt.Schema.Relationships.Relations["Filters"].JoinTable
+	assert.NotNil(t, join.LookUpField("OrderIndex"), "the join model is registered")
+}
+
+// outcome is a testing.TB that records how a helper ended the test.
+type outcome struct {
+	testing.TB
+	skipped, failed string
+}
+
+func (o *outcome) Skipf(format string, args ...any) {
+	o.skipped = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func (o *outcome) Fatalf(format string, args ...any) {
+	o.failed = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// Without a server a test skips, and fails with PGTEST_REQUIRED=1.
+func TestWithoutAServer(t *testing.T) {
+	for name, open := range map[string]func(testing.TB, int) *gorm.DB{"migrated": OpenPostgres, "empty": OpenEmptyPostgres} {
+		for dsn, reason := range map[string]string{
+			"": "DATABASE_URL not set",
+			"postgres://u:p@127.0.0.1:1/x?sslmode=disable": "Failed to connect to PostgreSQL",
+		} {
+			for _, required := range []string{"", "1"} {
+				t.Run(name+" "+reason+" required="+required, func(t *testing.T) {
+					t.Setenv("DATABASE_URL", dsn)
+					t.Setenv("PGTEST_REQUIRED", required)
+					o := &outcome{TB: t}
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						open(o, 2)
+					}()
+					<-done
+					if required == "1" {
+						assert.Contains(t, o.failed, "PGTEST_REQUIRED=1: "+reason)
+						assert.Empty(t, o.skipped)
+					} else {
+						assert.Contains(t, o.skipped, reason)
+						assert.Empty(t, o.failed)
+					}
+				})
+			}
+		}
+	}
 }

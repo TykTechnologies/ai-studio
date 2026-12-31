@@ -514,7 +514,23 @@ const (
 	// 105: idx_tool_decisions_rule (partial, models.ConcurrentIndexes;
 	//     midsommar-clean-p9x9.80, TAS-109): the decisions of one tool rule.
 	//     Additive.
-	SchemaVersion          = 105
+	// 106: usage_daily_state.records and purged (defaulted 0;
+	//     midsommar-clean-7hvz.3, TAS-108): the check before sealed chat
+	//     records are deleted. Additive: no older code writes the table.
+	// 107: apps.guardrails_changed_at (nullable; midsommar-clean-ksqzy, TAS-78):
+	//     when a change to an App last changed what a push says about its
+	//     guardrails, for the pending changes list. Additive.
+	// 108: llm_chat_records.trace_span_id with its index
+	//     (idx_llm_chat_records_trace_span, partial, models.ConcurrentIndexes),
+	//     proxy_logs.trace_id, tool_decisions.tool_call_id and turn_id, and
+	//     agent_trace_spans.client_turn_id (midsommar-clean-kh3ib.7, TAS-138):
+	//     a usage record's step in agent tracing, a proxy log's trace, and the
+	//     client's own ids. Additive: all may be empty or NULL, and rows from
+	//     older code are found by their request id as before.
+	// 109: retention_status (new table; midsommar-clean-7hvz.6, TAS-108): what
+	//     the last pass of the purge found, for the replicas that don't lead.
+	//     Additive: older code doesn't read it, and its passes don't write it.
+	SchemaVersion          = 109
 	MinReaderSchemaVersion = 94
 )
 

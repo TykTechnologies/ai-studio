@@ -30,6 +30,12 @@ func setupAuthzAPI(t *testing.T, prepare ...func(*gorm.DB)) (*API, *models.User,
 	for _, fn := range prepare {
 		fn(db)
 	}
+	return setupAuthzAPIOn(t, db)
+}
+
+// setupAuthzAPIOn is setupAuthzAPI on a migrated database.
+func setupAuthzAPIOn(t *testing.T, db *gorm.DB) (*API, *models.User, *models.User) {
+	t.Helper()
 	service := apitest.SetupTestService(db)
 	cfg := apitest.SetupTestAuthConfig(db, service)
 	cfg.TestMode = false

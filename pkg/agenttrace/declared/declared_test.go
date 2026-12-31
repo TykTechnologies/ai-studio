@@ -485,13 +485,15 @@ func TestHarnessShapes(t *testing.T) {
 	for _, h := range []http.Header{
 		hdr("User-Agent", cc, "X-Claude-Code-Session-Id", "not-a-uuid"),
 		hdr("User-Agent", cc, "X-Claude-Code-Agent-Id", "has space"),
+		hdr("User-Agent", cc, "X-Claude-Code-Prompt-Id", "nope"),
+		hdr("User-Agent", cc, "X-Claude-Code-Request-Class", "other"),
 		hdr("User-Agent", "codex_exec/0.160.1", "Session-Id", "nope"),
 		hdr("User-Agent", "codex_exec/0.160.1", "X-Codex-Turn-Metadata", `{"turn_id":"nope"}`),
 		hdr("User-Agent", "codex_exec/0.160.1", "X-Codex-Turn-Metadata", `{`+strings.Repeat(" ", 5000)+`}`),
 		hdr("User-Agent", "opencode/1.18.23", "X-Session-Affinity", "not-opencode"),
 	} {
 		r := x.Extract(h, "", nil)
-		if len(r.Invalid) != 1 || r.Declared.SessionID != "" || r.Harness.SubAgentID != "" || r.Harness.TurnID != "" {
+		if len(r.Invalid) != 1 || r.Declared.SessionID != "" || r.Harness.SubAgentID != "" || r.Harness.TurnID != "" || r.Harness.RequestClass != "" {
 			t.Errorf("%v: %+v", h, r)
 		}
 	}

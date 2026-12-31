@@ -238,7 +238,7 @@ const AgentIdentities = () => {
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Agents</Typography>
+        <Typography variant="headingXLarge">Agent identities</Typography>
         <Can permission={P.APPS_WRITE} anywhere>
           <PrimaryButton variant="contained" startIcon={<AddIcon />} onClick={() => navigate("/admin/agent-identities/new")}>
             Add agent
@@ -314,7 +314,7 @@ const AgentIdentities = () => {
         )}
         <DataTable
           {...tableProps}
-          ariaLabel="Agents"
+          ariaLabel="Agent identities"
           searchPlaceholder="Search by name, description, or owner..."
           columns={columns}
           data={agents}

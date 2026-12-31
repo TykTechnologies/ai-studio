@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -90,6 +91,19 @@ type BudgetSyncPayload struct {
 	IdentityBudgets  []budget.IdentityBudgetData `json:"identity_budgets,omitempty"`
 	IdentityIncluded bool                        `json:"identity_included,omitempty"`
 
+	// LogOnlyIdentityBudgets are the budgets of that set that Settings have in
+	// log-only mode.
+	LogOnlyIdentityBudgets []budget.IdentityBudgetData `json:"log_only_identity_budgets,omitempty"`
+
+	// SessionCaps are the spend caps per coding session; with
+	// SessionCapsIncluded, they and SessionClassCaps are the complete set. An older control plane or a
+	// Community one sends neither.
+	SessionCaps         []budget.SessionCapData `json:"session_caps,omitempty"`
+	SessionCapsIncluded bool                    `json:"session_caps_included,omitempty"`
+	// SessionClassCaps are those of the set for one class of sessions. A control
+	// plane that has none sends none.
+	SessionClassCaps []budget.SessionCapData `json:"session_class_caps,omitempty"`
+
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation on the control plane rewrote stored costs: this sync's
 	// App and LLM figures are taken as they are, even when lower than ours,
@@ -139,6 +153,8 @@ type BudgetSyncHandler struct {
 	// nil means the shared edge set.
 	details     *BudgetDetails
 	detailsSync detailsSync
+	// sessions counts the spend of coding sessions; nil means the shared set.
+	sessions *SessionSpends
 	// ledger is raised with the control plane's figures; nil means the
 	// gateway's shared ledger.
 	ledger *BudgetLedger
@@ -176,6 +192,13 @@ func (h *BudgetSyncHandler) identityBudgets() *IdentityBudgets {
 	return edgeIdentityBudgets
 }
 
+func (h *BudgetSyncHandler) sessionSpends() *SessionSpends {
+	if h.sessions != nil {
+		return h.sessions
+	}
+	return edgeSessionSpends
+}
+
 // NewBudgetSyncHandler creates a new budget sync handler.
 // It loads the last sequence number from the database to survive restarts.
 func NewBudgetSyncHandler(db *gorm.DB) *BudgetSyncHandler {
@@ -207,7 +230,7 @@ func (h *BudgetSyncHandler) restoreBudgets(every time.Duration) {
 	h.mu.Unlock()
 	h.llmBudgetSpend().notRead()
 	h.identityBudgets().notRead()
-	pending := []func(*gorm.DB) error{h.loadBudgetDetails, h.loadAppBlocks, h.loadLLMBlocks, h.loadIdentityBudgets, h.loadLLMSpend, h.loadIdentitySpend}
+	pending := []func(*gorm.DB) error{h.loadBudgetDetails, h.loadAppBlocks, h.loadLLMBlocks, h.loadIdentityBudgets, h.loadLLMSpend, h.loadIdentitySpend, h.sessionSpends().load}
 	// A failure is logged once here; gorm would log every try.
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stopRestore, h.restoreDone = cancel, make(chan struct{})
@@ -450,7 +473,7 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 
 	h.identityRecalculated = h.identityRecalculated || payload.SpendRecalculated
 	if payload.IdentityIncluded {
-		h.syncIdentityBudgets(payload.IdentityBudgets, h.identityRecalculated)
+		h.syncIdentityBudgets(slices.Concat(payload.IdentityBudgets, payload.LogOnlyIdentityBudgets), h.identityRecalculated)
 		h.identityRecalculated = false
 	}
 

@@ -59,8 +59,8 @@ const pendingFor = (namespace) => {
       total: 3,
       changes: [
         { type: "llm", id: 1, name: "OpenAI", change: "updated", at: new Date().toISOString() },
-        { type: "app", id: 7, name: "Support bot", change: "created", at: new Date().toISOString() },
-        { type: "app", id: 8, name: "Old bot", change: "deleted", at: new Date().toISOString() },
+        { type: "filter", id: 7, name: "Guard", change: "created", at: new Date().toISOString() },
+        { type: "filter", id: 8, name: "Old guard", change: "deleted", at: new Date().toISOString() },
       ],
     });
   }
@@ -120,12 +120,12 @@ describe("PushConfigurationModal", () => {
     expect(await screen.findByTestId("pending-changes-default")).toBeInTheDocument();
     expect(screen.getByText(/3 changes since the last push at/)).toBeInTheDocument();
     expect(screen.getByText("Model providers")).toBeInTheDocument();
-    expect(screen.getByText("Apps")).toBeInTheDocument();
+    expect(screen.getByText("Filters")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "OpenAI" })).toHaveAttribute("href", "/admin/llms/1");
-    expect(screen.getByRole("link", { name: "Support bot" })).toHaveAttribute("href", "/admin/apps/7");
+    expect(screen.getByRole("link", { name: "Guard" })).toHaveAttribute("href", "/admin/filters/7");
     // Deleted objects have no page to link to.
-    expect(screen.queryByRole("link", { name: "Old bot" })).not.toBeInTheDocument();
-    expect(screen.getByText("Old bot")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Old guard" })).not.toBeInTheDocument();
+    expect(screen.getByText("Old guard")).toBeInTheDocument();
     expect(screen.getAllByText("updated").length).toBeGreaterThan(0);
     expect(edgeGatewayService.getPendingChanges).toHaveBeenCalledWith("default");
     expect(edgeGatewayService.getPendingChanges).toHaveBeenCalledWith("team-a");

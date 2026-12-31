@@ -16,14 +16,19 @@ import (
 
 // budgetDetails is what the control plane last said of the budgets behind
 // refusals (Enterprise): which budget each block is of, and the settings of
-// budgets. A value is never changed once it is in a BudgetDetails.
+// budgets. It also has the spend caps per coding session. A value is never changed
+// once it is in a BudgetDetails.
 type budgetDetails struct {
 	Apps    map[uint32]budget.BlockingBudget `json:"apps,omitempty"`
 	LLMs    map[uint32]budget.BlockingBudget `json:"llms,omitempty"`
 	Members map[uint32]uint                  `json:"members,omitempty"`
 	Budgets []budget.EdgeBudgetSettings      `json:"budgets,omitempty"`
 
-	settings map[budgetOwner]budget.EdgeBudgetSettings // Budgets
+	SessionCaps      []budget.SessionCapData `json:"session_caps,omitempty"`
+	SessionClassCaps []budget.SessionCapData `json:"session_class_caps,omitempty"`
+
+	sessionCaps budget.SessionCaps                        // SessionCaps and SessionClassCaps
+	settings    map[budgetOwner]budget.EdgeBudgetSettings // Budgets
 }
 
 type budgetOwner struct {
@@ -51,6 +56,7 @@ func (b *BudgetDetails) store(d budgetDetails) {
 	for _, s := range d.Budgets {
 		d.settings[budgetOwner{s.Scope, s.ScopeID}] = s
 	}
+	d.sessionCaps = budget.NewSessionCaps(d.SessionCaps, d.SessionClassCaps)
 	b.p.Store(&d)
 }
 
@@ -58,6 +64,53 @@ func (b *BudgetDetails) store(d budgetDetails) {
 func (b *BudgetDetails) member(appID uint) (uint, bool) {
 	id, ok := b.load().Members[uint32(appID)]
 	return id, ok
+}
+
+// syncedSettings are the settings of a budget as the control plane last sent
+// them; the zero value is those of a budget without any.
+type syncedSettings struct{ budget.EdgeBudgetSettings }
+
+func (b *BudgetDetails) of(scope models.BudgetScope, id uint) syncedSettings {
+	return syncedSettings{b.load().settings[budgetOwner{scope, id}]}
+}
+
+// ofApp is of for an App's own budget: that of a project member's App is the
+// member's.
+func (b *BudgetDetails) ofApp(appID uint) syncedSettings {
+	if member, ok := b.member(appID); ok {
+		return b.of(models.BudgetScopeProjectMember, member)
+	}
+	return b.of(models.BudgetScopeApp, appID)
+}
+
+// amount is the budget's amount, which the configuration may have as
+// configured: that says 0 for a log-only budget, and can be older.
+func (s syncedSettings) amount(configured float64) float64 {
+	if s.Limit != nil {
+		return *s.Limit
+	}
+	return configured
+}
+
+// wouldBlock is why a log-only budget would refuse whatever the spend is, ""
+// when it would not.
+func wouldBlock(s syncedSettings, name string) string {
+	switch {
+	case s.Mode != models.BudgetModeLogOnly:
+		return ""
+	case s.Block != "":
+		return s.Block
+	case s.Limit != nil && *s.Limit <= 0:
+		return name + " exceeded (budget is 0)"
+	}
+	return ""
+}
+
+// refusesAll reports whether the budget enforces an amount of 0. Its block says
+// so too, but a sync can bring the settings without the blocks, when the control
+// plane could not work them out.
+func (s syncedSettings) refusesAll() bool {
+	return s.Mode != models.BudgetModeLogOnly && s.Limit != nil && *s.Limit <= 0
 }
 
 // refusal is err, the refusal of a budget that is used up, with its details.
@@ -83,8 +136,8 @@ type detailsSync struct {
 	read bool
 	// stored is what the database has.
 	stored string
-	// apps, llms and settings are set once a sync has brought them.
-	apps, llms, settings bool
+	// apps, llms, settings and sessionCaps are set once a sync has brought them.
+	apps, llms, settings, sessionCaps bool
 }
 
 func (h *BudgetSyncHandler) budgetDetails() *BudgetDetails {
@@ -107,6 +160,9 @@ func (h *BudgetSyncHandler) syncBudgetDetails(p *BudgetSyncPayload) {
 	}
 	if p.Settings != nil {
 		d.Members, d.Budgets, h.detailsSync.settings = p.Settings.Members, p.Settings.Budgets, true
+	}
+	if p.SessionCapsIncluded {
+		d.SessionCaps, d.SessionClassCaps, h.detailsSync.sessionCaps = p.SessionCaps, p.SessionClassCaps, true
 	}
 	h.budgetDetails().store(d)
 	h.storeBudgetDetails(d)
@@ -155,6 +211,9 @@ func (h *BudgetSyncHandler) loadBudgetDetails(db *gorm.DB) error {
 	}
 	if !h.detailsSync.settings {
 		d.Members, d.Budgets = stored.Members, stored.Budgets
+	}
+	if !h.detailsSync.sessionCaps {
+		d.SessionCaps, d.SessionClassCaps = stored.SessionCaps, stored.SessionClassCaps
 	}
 	h.budgetDetails().store(d)
 	h.detailsSync.read, h.detailsSync.stored = true, row.Data

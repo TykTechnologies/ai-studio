@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/extract"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 )
 
 // goAnalyzeFor is goAnalyze for the analysis of a request's response: it
@@ -41,27 +42,52 @@ func noteFirstToken(r *http.Request, ttft time.Duration) {
 	}
 }
 
+// markModelCall makes ev an llm_inference span and puts the gateway's request
+// id on it, the one the call's proxy log and usage record have (TAS-138). It
+// never mints one: with no id in ctx the span has none.
+func markModelCall(ctx context.Context, ev *agenttrace.Event) {
+	ev.Kind = agenttrace.KindLLMInference
+	setRequestID(ev, requestid.FromContext(ctx))
+}
+
+// setRequestID puts id on ev, unless it is not one of the gateway's.
+func setRequestID(ev *agenttrace.Event, id string) {
+	if !requestid.Valid(id) {
+		return
+	}
+	if ev.Attributes == nil {
+		ev.Attributes = map[string]string{}
+	}
+	ev.Attributes[agenttrace.AttrRequestID] = id
+}
+
 // captureLLM completes the request's llm_inference capture (spec §3.2) on
 // the analytics goroutine, after the response was sent: the extraction
 // library parses the bodies here, never on the request path (§10). Usage
 // and cost are copied from the chat record the analytics just built, never
 // computed again. The bodies go to the content pipeline through CaptureRaw;
 // the capture sees them before the ProxyLog's truncation and DontLogBodies,
-// because what may be kept is the content pipeline's decision.
-func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, record *models.LLMChatRecord, reqBody, respBody []byte, streamed bool) {
+// because what may be kept is the content pipeline's decision. A streamed
+// response comes with the dialect it was relayed in, which names the request's
+// format too: r may be the upstream request, whose path does not tell it.
+// Without a dialect the format is taken from r, which must then be the client's.
+func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, record *models.LLMChatRecord, reqBody, respBody []byte, streamed bool, dialect streamDialect) {
 	rec := agenttrace.From(r.Context())
 	if rec == nil || llm == nil {
 		return
 	}
 	reqBody = captureRequestBody(r.Context(), reqBody)
 	fp := agenttrace.CurrentFingerprinter()
-	format := requestFilterFormatFor(r, llm)
+	format := string(dialect)
+	if format == "" {
+		format = requestFilterFormatFor(r, llm)
+	}
 	var x agenttrace.Extracts
 	var serverTools int
 	var streamModel string
 	if streamed {
 		ct, _ := r.Context().Value(upstreamContentTypeKey{}).(string)
-		res := captureStreamedResponse(r, llm, ct, respBody, 0, fp)
+		res := captureStreamedResponse(ct, streamDialect(format), respBody, 0, fp)
 		x, serverTools, streamModel = res.Extracts, len(res.ServerToolCalls), res.Model
 	} else if resp, err := extract.ParseResponse(format, respBody, fp); err == nil {
 		resp.Apply(&x)
@@ -72,7 +98,7 @@ func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, r
 	}
 	requested := requestedModel(r)
 	rec.Update(func(ev *agenttrace.Event) {
-		ev.Kind = agenttrace.KindLLMInference
+		markModelCall(r.Context(), ev)
 		ev.Provider = metrics.GenAIProviderName(string(llm.Vendor))
 		ev.Operation = metrics.OperationChat
 		ev.RequestModel = firstNonEmptyString(requested, llm.DefaultModel)
@@ -144,7 +170,7 @@ func (p *Proxy) captureOuterCallAs(r *http.Request, format string, served llmAtt
 	}
 	if served.conf == nil {
 		rec.Update(func(ev *agenttrace.Event) {
-			ev.Kind = agenttrace.KindLLMInference
+			markModelCall(r.Context(), ev)
 			ev.Attempt = uint32(tried)
 			ev.HTTPStatus, ev.Status = status, agenttrace.StatusError
 		})
@@ -161,7 +187,7 @@ func (p *Proxy) captureOuterCallAs(r *http.Request, format string, served llmAtt
 			req.Apply(&x)
 		}
 		rec.Update(func(ev *agenttrace.Event) {
-			ev.Kind = agenttrace.KindLLMInference
+			markModelCall(r.Context(), ev)
 			ev.Provider = metrics.GenAIProviderName(string(served.conf.Vendor))
 			ev.Operation = metrics.OperationChat
 			ev.RequestModel, ev.ResponseModel = served.model, served.model
@@ -210,7 +236,7 @@ func (p *Proxy) captureOuterFailure(r *http.Request, format string, attempted ll
 			req.Apply(&x)
 		}
 		rec.Update(func(ev *agenttrace.Event) {
-			ev.Kind = agenttrace.KindLLMInference
+			markModelCall(r.Context(), ev)
 			ev.Provider = metrics.GenAIProviderName(string(attempted.conf.Vendor))
 			ev.Operation = metrics.OperationChat
 			ev.RequestModel = attempted.model

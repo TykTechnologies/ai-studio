@@ -195,6 +195,20 @@ export const viewForTurn = (w, bounds) => {
   return { from: Math.max(bounds.from, w.from - pad), to: Math.min(bounds.to, Math.max(w.to, w.from + 1) + pad) };
 };
 
+/** view if it shows span, else the span's turn: a view of too many turns shows turns, not spans. */
+export const viewShowing = (view, span, windows, bounds) => {
+  const turns = windows.filter((w) => w.to >= view.from && w.from <= view.to).length;
+  if (turns <= ZOOM_OPEN_TURNS && inRange(span, view)) return view;
+  const turn = windows.find((w) => w.traceId === span.trace_id);
+  return turn ? viewForTurn(turn, bounds) : viewForSpan(span, bounds);
+};
+
+/** The index of the row that shows spanId, as a bar or a tick on one; -1 if none does. */
+export const timelineRowOf = (rows, spanId) =>
+  rows.findIndex(
+    (r) => r.type === "row" && r.spans.some((s) => s.span_id === spanId || (!r.events && (r.ticks.get(s.span_id) || []).some((t) => t.span_id === spanId))),
+  );
+
 /** The index of the turn the view is on: the last one starting at or before its middle. */
 export const currentTurn = (windows, view) => {
   const mid = (view.from + view.to) / 2;

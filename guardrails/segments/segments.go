@@ -328,6 +328,10 @@ type Options struct {
 	// ToolDefinitions adds a unit for each tool the request offers the
 	// model (see definitions.go), after the conversation's units.
 	ToolDefinitions bool
+	// LeavesOnly leaves Text and Joined empty, for a caller that reads the
+	// units' leaves alone. LeafOffsets and MapRewrite can't be used on such
+	// units, and with ToolCalls a call's Context is empty.
+	LeavesOnly bool
 }
 
 // ExtractUnitsWith is ExtractUnits with opts.
@@ -564,11 +568,15 @@ func (x *extraction) walk(u *Unit, n *node, path string, keys bool, skip func(st
 			if keys {
 				x.detect(u, k)
 			}
-			x.walk(u, n.vals[i], pointer(path, k), keys, skip)
+			if v := n.vals[i]; v.kind != nodeScalar {
+				x.walk(u, v, pointer(path, k), keys, skip)
+			}
 		}
 	case nodeArray:
 		for i, v := range n.vals {
-			x.walk(u, v, pointerIndex(path, i), keys, skip)
+			if v.kind != nodeScalar {
+				x.walk(u, v, pointerIndex(path, i), keys, skip)
+			}
 		}
 	}
 }
@@ -593,7 +601,9 @@ func (x *extraction) finish() {
 		}
 		renumber[u.Index] = len(kept)
 		u.Index = len(kept)
-		u.buildText()
+		if !x.opts.LeavesOnly {
+			u.buildText()
+		}
 		kept = append(kept, u)
 	}
 	x.units = kept

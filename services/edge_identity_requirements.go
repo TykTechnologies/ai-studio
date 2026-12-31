@@ -34,12 +34,35 @@ func (s *EdgeService) EdgesWithoutIdentityBudgets(ctx context.Context) ([]OlderP
 	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilityIdentityBudgets)
 }
 
+// EdgesWithoutSessionCaps lists the edges, other than disconnected ones, that
+// did not report models.EdgeCapabilitySessionCaps: they do not enforce spend
+// caps per coding session.
+func (s *EdgeService) EdgesWithoutSessionCaps(ctx context.Context) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilitySessionCaps)
+}
+
+// EdgesWithoutSessionClassCaps lists the edges, as EdgesWithoutSessionCaps does,
+// that did not report models.EdgeCapabilitySessionClassCaps: they do not enforce
+// caps for autonomous sessions.
+func (s *EdgeService) EdgesWithoutSessionClassCaps(ctx context.Context) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilitySessionClassCaps)
+}
+
 // EdgesWithoutLogOnlyFilters lists the edges, as
 // EdgesWithoutIdentityRequirements does, that did not report
 // models.EdgeCapabilityLogOnlyFilters: while one of them is there, no edge of
 // its namespace gets a log-only filter.
 func (s *EdgeService) EdgesWithoutLogOnlyFilters(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
 	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityLogOnlyFilters)
+}
+
+// EdgesWithoutLogOnlyBudgets lists the edges, as
+// EdgesWithoutIdentityRequirements does, that did not report
+// models.EdgeCapabilityLogOnlyBudgets: they enforce a budget that is put in
+// log-only mode until they get their configuration again, and do not enforce
+// one that is switched back until then either.
+func (s *EdgeService) EdgesWithoutLogOnlyBudgets(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityLogOnlyBudgets)
 }
 
 // edgesWithoutCapability lists the edges, other than disconnected ones, that

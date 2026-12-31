@@ -753,6 +753,9 @@ message AnalyticsEvent {
   string vcs_type = 77;
   string vcs_repository = 78;
   string vcs_revision = 79;
+  // The agent trace (32 hex) of trace_span_id, when the client declared it.
+  // Empty otherwise, and from older edges. Lands in proxy_logs.trace_id.
+  string trace_id = 80;
 }
 
 // LedgerCallProto is one call in the context ledger, the ledger_calls columns
@@ -1074,11 +1077,14 @@ message CaptureDeclaredContextProto {
   string client_info = 18;
   map<string, string> baggage = 19;
   // Coding-harness declarations (bead jyx.52): the turn id a harness
-  // declares (Codex CLI), its sub-agent instance id (Claude Code) and the
-  // harness name (claude_code, codex_cli, opencode).
+  // declares (Codex CLI, Claude Code), its sub-agent instance id (Claude Code)
+  // and the harness name (claude_code, codex_cli, opencode).
   string turn_id = 20;
   string sub_agent_id = 21;
   string harness = 22;
+  // What the harness says the request is for (Claude Code): main, subagent,
+  // compaction or auxiliary. The hub ignores any other value.
+  string request_class = 23;
 }
 
 message CaptureToolCallProto {

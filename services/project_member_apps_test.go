@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -63,6 +65,170 @@ func TestCreateMemberApp(t *testing.T) {
 	apps, _, _, err := svc.ListAppsByUserID(owner.ID, 10, 1, true, "", models.ExcludeMemberApps)
 	require.NoError(t, err)
 	assert.Empty(t, apps)
+}
+
+// pluginAssetFixture is a person about to join a project that holds an LLM and
+// two instances of a plugin resource.
+func pluginAssetFixture(t *testing.T) (*Service, projects.MemberAppSpec) {
+	t.Helper()
+	svc, db := setupAppTest(t)
+	owner := createTestAppUser(t, svc, "joiner@example.test", "Mia")
+	llm := createTestAppLLM(t, svc, "joined-llm", 10)
+	plugin := &models.Plugin{Name: "Servers", Command: "/usr/bin/servers", HookType: models.HookTypeResourceProvider, IsActive: true}
+	require.NoError(t, db.Create(plugin).Error)
+	require.NoError(t, db.Create(&models.PluginResourceType{PluginID: plugin.ID, Slug: "mcp_servers", Name: "MCP Servers",
+		AccessGrantedViaApp: true, IsActive: true}).Error)
+	p := &models.Project{Name: "Apollo", BudgetCode: "APL-PR", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	instance := strconv.FormatUint(uint64(plugin.ID), 10) + ":mcp_servers:"
+	return svc, projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: "Apollo: Mia", Assets: []projects.Asset{
+		{Type: models.ProjectAssetLLM, ID: strconv.FormatUint(uint64(llm.ID), 10)},
+		{Type: models.ProjectAssetPluginResource, ID: instance + "one"},
+		{Type: models.ProjectAssetPluginResource, ID: instance + "two"},
+	}}
+}
+
+// A member App gets the project's plugin resources when it is created
+// (midsommar-clean-ldfr7); anyone else still cannot change them.
+func TestCreateMemberApp_PluginResources(t *testing.T) {
+	svc, spec := pluginAssetFixture(t)
+	for name, agent := range map[string]*projects.MemberAgent{"user": nil, "agent": {}} {
+		t.Run(name, func(t *testing.T) {
+			spec.Agent = agent
+			app, err := svc.CreateMemberApp(context.Background(), spec)
+			require.NoError(t, err)
+			assert.True(t, app.Credential.Active)
+			held, err := svc.GetAppPluginResources(app.ID)
+			require.NoError(t, err)
+			require.Len(t, held, 2)
+			assert.ElementsMatch(t, []string{"one", "two"}, []string{held[0].InstanceID, held[1].InstanceID})
+
+			for _, opts := range [][]AppOption{nil, {WithSelfService()}, {WithCapabilityActor(1, true)}} {
+				assert.ErrorIs(t, svc.SetAppPluginResources(app.ID, held[0].PluginResourceTypeID, []string{"other"}, opts...), projects.ErrManagedByProject)
+			}
+		})
+	}
+}
+
+// A member App that cannot be finished leaves nothing behind, whichever write
+// fails: no App, no credential and no grant.
+func TestCreateMemberApp_FailedLeavesNothing(t *testing.T) {
+	for name, on := range map[string]struct{ op, table string }{
+		"the App":            {"create", "apps"},
+		"an LLM":             {"create", "app_llms"},
+		"a plugin resource":  {"create", "app_plugin_resources"},
+		"switching on a key": {"update", "credentials"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, spec := pluginAssetFixture(t)
+			left := func() map[string]int64 {
+				got := map[string]int64{}
+				for table, model := range map[string]any{"apps": &models.App{}, "credentials": &models.Credential{}, "app_plugin_resources": &models.AppPluginResource{}} {
+					var n int64
+					require.NoError(t, svc.DB.Model(model).Count(&n).Error)
+					got[table] = n
+				}
+				var n int64
+				require.NoError(t, svc.DB.Table("app_llms").Count(&n).Error)
+				got["app_llms"] = n
+				return got
+			}
+			before := left()
+			refused, failed := errors.New("refused"), false
+			const cb = "test:fail_write"
+			fail := func(tx *gorm.DB) {
+				if tx.Statement.Table == on.table {
+					failed = true
+					_ = tx.AddError(refused)
+				}
+			}
+			if on.op == "create" {
+				require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register(cb, fail))
+			} else {
+				require.NoError(t, svc.DB.Callback().Update().Before("gorm:update").Register(cb, fail))
+			}
+			_, err := svc.CreateMemberApp(context.Background(), spec)
+			if on.op == "create" {
+				require.NoError(t, svc.DB.Callback().Create().Remove(cb))
+			} else {
+				require.NoError(t, svc.DB.Callback().Update().Remove(cb))
+			}
+			require.ErrorIs(t, err, refused)
+			require.True(t, failed)
+			assert.Equal(t, before, left())
+
+			_, err = svc.CreateMemberApp(context.Background(), spec)
+			assert.NoError(t, err, "joining again works")
+		})
+	}
+}
+
+// Whoever was told of a member App (system.app.created) is told when its
+// clean-up removes it; an App that failed earlier was never announced. A
+// clean-up that fails itself is logged with the App's ID, and says whether the
+// App is still there.
+func TestCreateMemberApp_CleanUpIsToldAndLogged(t *testing.T) {
+	type counts struct{ created, deleted, apps int64 }
+	for name, tc := range map[string]struct {
+		createFails, deleteFails string // tables
+		want                     counts
+		logged, notLogged        string
+	}{
+		"not announced yet":             {createFails: "app_llms", want: counts{}},
+		"announced":                     {createFails: "app_plugin_resources", want: counts{created: 1, deleted: 1}},
+		"the App cannot be deleted":     {createFails: "app_plugin_resources", deleteFails: "apps", want: counts{created: 1, apps: 1}, logged: "could not be removed and is still there", notLogged: "cleaning up after"},
+		"a step after the delete fails": {createFails: "app_plugin_resources", deleteFails: "access_tokens", want: counts{created: 1, deleted: 1}, logged: "cleaning up after the removed", notLogged: "still there"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, spec := pluginAssetFixture(t)
+			prev := logger.Log.Logger()
+			t.Cleanup(func() { logger.Use(prev) })
+			logs := &lockedBuffer{}
+			logger.Use(zerolog.New(logs).Level(zerolog.ErrorLevel))
+			bus := eventbridge.NewBus()
+			svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+			var created, deleted, appID atomic.Int64
+			bus.Subscribe(TopicAppCreated, func(eventbridge.Event) { created.Add(1) })
+			bus.Subscribe(TopicAppDeleted, func(eventbridge.Event) { deleted.Add(1) })
+
+			refused, stuck := errors.New("refused"), errors.New("stuck")
+			require.NoError(t, svc.DB.Callback().Create().After("gorm:create").Register("test:app_id", func(tx *gorm.DB) {
+				if app, ok := tx.Statement.Dest.(*models.App); ok && tx.Statement.Table == "apps" {
+					appID.Store(int64(app.ID))
+				}
+			}))
+			require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register("test:fail_create", func(tx *gorm.DB) {
+				if tx.Statement.Table == tc.createFails {
+					_ = tx.AddError(refused)
+				}
+			}))
+			require.NoError(t, svc.DB.Callback().Delete().Before("gorm:delete").Register("test:fail_delete", func(tx *gorm.DB) {
+				if tc.deleteFails != "" && tx.Statement.Table == tc.deleteFails {
+					_ = tx.AddError(stuck)
+				}
+			}))
+			_, err := svc.CreateMemberApp(context.Background(), spec)
+			require.ErrorIs(t, err, refused)
+
+			got := func() counts {
+				c := counts{created: created.Load(), deleted: deleted.Load()}
+				assert.NoError(t, svc.DB.Model(&models.App{}).Count(&c.apps).Error)
+				return c
+			}
+			assert.Eventually(t, func() bool { return got() == tc.want }, 2*time.Second, 5*time.Millisecond)
+			time.Sleep(50 * time.Millisecond) // nothing more is sent
+			assert.Equal(t, tc.want, got())
+			if tc.deleteFails == "" {
+				assert.Empty(t, logs.String())
+				return
+			}
+			require.ErrorIs(t, err, stuck)
+			assert.Contains(t, logs.String(), tc.logged)
+			assert.NotContains(t, logs.String(), tc.notLogged)
+			assert.NotContains(t, err.Error(), tc.notLogged)
+			assert.Regexp(t, `member App `+strconv.FormatInt(appID.Load(), 10)+`\b`, logs.String())
+		})
+	}
 }
 
 // A project sign-in rests on the member App. Suspending the member, or rotating

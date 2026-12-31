@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credsync"
@@ -69,8 +70,23 @@ func (s *ControlServer) ServesNamespace(appNamespace, edgeNamespace string) bool
 
 // AppConfig is an App as an edge receives it for a credential (the form
 // ValidateToken returns for pull-on-miss). app needs its LLMs, Tools,
-// Datasources and routers loaded, as credsync.Rows loads them.
-func (s *ControlServer) AppConfig(app *models.App) *pb.AppConfig { return s.convertAppToProto(app) }
+// Datasources and routers loaded, as credsync.Rows loads them; the mode of its
+// budget is read here if it was not. nil means that it could not be read: the
+// caller must stop, and not send the edge anything for this App.
+func (s *ControlServer) AppConfig(app *models.App) *pb.AppConfig {
+	if app.MonthlyBudget != nil && app.BudgetLogOnly == nil {
+		if err := models.ReadAppBudgetModes(s.db, app); err != nil {
+			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Reading the mode of an App's budget for an edge failed")
+			return nil
+		}
+	}
+	config, err := s.convertAppToProto(app)
+	if err != nil {
+		logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("Converting an App for an edge failed")
+		return nil
+	}
+	return config
+}
 
 // NodeID is this replica's cluster node ID.
 func (s *ControlServer) NodeID() string { return s.nodeID }

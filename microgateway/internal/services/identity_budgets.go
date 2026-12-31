@@ -96,11 +96,18 @@ func (b *IdentityBudgets) current(k identityBudgetKey, now time.Time) *identityB
 	return e
 }
 
-// Check refuses a request of the verified user and agent type when either
-// has a budget that is spent, or 0. The error names the kind of budget, never
-// the user or the amounts. It is a *budget.Refusal without the budget's
-// settings, unless the spend is in several currencies.
-func (b *IdentityBudgets) Check(userID uint, agentType string) error {
+// identityRefusal is a refusal without the budget's settings. With noDetails
+// it is only its error: no budget is used up (the spend is in several
+// currencies), or an older control plane does not say so.
+type identityRefusal struct {
+	budget.Refusal
+	noDetails bool
+}
+
+// Refusals returns one for each budget of the verified user and agent type
+// that is spent, or 0. Its error names the kind of budget, never the user or
+// the amounts.
+func (b *IdentityBudgets) Refusals(userID uint, agentType string) (refusals []identityRefusal) {
 	if !b.any.Load() {
 		return nil
 	}
@@ -127,13 +134,10 @@ func (b *IdentityBudgets) Check(userID uint, agentType string) error {
 		default:
 			continue
 		}
-		err := errors.New("budget exceeded: " + reason)
-		if e.limit > 0 && (e.mixed || e.id == 0 && e.block != "") {
-			return err // no budget is used up, or an older control plane does not say so
-		}
-		return &budget.Refusal{Budget: name, Scope: models.BudgetScopeIdentity, ScopeID: e.id, ResetsAt: e.end.Add(time.Second), Err: err}
+		refusals = append(refusals, identityRefusal{noDetails: e.limit > 0 && (e.mixed || e.id == 0 && e.block != ""), Refusal: budget.Refusal{
+			Budget: name, Scope: models.BudgetScopeIdentity, ScopeID: e.id, ResetsAt: e.end.Add(time.Second), Err: errors.New("budget exceeded: " + reason)}})
 	}
-	return nil
+	return refusals
 }
 
 // Record adds a request's cost, in dollars, to the budgets of its verified

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -122,6 +123,12 @@ func (p *Project) BeforeUpdate(tx *gorm.DB) error {
 		return err
 	}
 	return keepOnUpdate(tx)
+}
+
+// AfterDelete removes the caps of the project's sessions, which an id used
+// again must not have.
+func (p *Project) AfterDelete(tx *gorm.DB) error {
+	return DeleteSessionCaps(tx, SessionCapProject, strconv.FormatUint(uint64(p.ID), 10))
 }
 
 // syncCodeKeyOnUpdate validates and normalises the budget code an update

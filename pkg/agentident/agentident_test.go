@@ -57,6 +57,7 @@ func TestDetect_RecordedTraffic(t *testing.T) {
 		"opencode-1.18.23":    {OpenCode, "1.18.23", "X-Session-Id"},
 		"opencode-1.19.6":     {OpenCode, "1.19.6", "X-Opencode-Session-Id"},
 		"opencode-2.6.6":      {OpenCode, "2.6.6", "X-Opencode-Session-Id"},
+		"opencode-2.7.0":      {OpenCode, "2.7.0", "X-Opencode-Session-Id"},
 		"goose-1.64.0":        {Goose, "", "Agent-Session-Id"}, // sends no version
 		"copilot-cli-1.0.129": {Copilot, "1.0.129", "X-Client-Session-Id"},
 	}

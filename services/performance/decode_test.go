@@ -286,7 +286,7 @@ func referenceAgg(t *testing.T, db *gorm.DB, f Filter, from, to time.Time, key f
 // on random rollup rows (several LLMs, models, both streaming flags, rows of
 // another bucket version, rows without metrics).
 func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		migrateAnalytics(t, db)
 		rng := rand.New(rand.NewSource(3))
 		start := rollNow.Truncate(time.Hour).Add(-72 * time.Hour)
@@ -326,6 +326,13 @@ func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
 			}
 		}
 		require.NoError(t, db.CreateInBatches(rows, 200).Error)
+		// The reader and referenceAgg both read without ORDER BY, and a sum of
+		// floats depends in its last digits on the order of the rows. With the
+		// table's statistics in place both queries get the same plan and so the
+		// same order; otherwise autovacuum can add them between the two.
+		if e == pgtest.Postgres {
+			require.NoError(t, db.Exec("ANALYZE performance_rollup_hours").Error)
+		}
 
 		r := testReader(db, config.PerformanceConfig{})
 		ctx := context.Background()

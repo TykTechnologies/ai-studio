@@ -171,7 +171,7 @@ func captureBedrock(r *http.Request, llm *models.LLM, app *models.App, modelID s
 		status = proxyLog.ResponseCode
 	}
 	bt.rec.Update(func(ev *agenttrace.Event) {
-		ev.Kind = agenttrace.KindLLMInference
+		markModelCall(r.Context(), ev)
 		ev.Provider = metrics.GenAIProviderName(string(llm.Vendor))
 		ev.Operation = metrics.OperationChat
 		ev.RequestModel, ev.ResponseModel = modelID, modelID

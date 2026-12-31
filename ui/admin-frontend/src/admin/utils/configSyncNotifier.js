@@ -12,8 +12,9 @@
  * context, and keeps every form from having to remember to do this itself.
  */
 
-// Resources whose changes have to be pushed to the edge before they take
-// effect. Matched against the request path.
+// Resources whose changes refresh the sync status. Most have to be pushed to
+// the edge before they take effect; NOT_A_SAVE lists what does not. Matched
+// against the request path.
 const GATEWAY_AFFECTING = [
   /^\/?llms(\/|$)/,
   /^\/?filters(\/|$)/,
@@ -54,16 +55,16 @@ export const affectsGatewayConfig = (method, url) => {
 // Requests to a gateway-affecting resource that do not save it: a filter
 // test run and a plugin's own RPC calls. They still refresh sync status, but
 // they are not "you just saved this" moments, so they raise no push reminder.
-// Nor do an agent's status, an App's key switched on or off, or an App's
-// identities bound, removed, approved or rejected: connected edges get them
-// within seconds, without a push.
+// Nor does a change to an App: edges get it without a push. Only the parts of
+// an App that travel in the pushed configuration do: its guardrail exceptions,
+// guardrail capability and trusted prompt templates. (Saving an App can also
+// reset its capability, and switching it off or deleting it takes all three out;
+// the pending changes list shows those.)
 const NOT_A_SAVE = [
   /^\/?filters\/test$/,
   /^\/?plugins\/[^/]+\/rpc(\/|$)/,
-  /^\/?apps\/[^/]+\/(suspend|reactivate|revoke)$/,
-  /^\/?apps\/[^/]+\/(activate|deactivate)-credential$/,
-  /^\/?apps\/[^/]+\/token-binding(\/(approve|reject))?$/,
-  /^\/?apps\/[^/]+\/bindings(\/[^/]+)?$/,
+  /^\/?apps(\/[^/]+)?$/,
+  /^\/?apps\/[^/]+\/(?!guardrail-exceptions|guardrail-capability|prompt-templates)/,
 ];
 
 /**

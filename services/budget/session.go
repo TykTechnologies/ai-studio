@@ -1,0 +1,31 @@
+package budget
+
+// SessionCapData is one spend cap per coding session in a budget.sync event
+// (models.SessionCap).
+type SessionCapData struct {
+	Scope   string `json:"scope"`
+	ScopeID string `json:"scope_id"`
+	// Amount is in the unit of the spend, like a budget.
+	Amount float64 `json:"amount"`
+	// AutonomyClass is the class of sessions that the cap is for, "" for every
+	// session. The budget sync sends those with a class apart
+	// (BudgetSyncPayload.SessionClassCaps).
+	AutonomyClass string `json:"autonomy_class,omitempty"`
+}
+
+// Session is the coding session of a request, and what its caps depend on.
+// ID, ParentID, AgentType and Autonomy are the client's word: they never raise
+// a limit, and may stop a session earlier. A session counts within its App and
+// its verified user, so nobody can use up another user's cap.
+type Session struct {
+	AppID, UserID uint // UserID 0: no verified user
+	ID            string
+	// ParentID is the session that started this one, whose caps it counts
+	// towards and has to be within too.
+	ParentID  string
+	ProjectID uint // 0: none
+	AgentType string
+	// Autonomy is how the agent says it runs (agentident.Call), "" if nothing is
+	// known. It can only add a cap.
+	Autonomy string
+}

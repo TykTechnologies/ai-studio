@@ -31,6 +31,9 @@ type node struct {
 	start, end int // byte span of the whole value in the body
 	keys       []string
 	vals       []*node // object member values (parallel to keys) or array elements
+	// index is where each key is in keys, for a request's object of more than
+	// smallObject members. The parser fills it, so reading it is no race.
+	index map[string]int
 	// str is a string node's decoded value once text has read it, so a Doc
 	// read several ways decodes each string once. A tree is read by one
 	// goroutine at a time.
@@ -65,6 +68,12 @@ const Readings = int(readAnyCase) + 1
 // get returns the object member named key, or nil.
 func (n *node) get(key string) *node {
 	if n == nil || n.kind != nodeObject {
+		return nil
+	}
+	if n.index != nil {
+		if i, ok := n.index[key]; ok {
+			return n.vals[i]
+		}
 		return nil
 	}
 	var v *node
@@ -220,14 +229,14 @@ func (p *treeParser) skipString() {
 }
 
 // smallObject is the member count up to which repeated keys are found by a
-// linear scan; larger objects use a set.
+// linear scan, and a member by its name; larger objects use a map.
 const smallObject = 16
 
 func (p *treeParser) object() (*node, error) {
 	n := &node{kind: nodeObject, start: p.i, how: p.how}
 	p.i++
 	p.ws()
-	var seen map[string]struct{}
+	var seen map[string]int
 	for p.b[p.i] != '}' {
 		ks := p.i
 		p.skipString()
@@ -258,12 +267,16 @@ func (p *treeParser) object() (*node, error) {
 	}
 	p.i++
 	n.end = p.i
+	if p.how == nil { // get reads a response's repeated keys in several ways
+		n.index = seen
+	}
 	return n, nil
 }
 
 // has reports whether key is already a member of the object being built,
-// switching to a set once the object outgrows a linear scan.
-func (n *node) has(key string, seen *map[string]struct{}) bool {
+// switching to a map once the object outgrows a linear scan. The caller adds a
+// key that is not.
+func (n *node) has(key string, seen *map[string]int) bool {
 	if *seen == nil && len(n.keys) < smallObject {
 		for _, k := range n.keys {
 			if k == key {
@@ -273,15 +286,15 @@ func (n *node) has(key string, seen *map[string]struct{}) bool {
 		return false
 	}
 	if *seen == nil {
-		*seen = make(map[string]struct{}, len(n.keys)*2)
-		for _, k := range n.keys {
-			(*seen)[k] = struct{}{}
+		*seen = make(map[string]int, len(n.keys)*2)
+		for i, k := range n.keys {
+			(*seen)[k] = i
 		}
 	}
 	if _, dup := (*seen)[key]; dup {
 		return true
 	}
-	(*seen)[key] = struct{}{}
+	(*seen)[key] = len(n.keys)
 	return false
 }
 

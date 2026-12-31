@@ -46,8 +46,15 @@ func (x *identityBudgetTest) data(scope, key string, limit, usage float64, block
 
 func (x *identityBudgetTest) sync(p BudgetSyncPayload) {
 	x.t.Helper()
+	p.BlocksIncluded, p.LLMIncluded = true, true
+	x.syncOnly(p)
+}
+
+// syncOnly is sync without the blocks, unless p says that it has them.
+func (x *identityBudgetTest) syncOnly(p BudgetSyncPayload) {
+	x.t.Helper()
 	x.seq++
-	p.SequenceNumber, p.BlocksIncluded, p.LLMIncluded = x.seq, true, true
+	p.SequenceNumber = x.seq
 	ev, err := eventbridge.NewEvent(BudgetSyncTopic, "control", eventbridge.DirDown, p)
 	require.NoError(x.t, err)
 	x.h.HandleBudgetSync(ev)

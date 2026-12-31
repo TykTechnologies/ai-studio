@@ -237,6 +237,9 @@ func (r *SemanticRouter) Update(db *gorm.DB) error {
 // its slug in the unique index and block a new router of the same name.
 func (r *SemanticRouter) Delete(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := touchAppsOf(tx, "app_semantic_routers", "semantic_router_id", r.ID); err != nil {
+			return err
+		}
 		for _, table := range []string{"app_semantic_routers", "catalogue_semantic_routers"} {
 			if err := tx.Exec("DELETE FROM "+table+" WHERE semantic_router_id = ?", r.ID).Error; err != nil {
 				return err

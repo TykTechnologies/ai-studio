@@ -21,6 +21,7 @@ import { PrimaryButton, SecondaryOutlineButton } from '../../styles/sharedStyles
 import ConfirmationDialog from '../common/ConfirmationDialog';
 import BudgetField from '../common/BudgetField';
 import BudgetAlertThresholds, { formatThresholds, useBudgetAlerts } from '../common/BudgetAlertThresholds';
+import SessionCaps, { useSessionCaps } from '../common/SessionCaps';
 import { getProjectBudget, resetProjectBudget, updateProject } from '../../services/projectsService';
 import { MixedCurrencyNote, StatTile, TileRow } from './governance/GovernanceParts';
 import {
@@ -81,6 +82,7 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
   const [saving, setSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const alerts = useBudgetAlerts(`/projects/${projectId}`);
+  const caps = useSessionCaps(`/projects/${projectId}`);
 
   const show = (r) => {
     setReport(r);
@@ -115,17 +117,19 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
   const budgetDirty = Object.keys(changes).length > 0;
   const showAlerts = alerts.applied && hasAmount(form.monthly_budget);
   const alertsDirty = canEditBudget && showAlerts && alerts.dirty;
+  const capsDirty = canEditBudget && caps.dirty;
 
   const save = async () => {
     setSaving(true);
     try {
       if (budgetDirty) await updateProject(projectId, changes);
       const alertsError = alertsDirty ? await alerts.save() : null;
-      setMessage(
-        alertsError
-          ? { severity: 'error', text: `The alert thresholds were not saved: ${alertsError}` }
-          : { severity: 'success', text: 'Budget saved' },
-      );
+      const capsError = capsDirty ? await caps.save() : null;
+      const errors = [
+        alertsError && `The alert thresholds were not saved: ${alertsError}`,
+        capsError && `The session spend cap was not saved: ${capsError}`,
+      ].filter(Boolean);
+      setMessage(errors.length ? { severity: 'error', text: errors.join(' ') } : { severity: 'success', text: 'Budget saved' });
       await load();
       if (onChanged) onChanged();
     } catch (err) {
@@ -265,10 +269,15 @@ const ProjectBudgetTab = ({ projectId, canEditBudget = false, canAllocate = fals
             testIdPrefix="budget-allocation"
           />
         </Grid>
+        {caps.available && (
+          <Grid item xs={12} md={8}>
+            <SessionCaps caps={caps} disabled={!canEditBudget} />
+          </Grid>
+        )}
         {canAllocate && (
           <Grid item xs={12}>
             <Box display="flex" gap={2}>
-              <PrimaryButton variant="contained" onClick={save} disabled={!(budgetDirty || alertsDirty) || (alertsDirty && Boolean(alerts.error)) || saving} data-testid="budget-save">
+              <PrimaryButton variant="contained" onClick={save} disabled={!(budgetDirty || alertsDirty || capsDirty) || (alertsDirty && Boolean(alerts.error)) || (capsDirty && caps.invalid) || saving} data-testid="budget-save">
                 Save
               </PrimaryButton>
               {canEditBudget && (

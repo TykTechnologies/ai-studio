@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -299,6 +300,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				ActingAgent:         event.ActingAgent,
 				Identity:            proxyLog.Identity,
 				TraceSpanID:         proxyLog.TraceSpanID,
+				TraceID:             proxyLog.TraceID,
 				RequestKind:         string(record.RequestKind),
 				DecisionQuestions:   record.DecisionQuestions,
 				DecisionRefusals:    record.DecisionRefusals,
@@ -349,6 +351,8 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 			OnBehalfOf:          event.OnBehalfOf,
 			ActingAgent:         event.ActingAgent,
 			Identity:            proxyLog.Identity,
+			TraceSpanID:         proxyLog.TraceSpanID,
+			TraceID:             proxyLog.TraceID,
 			RequestKind:         string(proxyLog.RequestKind),
 			GatewayRequestID:    proxyLog.RequestID,
 			ClientRequestID:     proxyLog.ClientRequestID,
@@ -616,7 +620,7 @@ func applyRecordIdentity(event *database.AnalyticsEvent, record *models.LLMChatR
 }
 
 // recordBudgetUsage records a priced request against its App's budget, and
-// those of its verified user and agent type.
+// those of its verified user and agent type, and its coding session.
 func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRecord) {
 	if h.budgetService == nil || record.Cost <= 0 {
 		return
@@ -624,6 +628,9 @@ func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRe
 	if s, ok := h.budgetService.(identityBudgetService); ok {
 		userID, agentType := record.BudgetIdentity()
 		s.RecordIdentityUsage(userID, agentType, record.Cost/10000.0)
+	}
+	if s, ok := h.budgetService.(sessionCapService); ok {
+		s.RecordSessionUsage(sessionOf(record), record.Cost/10000.0)
 	}
 	if err := h.budgetService.RecordUsage(
 		record.AppID,
@@ -639,6 +646,17 @@ func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRe
 			Msg("Failed to record budget usage")
 		// Don't fail analytics recording if budget recording fails
 	}
+}
+
+// sessionOf is the coding session a record's cost counts towards: that of
+// proxy.checkSessionCap.
+func sessionOf(record *models.LLMChatRecord) budget.Session {
+	userID, _ := record.BudgetIdentity()
+	of := budget.Session{AppID: record.AppID, UserID: userID, ID: record.SessionID, AgentType: record.AgentTypeID, Autonomy: string(record.Autonomy)}
+	if record.SessionBinding == models.WorkUnitInferred { // the agent's own id
+		of.ParentID = record.ParentSessionID
+	}
+	return of
 }
 
 // store hands the row to the writer, or writes it directly when the handler

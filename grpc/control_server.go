@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1472,6 +1471,10 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		Str("app_name", app.Name).
 		Msg("AI Studio control server: token validation successful")
 
+	if err := models.ReadAppBudgetModes(s.db, &app); err != nil {
+		logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("AI Studio control server: reading the mode of the App's budget failed during token validation")
+		return nil, status.Error(codes.Internal, "token validation failed")
+	}
 	response := &pb.TokenValidationResponse{
 		Valid:     true,
 		AppId:     uint32(app.ID),
@@ -1483,7 +1486,10 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 
 	// The App for pull-on-miss sync (its namespace was checked above).
 	{
-		response.App = s.convertAppToProto(&app)
+		if response.App, err = s.convertAppToProto(&app); err != nil {
+			logger.Log.Error().Err(err).Uint("app_id", app.ID).Msg("AI Studio control server: converting the App failed during token validation")
+			return nil, status.Error(codes.Internal, "token validation failed")
+		}
 
 		logger.Log.Debug().
 			Uint("app_id", app.ID).
@@ -1598,6 +1604,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			// The agent tracing link, kept only when well-formed (edge
 			// values are untrusted).
 			proxyLogs[i].TraceSpanID = edgeTraceSpanID(event.TraceSpanId)
+			proxyLogs[i].TraceID = edgeTraceID(event.TraceId)
 
 			// Create LLMChatRecord for analytics (tokens, cost, usage tracking)
 			chatRecords[i] = &models.LLMChatRecord{
@@ -1671,6 +1678,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			// The spend record links to its proxy log by the same id, and
 			// says it came from an edge.
 			chatRecords[i].RequestID = proxyLogs[i].RequestID
+			chatRecords[i].TraceSpanID = proxyLogs[i].TraceSpanID
 			chatRecords[i].Source = models.RecordSourceEdge
 			if kind == models.DecisionRequest {
 				chatRecords[i].Choices = int(event.Choices)
@@ -2160,6 +2168,11 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 	// what FilterIds carries).
 	filterOrderIndex := map[uint]int32{}
 
+	budgetModes, err := readEdgeBudgetModes(s.db)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the budgets' modes: %w", err)
+	}
+
 	// Convert LLMs to protobuf with complete configuration
 	for _, llm := range llms {
 		// Same slug the proxy routes /llm/.../{slug}/ by; edges look the LLM
@@ -2178,7 +2191,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 		// Handle optional monthly budget
 		var monthlyBudget float64
 		if llm.MonthlyBudget != nil {
-			monthlyBudget = *llm.MonthlyBudget
+			monthlyBudget = configured(*llm.MonthlyBudget, budgetModes.of(models.BudgetScopeLLM, llm.ID))
 		}
 
 		// Resolve secret references for microgateway
@@ -2325,25 +2338,18 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 		return nil, fmt.Errorf("failed to get Apps: %w", err)
 	}
 
-	// Batch-fetch all plugin resource associations for snapshot apps (avoids N+1)
-	// and group them by app ID for O(1) lookup
-	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
-	for chunk := range slices.Chunk(apps, models.IDsPerQuery) {
-		appIDs := make([]uint, len(chunk))
-		for i, a := range chunk {
-			appIDs[i] = a.ID
-		}
-		var resources []models.AppPluginResource
-		if err := s.db.Where("app_id IN ?", appIDs).
-			Preload("PluginResourceType").
-			Find(&resources).Error; err != nil {
-			// Apps would go out without their plugin resources.
-			return nil, fmt.Errorf("failed to read the Apps' plugin resources: %w", err)
-		}
-		for _, apr := range resources {
-			pluginResourcesByApp[apr.AppID] = append(pluginResourcesByApp[apr.AppID], apr)
-		}
+	loaded := make([]*models.App, len(apps))
+	for i := range apps {
+		loaded[i] = &apps[i]
 	}
+	if err := models.LoadAppPluginResources(s.db, loaded...); err != nil {
+		// Apps would go out without their plugin resources.
+		return nil, fmt.Errorf("failed to read the Apps' plugin resources: %w", err)
+	}
+
+	// Every grant is loaded: from here on each App's guardrail capability is
+	// one that is safe to send with them.
+	models.SettleAppGuardrailCapabilities(s.db, loaded...)
 
 	// Convert Apps to protobuf with LLM associations
 	for _, app := range apps {
@@ -2351,12 +2357,6 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 		llmIDs := make([]uint32, len(app.LLMs))
 		for i, llm := range app.LLMs {
 			llmIDs[i] = uint32(llm.ID)
-		}
-
-		// Handle optional monthly budget
-		var monthlyBudget float64
-		if app.MonthlyBudget != nil {
-			monthlyBudget = *app.MonthlyBudget
 		}
 
 		// Serialize metadata to JSON string
@@ -2375,7 +2375,7 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 
 		// Calculate current period usage from llm_chat_records for budget sync to edge
 		var currentPeriodUsage float64
-		if monthlyBudget > 0 {
+		if app.MonthlyBudget != nil && *app.MonthlyBudget > 0 { // also of a log-only budget
 			// Calculate budget period using app's BudgetStartDate (handles mid-period resets)
 			now := time.Now()
 			periodStart, periodEnd := calculateBudgetPeriod(budget.PeriodKind(app.BudgetPeriod), app.BudgetStartDate, now)
@@ -2409,6 +2409,10 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			datasourceIDs[i] = uint32(ds.ID)
 		}
 
+		monthlyBudget := 0.0
+		if app.MonthlyBudget != nil {
+			monthlyBudget = configured(*app.MonthlyBudget, budgetModes.ofApp(app.ID))
+		}
 		pbApp := &pb.AppConfig{
 			Id:                  uint32(app.ID),
 			Name:                app.Name,
@@ -2432,44 +2436,11 @@ func (s *ControlServer) buildSnapshot(namespace string, forOlderEdge bool) (*pb.
 			GuardrailCapability: app.GuardrailCapability,
 			CreatedAt:           timestamppb.New(app.CreatedAt),
 			UpdatedAt:           timestamppb.New(app.UpdatedAt),
+
+			CurrentGuardrailCapability: currentGuardrailCapability(&app),
 		}
 
-		// Add plugin resource associations (from batch query above)
-		if appPluginResources, ok := pluginResourcesByApp[app.ID]; ok && len(appPluginResources) > 0 {
-			// Group by (plugin_id, resource_type_slug)
-			type prKey struct {
-				PluginID uint
-				Slug     string
-			}
-			grouped := make(map[prKey]*pb.PluginResourceAssociation)
-			for _, apr := range appPluginResources {
-				// Only types an App credential grants access to reach the
-				// gateways: informational or plugin-gated resources are never
-				// checked at request time, so they have no business in the
-				// snapshot. Associations to such types (from before the type
-				// was classified) stay on the App but are not shipped.
-				if apr.PluginResourceType == nil || !apr.PluginResourceType.AccessGrantedViaApp {
-					continue
-				}
-				k := prKey{apr.PluginResourceType.PluginID, apr.PluginResourceType.Slug}
-				if _, exists := grouped[k]; !exists {
-					grouped[k] = &pb.PluginResourceAssociation{
-						PluginId:         uint32(apr.PluginResourceType.PluginID),
-						ResourceTypeSlug: apr.PluginResourceType.Slug,
-					}
-				}
-				grouped[k].InstanceIds = append(grouped[k].InstanceIds, apr.InstanceID)
-				grouped[k].Instances = append(grouped[k].Instances, &pb.ResourceInstanceSnapshot{
-					Id:           apr.InstanceID,
-					Name:         apr.InstanceName,
-					PrivacyScore: int32(apr.InstancePrivacyScore),
-					Metadata:     apr.InstanceMetadata,
-				})
-			}
-			for _, pra := range grouped {
-				pbApp.PluginResources = append(pbApp.PluginResources, pra)
-			}
-		}
+		pbApp.PluginResources = pluginResourceAssociations(app.PluginResources)
 
 		s.setAppProject(pbApp, &app)
 		snapshot.Apps = append(snapshot.Apps, pbApp)
@@ -3971,9 +3942,69 @@ func appSemanticRouterIDs(app *models.App) []uint32 {
 	return ids
 }
 
+// currentGuardrailCapability is AppConfig.current_guardrail_capability: never
+// empty, which would say that this control plane does not know it.
+func currentGuardrailCapability(app *models.App) string {
+	return string(guardrails.Capability(app.GuardrailCapability).Effective())
+}
+
+// pluginResourceAssociations groups an App's plugin resource grants by plugin
+// and type, in the order given. Only types an App credential grants access to
+// reach the gateways: informational or plugin-gated resources are never
+// checked at request time, so they have no business there. Associations to
+// such types (from before the type was classified) stay on the App but are not
+// shipped.
+func pluginResourceAssociations(resources []models.AppPluginResource) []*pb.PluginResourceAssociation {
+	type prKey struct {
+		PluginID uint
+		Slug     string
+	}
+	var out []*pb.PluginResourceAssociation
+	grouped := make(map[prKey]*pb.PluginResourceAssociation)
+	for _, apr := range resources {
+		if apr.PluginResourceType == nil || !apr.PluginResourceType.AccessGrantedViaApp {
+			continue
+		}
+		k := prKey{apr.PluginResourceType.PluginID, apr.PluginResourceType.Slug}
+		pra := grouped[k]
+		if pra == nil {
+			pra = &pb.PluginResourceAssociation{PluginId: uint32(k.PluginID), ResourceTypeSlug: k.Slug}
+			grouped[k] = pra
+			out = append(out, pra)
+		}
+		pra.InstanceIds = append(pra.InstanceIds, apr.InstanceID)
+		pra.Instances = append(pra.Instances, &pb.ResourceInstanceSnapshot{
+			Id:           apr.InstanceID,
+			Name:         apr.InstanceName,
+			PrivacyScore: int32(apr.InstancePrivacyScore),
+			Metadata:     apr.InstanceMetadata,
+		})
+	}
+	return out
+}
+
 // convertAppToProto converts a models.App to a pb.AppConfig for pull-on-miss sync.
 // Note: CurrentPeriodUsage is set to 0 - the edge tracks budget locally via analytics.
-func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
+// It fails if the App has a budget and the caller has not read its mode
+// (models.ReadAppBudgetModes). The App's other grants must be loaded: its
+// plugin resources are read here, and its guardrail capability again after
+// them all, unless the caller did so for several Apps at once
+// (models.LoadAppPluginResources, models.SettleAppGuardrailCapabilities).
+func (s *ControlServer) convertAppToProto(app *models.App) (*pb.AppConfig, error) {
+	monthlyBudget, err := configuredApp(app)
+	if err != nil {
+		return nil, err
+	}
+	loaded := app.PluginResourcesLoaded
+	if !loaded {
+		if err := models.LoadAppPluginResources(s.db, app); err != nil {
+			return nil, fmt.Errorf("read the plugin resources of App %d: %w", app.ID, err)
+		}
+	}
+	if !loaded || !app.GuardrailCapabilitySettled {
+		models.SettleAppGuardrailCapabilities(s.db, app)
+	}
+
 	// Get associated LLM IDs
 	llmIDs := make([]uint32, len(app.LLMs))
 	for i, llm := range app.LLMs {
@@ -3992,11 +4023,6 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		datasourceIDs[i] = uint32(ds.ID)
 	}
 
-	// Handle optional monthly budget
-	var monthlyBudget float64
-	if app.MonthlyBudget != nil {
-		monthlyBudget = *app.MonthlyBudget
-	}
 
 	// Serialize metadata to JSON string
 	var metadataJSON string
@@ -4041,9 +4067,13 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		UpdatedAt:          timestamppb.New(app.UpdatedAt),
 		// Its bindings come with the token binding table.
 		Agent: agentAppConfig(app),
+
+		CurrentGuardrailCapability: currentGuardrailCapability(app),
 	}
+	out.PluginResources = pluginResourceAssociations(app.PluginResources)
+	out.SettingsComplete = true
 	s.setAppProject(out, app)
-	return out
+	return out, nil
 }
 
 // SetGovernedMetadataReader wires the governed metadata service so gateway-visible

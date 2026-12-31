@@ -31,6 +31,8 @@ func AnalyticsModels() []interface{} {
 		// The repositories the records and sessions name.
 		&VCSRepository{},
 		&WorkUnitRepository{},
+		// What tyk-ai reported for the sessions of records that name none.
+		&VCSReport{},
 	}, AgentTraceModels()...)
 }
 

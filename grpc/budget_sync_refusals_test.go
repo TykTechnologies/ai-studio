@@ -126,11 +126,14 @@ func TestBudgetSyncService_Settings(t *testing.T) {
 		{Scope: models.BudgetScopeTeam, ScopeID: 1, BudgetExhaustion: downgrade},
 	}, p.Settings.Budgets)
 
-	// Settings that cannot be read are left out; edges keep theirs.
+	// Without the settings a log-only budget could be sent as one to enforce,
+	// so edges keep all they have.
+	s.add(models.LLMChatRecord{AppID: apps[0].ID, Cost: 10000, TimeStamp: s.now.Add(-time.Hour)})
 	require.NoError(t, s.db.Migrator().DropTable(&models.BudgetBehaviour{}))
 	p, _ = s.sync()
 	assert.Nil(t, p.Settings)
-	assert.True(t, p.BlocksIncluded)
+	assert.Len(t, p.AppBudgets, 1, "the spend is sent")
+	assert.False(t, p.BlocksIncluded || p.LLMIncluded || p.IdentityIncluded)
 }
 
 // The leader hands the figures it sends to the alerts, outside the sync.
@@ -170,4 +173,30 @@ func TestBudgetSyncService_IdentityAlerts(t *testing.T) {
 	}
 	s.svc.aggregateAndPublish()
 	assert.Never(t, func() bool { return len(got) > 0 }, 50*time.Millisecond, 10*time.Millisecond, "another replica leads")
+}
+
+// Edges get every session cap with the Enterprise budget service, also none,
+// and also when the blocks cannot be read.
+func TestBudgetSyncService_SessionCaps(t *testing.T) {
+	s := newIdentitySyncTest(t)
+	require.NoError(t, s.db.AutoMigrate(&models.SessionCap{}))
+	p, _ := s.sync()
+	assert.True(t, p.SessionCapsIncluded, "sent when empty: earlier ones are gone")
+	assert.Empty(t, p.SessionCaps)
+
+	for _, c := range []models.SessionCap{{Scope: models.SessionCapProject, ScopeID: "7", Amount: 2},
+		{Scope: models.SessionCapAgentType, ScopeID: "codex", Amount: 0.5},
+		{Scope: models.SessionCapProject, ScopeID: "7", Amount: 1, AutonomyClass: models.AutonomyAutonomous}} {
+		require.NoError(t, s.db.Create(&c).Error)
+	}
+	s.restart(&fakeEdgeBudget{err: errors.New("db down")})
+	p, _ = s.sync()
+	assert.True(t, p.SessionCapsIncluded)
+	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 2},
+		{Scope: "agent_type", ScopeID: "codex", Amount: 0.5}}, p.SessionCaps, "an older edge takes all of these for every session")
+	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 1, AutonomyClass: "autonomous"}}, p.SessionClassCaps)
+
+	require.NoError(t, s.db.Migrator().DropTable(&models.SessionCap{}))
+	p, _ = s.sync()
+	assert.False(t, p.SessionCapsIncluded, "edges keep the ones they have")
 }

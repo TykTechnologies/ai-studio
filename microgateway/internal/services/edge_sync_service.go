@@ -224,8 +224,8 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installAgentTracingContent(config.AgentTracingContentPolicy, s.db)
 	installContextLedger(config.ContextLedger)
 	installPromptTemplates(config.PromptTemplates)
-	installGuardrailExceptions(config.GuardrailExceptions)
-	installGuardrailCapabilities(config.GuardrailCapabilities)
+	installGuardrailExceptions(s.db, config.GuardrailExceptions)
+	installGuardrailCapabilities(s.db, config.GuardrailCapabilities)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings, config.SpiffeTrustDomains...)
 	installProjectSettings(config.ProjectSettings)
@@ -693,6 +693,22 @@ type budgetRaise struct {
 	cost  float64
 }
 
+// appSettings are the columns of an App's agent tracing overrides and plugin
+// resource grants; empty (NULL) for none.
+func appSettings(app *pb.AppConfig) (tracing, pluginResources database.JSON, err error) {
+	if app.Tracing != "" {
+		tracing = database.JSON(app.Tracing)
+	}
+	if len(app.PluginResources) > 0 {
+		b, err := json.Marshal(app.PluginResources)
+		if err != nil {
+			return nil, nil, fmt.Errorf("encode the plugin resources of App %d: %w", app.Id, err)
+		}
+		pluginResources = b
+	}
+	return tracing, pluginResources, nil
+}
+
 // syncApps syncs App entities and recreates app_llms join table - THE CRITICAL PART.
 // Apps are updated in place, so one the snapshot has is never missing; those
 // it no longer has are retired (soft-deleted), except kept: Apps the edge
@@ -738,6 +754,9 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
 			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 			Kind:                    pbApp.Kind,
+			// Empty (an older control plane) included: the snapshot brings the
+			// pushed capability too, and an older value must not outlive it.
+			CurrentGuardrailCapability: pbApp.CurrentGuardrailCapability,
 		}
 
 		// Handle JSON fields with proper conversion
@@ -747,15 +766,9 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 		if pbApp.Metadata != "" {
 			app.Metadata = database.JSON(pbApp.Metadata)
 		}
-		if pbApp.Tracing != "" {
-			app.Tracing = database.JSON(pbApp.Tracing)
-		}
-
-		// Serialize plugin resource associations for gateway access
-		if len(pbApp.PluginResources) > 0 {
-			if prJSON, err := json.Marshal(pbApp.PluginResources); err == nil {
-				app.PluginResourcesJSON = database.JSON(prJSON)
-			}
+		var err error
+		if app.Tracing, app.PluginResourcesJSON, err = appSettings(pbApp); err != nil {
+			return nil, err
 		}
 
 		// Handle budget start date if available  
@@ -817,7 +830,8 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 		// Initialize budget usage from control server's current_period_usage
 		// This ensures edge budget enforcement respects usage tracked by the control plane
 		// Note: CurrentPeriodUsage comes in dollars, but we store as dollars * 10000 for consistency
-		if pbApp.MonthlyBudget > 0 {
+		// A log-only budget comes as 0, but with its usage: it may enforce again.
+		if pbApp.MonthlyBudget > 0 || pbApp.CurrentPeriodUsage > 0 {
 			now := time.Now()
 			// Use app's BudgetStartDate to calculate the correct budget period
 			// This ensures budget resets are properly reflected on the edge

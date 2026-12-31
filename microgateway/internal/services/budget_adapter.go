@@ -2,10 +2,12 @@
 package services
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
 
 // BudgetServiceAdapter adapts our DatabaseBudgetService to implement services.BudgetServiceInterface
@@ -68,6 +70,22 @@ func (a *BudgetServiceAdapter) CheckBudget(app *models.App, llm *models.LLM) (fl
 	return currentUsage, budgetLimit, nil
 }
 
+// CheckBudgetLogOnly implements budget.LogOnlyChecker.
+func (a *BudgetServiceAdapter) CheckBudgetLogOnly(app *models.App, llm *models.LLM) ([]*budget.Refusal, error) {
+	c, ok := a.budgetService.(interface {
+		CheckBudgetLogOnly(appID uint, llmID *uint) ([]*budget.Refusal, error)
+	})
+	if !ok {
+		_, _, err := a.CheckBudget(app, llm)
+		return nil, err
+	}
+	var llmID *uint
+	if llm != nil {
+		llmID = &llm.ID
+	}
+	return c.CheckBudgetLogOnly(app.ID, llmID)
+}
+
 // identityBudgetService is implemented by budget services that enforce
 // budgets per signed-in user and per agent type (Enterprise).
 type identityBudgetService interface {
@@ -80,6 +98,31 @@ type identityBudgetService interface {
 func (a *BudgetServiceAdapter) CheckIdentityBudget(userID uint, agentType string) error {
 	if s, ok := a.budgetService.(identityBudgetService); ok {
 		return s.CheckIdentityBudget(userID, agentType)
+	}
+	return nil
+}
+
+// CheckIdentityBudgetLogOnly implements the proxy's IdentityLogOnlyChecker.
+func (a *BudgetServiceAdapter) CheckIdentityBudgetLogOnly(userID uint, agentType string) ([]*budget.Refusal, error) {
+	if s, ok := a.budgetService.(interface {
+		CheckIdentityBudgetLogOnly(userID uint, agentType string) ([]*budget.Refusal, error)
+	}); ok {
+		return s.CheckIdentityBudgetLogOnly(userID, agentType)
+	}
+	return nil, a.CheckIdentityBudget(userID, agentType)
+}
+
+// sessionCapService is implemented by budget services that cap the spend of
+// coding sessions (Enterprise).
+type sessionCapService interface {
+	CheckSessionCap(ctx context.Context, of budget.Session) error
+	RecordSessionUsage(of budget.Session, dollars float64)
+}
+
+// CheckSessionCap implements the proxy's SessionCapChecker.
+func (a *BudgetServiceAdapter) CheckSessionCap(ctx context.Context, of budget.Session) error {
+	if s, ok := a.budgetService.(sessionCapService); ok {
+		return s.CheckSessionCap(ctx, of)
 	}
 	return nil
 }

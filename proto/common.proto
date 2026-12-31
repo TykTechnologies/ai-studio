@@ -216,6 +216,22 @@ message AppConfig {
   // ("flag" or "refuse"). Both empty when the project expects none.
   repeated string expected_agent_types = 34;
   string agent_type_mismatch_action = 35;
+
+  // The App's guardrail capability at the moment its grants were read, as
+  // the floors apply it: read_only, read_tools or acting (unattested is
+  // acting), never empty. Apps reach edges without a push, the pushed
+  // capabilities (AppGuardrailCapabilityConfig) do not: an edge applies the
+  // stricter of the two, so a capability cleared with a change of the App's
+  // tools takes effect with them. An older control plane leaves it empty:
+  // not known.
+  string current_guardrail_capability = 36;
+
+  // settings_complete: tracing and plugin_resources are the App's, empty
+  // included. Set where the control plane sends one App on demand, so an edge
+  // replaces what it holds. An older control plane never sets it, and the edge
+  // keeps the values of the last snapshot. Unset in the snapshot, which always
+  // has both.
+  bool settings_complete = 37;
 }
 
 // TokenConfig represents an API token configuration

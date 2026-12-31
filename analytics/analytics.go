@@ -140,15 +140,22 @@ func stampToolCallIdentity(ctx context.Context, rec *models.ToolCallRecord) {
 	rec.AnalyticsIdentity = models.NewAnalyticsIdentity(&id.IdentityContext)
 }
 
-// stampTraceSpan links a proxy log to its agent tracing span: the logical
-// call's gateway span id, shared by every failover rung of an /ai/ call.
-// Nothing happens (and nothing is allocated) while tracing is off.
-func stampTraceSpan(ctx context.Context, log *models.ProxyLog) {
-	if log == nil || log.TraceSpanID != "" {
+// stampTrace links a proxy log and its chat record to their agent tracing
+// span: the logical call's gateway span id, shared by every failover rung of an
+// /ai/ call. The log also gets the trace, when the client declared it. Nothing
+// happens (and nothing is allocated) while tracing is off.
+func stampTrace(ctx context.Context, log *models.ProxyLog, rec *models.LLMChatRecord) {
+	if log == nil {
 		return
 	}
-	if rec := agenttrace.From(ctx); rec != nil {
-		log.TraceSpanID = rec.LogicalSpanID().String()
+	if log.TraceSpanID == "" {
+		if r := agenttrace.From(ctx); r != nil {
+			log.TraceSpanID = r.LogicalSpanID().String()
+			log.TraceID = r.DeclaredTraceID().String()
+		}
+	}
+	if rec != nil && rec.TraceSpanID == "" {
+		rec.TraceSpanID = log.TraceSpanID
 	}
 }
 
@@ -178,7 +185,7 @@ func stampStudioSource(rec *models.LLMChatRecord) {
 
 func RecordProxyLog(ctx context.Context, log *models.ProxyLog) {
 	stampIdentity(ctx, log, nil)
-	stampTraceSpan(ctx, log)
+	stampTrace(ctx, log, nil)
 	stampRequestIDs(ctx, log)
 	log.MarkBlock()
 
@@ -198,7 +205,7 @@ func RecordProxyLog(ctx context.Context, log *models.ProxyLog) {
 // RecordProxyLog followed by RecordChatRecord, as before.
 func RecordExchange(ctx context.Context, log *models.ProxyLog, rec *models.LLMChatRecord) {
 	stampIdentity(ctx, log, rec)
-	stampTraceSpan(ctx, log)
+	stampTrace(ctx, log, rec)
 	stampRequestIDs(ctx, log)
 	// Proxy paths that drop the body (dont_log_bodies) mark it first; any
 	// other writer is marked from the body it hands over.

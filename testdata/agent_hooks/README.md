@@ -6,7 +6,9 @@ One folder per client version and platform:
 - `payloads.jsonl`: one payload per event and tool. `payload` is what the hook got on its standard input. `env` has the names of the client's environment variables, `parents` the processes above the hook.
 - `results.jsonl`: one line per case of `capture/run.mjs`. `tool_ran` says whether the command left its file behind (only for cases that run the marker command), `hooks` which hooks ran, `said` what the client or the model reported. `said` can be wrong: models sometimes invent an answer. Trust `tool_ran` and `hooks`.
 
-Paths are replaced by `/probe`, UUIDs by numbered ones.
+- `session.jsonl` (Claude Code and Codex): all hook calls of one recording, in order, whose requests are in `../agent_tracing/harness/<client>/sessions.jsonl`. Recorded in real sessions through a local Studio and Microgateway, not by a script in `capture/`. Tool results are left out. The UUIDs are the real, random ones, so that the two files can be joined.
+
+Paths are replaced by `/probe`, UUIDs by numbered ones, except in `session.jsonl`.
 
 **Not recorded yet:** Windows, macOS, the Grok Build desktop app (it needs an account), and Codex's MCP Apps.
 

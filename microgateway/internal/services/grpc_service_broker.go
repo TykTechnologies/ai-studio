@@ -9,6 +9,8 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/microgateway_management"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
@@ -348,6 +350,11 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 			return fmt.Errorf("failed to clear the app's kind: %w", err)
 		}
 
+		// The grants below are the plugin's, not those the control plane's
+		// guardrail capability was attested for: the strictest applies, until
+		// the control plane's next word on the App.
+		app.CurrentGuardrailCapability = string(guardrails.CapabilityActing)
+
 		// Upsert the app record. Unscoped: a config sync may have retired
 		// (soft-deleted) the App; storing it brings it back.
 		if upsertErr := tx.Unscoped().Where("id = ?", req.AppId).
@@ -365,6 +372,8 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 				"metadata":          app.Metadata,
 				"updated_at":        app.UpdatedAt,
 				"deleted_at":        nil,
+
+				"current_guardrail_capability": app.CurrentGuardrailCapability,
 			}).
 			FirstOrCreate(app).Error; upsertErr != nil {
 			return fmt.Errorf("failed to upsert app: %w", upsertErr)
@@ -794,8 +803,8 @@ func (s *MicrogatewayManagementServer) convertLLMToPB(llm *database.LLM) *pb.LLM
 	}
 
 	var monthlyBudget *float64
-	if llm.MonthlyBudget > 0 {
-		monthlyBudget = &llm.MonthlyBudget
+	if amount := edgeBudgetDetails.of(models.BudgetScopeLLM, llm.ID).amount(llm.MonthlyBudget); amount > 0 {
+		monthlyBudget = &amount
 	}
 
 	// The same test as models.LLM.HasRequestFilters, which the proxy uses
@@ -849,7 +858,7 @@ func (s *MicrogatewayManagementServer) convertAppToPB(app *database.App) *pb.App
 		Description:    app.Description,
 		OwnerEmail:     app.OwnerEmail,
 		IsActive:       app.IsActive,
-		MonthlyBudget:  app.MonthlyBudget,
+		MonthlyBudget:  edgeBudgetDetails.ofApp(app.ID).amount(app.MonthlyBudget),
 		BudgetResetDay: int32(app.BudgetResetDay),
 		RateLimitRpm:   int32(app.RateLimitRPM),
 		AllowedIps:     allowedIPs,

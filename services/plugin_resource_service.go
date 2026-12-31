@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/plugin_sdk"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/xeipuuv/gojsonschema"
 )
 
@@ -310,25 +312,30 @@ func (s *Service) SetAppPluginResourcesReportingReset(appID, resourceTypeID uint
 	}, instanceIDs); err != nil {
 		return false, err
 	}
-	return s.guardCapabilityDrift(appID, o, func() error {
-		return s.setAppPluginResources(appID, resourceTypeID, instanceIDs)
+
+	// Build a map of instance details from plugin RPC (best-effort), before
+	// the transaction: a plugin may take its time, or call Studio back.
+	// Removing every instance needs none, nor the type to still exist.
+	var instanceDetails map[string]instanceDetail
+	if len(instanceIDs) > 0 {
+		// Look up the resource type to get plugin ID for instance detail lookup
+		prt, err := s.GetPluginResourceTypeByID(resourceTypeID)
+		if err != nil {
+			return false, fmt.Errorf("failed to get resource type %d: %w", resourceTypeID, err)
+		}
+		instanceDetails = s.fetchInstanceDetails(prt.PluginID, prt.Slug, instanceIDs)
+	}
+
+	return s.guardCapabilityDrift(appID, o, func(tx *gorm.DB) error {
+		return setAppPluginResources(tx, appID, resourceTypeID, instanceIDs, instanceDetails)
 	})
 }
 
-func (s *Service) setAppPluginResources(appID, resourceTypeID uint, instanceIDs []string) error {
+func setAppPluginResources(tx *gorm.DB, appID, resourceTypeID uint, instanceIDs []string, instanceDetails map[string]instanceDetail) error {
 	// Delete existing associations for this app+type
-	if err := models.DeleteAppPluginResourcesByType(s.DB, appID, resourceTypeID); err != nil {
+	if err := models.DeleteAppPluginResourcesByType(tx, appID, resourceTypeID); err != nil {
 		return fmt.Errorf("failed to clear app plugin resources: %w", err)
 	}
-
-	// Look up the resource type to get plugin ID for instance detail lookup
-	prt, err := s.GetPluginResourceTypeByID(resourceTypeID)
-	if err != nil {
-		return fmt.Errorf("failed to get resource type %d: %w", resourceTypeID, err)
-	}
-
-	// Build a map of instance details from plugin RPC (best-effort)
-	instanceDetails := s.fetchInstanceDetails(prt.PluginID, prt.Slug, instanceIDs)
 
 	// Insert new associations with cached instance details
 	for _, instanceID := range instanceIDs {
@@ -342,7 +349,7 @@ func (s *Service) setAppPluginResources(appID, resourceTypeID uint, instanceIDs 
 			apr.InstancePrivacyScore = detail.PrivacyScore
 			apr.InstanceMetadata = detail.Metadata
 		}
-		if err := s.DB.Create(apr).Error; err != nil {
+		if err := tx.Create(apr).Error; err != nil {
 			return fmt.Errorf("failed to create app plugin resource association: %w", err)
 		}
 	}
@@ -398,7 +405,19 @@ func (s *Service) GetAppPluginResources(appID uint) ([]models.AppPluginResource,
 
 // ClearAppPluginResources removes all plugin resource associations for an app.
 func (s *Service) ClearAppPluginResources(appID uint) error {
-	return models.DeleteAppPluginResources(s.DB, appID)
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockApp(tx, appID); err != nil {
+			return err
+		}
+		var held int64
+		if err := tx.Model(&models.AppPluginResource{}).Where("app_id = ?", appID).Count(&held).Error; err != nil || held == 0 {
+			return err
+		}
+		if err := models.DeleteAppPluginResources(tx, appID); err != nil {
+			return err
+		}
+		return models.TouchApps(tx, appID)
+	})
 }
 
 // --- Group ↔ Plugin Resource Access Control ---
@@ -608,22 +627,52 @@ func (s *Service) refreshInstanceOfType(prt *models.PluginResourceType, instance
 		}
 
 		// Update all AppPluginResource rows that reference this instance
-		result := s.DB.Model(&models.AppPluginResource{}).
-			Where("plugin_resource_type_id = ? AND instance_id = ?", prt.ID, instanceID).
-			Updates(map[string]interface{}{
-				"instance_name":          inst.Name,
-				"instance_privacy_score": int(inst.PrivacyScore),
-				"instance_metadata":      inst.Metadata,
-			})
-
-		if result.Error != nil {
-			log.Printf("Warning: failed to refresh instance %s details: %v", instanceID, result.Error)
-		} else if result.RowsAffected > 0 {
-			log.Printf("Refreshed denormalized data for instance %s (%d rows updated)", instanceID, result.RowsAffected)
+		updated, err := s.updateAppInstanceDetails(prt.ID, inst)
+		if err != nil {
+			log.Printf("Warning: failed to refresh instance %s details: %v", instanceID, err)
+		} else if updated > 0 {
+			log.Printf("Refreshed denormalized data for instance %s (%d rows updated)", instanceID, updated)
 		}
 		return true
 	}
 	return false
+}
+
+// updateAppInstanceDetails writes an instance's details to the Apps that hold
+// it with others, and moves the updated_at of those Apps: edges get the
+// details with the App. It returns how many it changed.
+func (s *Service) updateAppInstanceDetails(typeID uint, inst *pb.ResourceInstanceProto) (updated int, err error) {
+	err = s.DB.Transaction(func(tx *gorm.DB) error {
+		var rows []models.AppPluginResource
+		if err := tx.Where("plugin_resource_type_id = ? AND instance_id = ?", typeID, inst.Id).Find(&rows).Error; err != nil {
+			return err
+		}
+		var apps []uint
+		for _, r := range rows {
+			if r.InstanceName != inst.Name || r.InstancePrivacyScore != int(inst.PrivacyScore) || !bytes.Equal(r.InstanceMetadata, inst.Metadata) {
+				apps = append(apps, r.AppID)
+			}
+		}
+		if len(apps) == 0 {
+			return nil
+		}
+		// The Apps before their grants, as every App edit does it (lockApp).
+		if err := models.LockApps(tx, apps); err != nil {
+			return err
+		}
+		if err := tx.Model(&models.AppPluginResource{}).
+			Where("plugin_resource_type_id = ? AND instance_id = ?", typeID, inst.Id).
+			Updates(map[string]interface{}{
+				"instance_name":          inst.Name,
+				"instance_privacy_score": int(inst.PrivacyScore),
+				"instance_metadata":      inst.Metadata,
+			}).Error; err != nil {
+			return err
+		}
+		updated = len(apps)
+		return models.TouchApps(tx, apps...)
+	})
+	return updated, err
 }
 
 // AccessiblePluginResourceType is one plugin resource type with the active

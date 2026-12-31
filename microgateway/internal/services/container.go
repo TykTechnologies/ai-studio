@@ -313,6 +313,7 @@ func (sc *ServiceContainer) StartAnalyticsWriter(acfg *config.AnalyticsConfig) {
 	} else {
 		w.SetBudgetSpend(edgeLLMBudgetSpend, edgeIdentityBudgets)
 	}
+	w.SetSessionSpends(edgeSessionSpends)
 	if s, ok := sc.BudgetService.(ledgerSetter); ok {
 		s.SetLedger(ledger)
 	}
