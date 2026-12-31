@@ -104,6 +104,10 @@ type BudgetSyncPayload struct {
 	// SessionCapsIncluded. Community Edition sends neither.
 	SessionCaps         []budget.SessionCapData `json:"session_caps,omitempty"`
 	SessionCapsIncluded bool                    `json:"session_caps_included,omitempty"`
+	// SessionClassCaps are those for one class of sessions, and belong to the set
+	// too. They are apart because an older edge would take one for the cap for every
+	// session.
+	SessionClassCaps []budget.SessionCapData `json:"session_class_caps,omitempty"`
 
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation rewrote stored costs. AppBudgets then names every App
@@ -387,7 +391,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	var blockBudgets, llmBlockBudgets map[uint32]budget.BlockingBudget
 	var settings *budget.EdgeSettings
 	var identityBudgets, logOnlyIdentityBudgets []budget.IdentityBudgetData
-	var sessionCaps []budget.SessionCapData
+	var sessionCaps, sessionClassCaps []budget.SessionCapData
 	blocksIncluded, llmIncluded, identityIncluded, capsIncluded := false, false, false, false
 	src, _ := s.budgetSource.Load().(EdgeBudgetSource)
 	var modes *edgeBudgetModes
@@ -399,7 +403,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 		}
 		// Caps stand on their own: they are sent whatever becomes of the budgets.
 		var capsErr error
-		if sessionCaps, capsErr = s.sessionCaps(); capsErr != nil {
+		if sessionCaps, sessionClassCaps, capsErr = s.sessionCaps(); capsErr != nil {
 			logger.Log.Error().Err(capsErr).Msg("Failed to read the session spend caps; keeping edges' last ones")
 		} else {
 			capsIncluded = true
@@ -517,6 +521,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 		IdentityIncluded:    identityIncluded,
 		SessionCaps:         sessionCaps,
 		SessionCapsIncluded: capsIncluded,
+		SessionClassCaps:    sessionClassCaps,
 		AppUsages:           appUsages,           // Legacy field
 		AppBudgets:          appBudgets,          // New per-app periods
 		PeriodStart:         calendarPeriodStart, // Legacy field

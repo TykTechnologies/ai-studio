@@ -652,7 +652,7 @@ func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRe
 // proxy.checkSessionCap.
 func sessionOf(record *models.LLMChatRecord) budget.Session {
 	userID, _ := record.BudgetIdentity()
-	of := budget.Session{AppID: record.AppID, UserID: userID, ID: record.SessionID, AgentType: record.AgentTypeID}
+	of := budget.Session{AppID: record.AppID, UserID: userID, ID: record.SessionID, AgentType: record.AgentTypeID, Autonomy: string(record.Autonomy)}
 	if record.SessionBinding == models.WorkUnitInferred { // the agent's own id
 		of.ParentID = record.ParentSessionID
 	}

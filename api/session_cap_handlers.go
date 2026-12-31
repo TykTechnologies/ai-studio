@@ -20,9 +20,13 @@ import (
 type SessionCap struct {
 	// Amount is above 0. Like a budget, it has no currency.
 	Amount float64 `json:"amount"`
+	// AutonomyClass is empty for every session, or autonomous for those that the
+	// agent says run without a person. The lower cap applies.
+	AutonomyClass string `json:"autonomy_class,omitempty" enums:"autonomous"`
 }
 
-// SessionCapsBody is every cap of a project or agent type: one, or none.
+// SessionCapsBody is every cap of a project or agent type: at most one for every
+// session, and one for autonomous ones.
 type SessionCapsBody struct {
 	Caps []SessionCap `json:"caps" binding:"required"`
 }
@@ -32,8 +36,9 @@ type SessionCapsBody struct {
 type SessionCapsView struct {
 	Caps []SessionCap `json:"caps"`
 	// SomeEdgesWithoutSessionCaps says that a connected Microgateway does not
-	// enforce caps, because it predates them or is a Community Edition build;
-	// null when it could not be checked.
+	// enforce caps, or not the one for autonomous sessions if there is one,
+	// because it predates them or is a Community Edition build; null when it
+	// could not be checked.
 	SomeEdgesWithoutSessionCaps *bool `json:"some_edges_without_session_caps" extensions:"x-nullable"`
 	// EdgesWithoutSessionCaps lists those Microgateways, only for callers who
 	// may list Microgateways (edges:read, as GET /edges).
@@ -80,10 +85,14 @@ func sessionCapsError(c *gin.Context, err error) {
 
 func (a *API) writeSessionCaps(c *gin.Context, caps []models.SessionCap) {
 	out := SessionCapsView{Caps: make([]SessionCap, len(caps))}
+	edgesWithout := a.service.EdgeService.EdgesWithoutSessionCaps
 	for i, r := range caps {
-		out.Caps[i] = SessionCap{Amount: r.Amount}
+		out.Caps[i] = SessionCap{Amount: r.Amount, AutonomyClass: string(r.AutonomyClass)}
+		if r.AutonomyClass != "" {
+			edgesWithout = a.service.EdgeService.EdgesWithoutSessionClassCaps
+		}
 	}
-	edges, err := a.service.EdgeService.EdgesWithoutSessionCaps(c.Request.Context())
+	edges, err := edgesWithout(c.Request.Context())
 	if err != nil {
 		logger.Errorf("session caps: listing Microgateways: %v", err)
 	} else {
@@ -119,7 +128,7 @@ func (a *API) replaceSessionCaps(c *gin.Context, scope, id string) {
 	}
 	caps := make([]models.SessionCap, len(in.Caps))
 	for i, r := range in.Caps {
-		caps[i] = models.SessionCap{Amount: r.Amount}
+		caps[i] = models.SessionCap{Amount: r.Amount, AutonomyClass: models.Autonomy(r.AutonomyClass)}
 	}
 	before, after, err := a.service.SetSessionCaps(c.Request.Context(), scope, id, caps)
 	if err != nil {
@@ -150,7 +159,7 @@ func (a *API) getProjectSessionCaps(c *gin.Context) {
 }
 
 // @Summary Set a project's session spend caps
-// @Description Replaces every cap of the project; an empty list removes them. A session is what the coding agent names one, within its App and its verified user. Hub-managed Enterprise Microgateways refuse its next request once it has spent the cap; Studio's embedded gateway does not enforce caps. A request without a session or a verified user is not capped. If the project and the agent type have a cap, the lower one applies. A cap is no budget: a client that starts another session gets a new count. Needs projects write. Enterprise.
+// @Description Replaces every cap of the project; an empty list removes them. A session is what the coding agent names one, within its App and its verified user. Hub-managed Enterprise Microgateways refuse its next request once it has spent the cap; Studio's embedded gateway does not enforce caps. A request without a session or a verified user is not capped. If the project and the agent type have a cap, the lower one applies. A cap with the autonomy_class autonomous counts for sessions that the agent says run without a person, such as claude -p and codex exec, beside the one for every session: the lower one applies. The agent says so itself, so a hard limit for CI needs an App or agent identity of its own, with a budget. A cap is no budget: a client that starts another session gets a new count. Needs projects write. Enterprise.
 // @Tags session-caps
 // @Accept json
 // @Produce json

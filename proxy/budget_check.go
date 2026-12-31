@@ -91,8 +91,11 @@ func (p *Proxy) checkSessionCap(r *http.Request, app *models.App) error {
 			of.AgentType = ident.AgentType.ID // of any source
 		}
 	}
-	if call := agentident.CallFrom(r.Context()); call != nil && call.SessionID == of.ID {
-		of.ParentID = call.ParentSessionID
+	if call := agentident.CallFrom(r.Context()); call != nil {
+		of.Autonomy = call.Autonomy
+		if call.SessionID == of.ID {
+			of.ParentID = call.ParentSessionID
+		}
 	}
 	return c.CheckSessionCap(r.Context(), of)
 }

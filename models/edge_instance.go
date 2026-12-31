@@ -134,6 +134,11 @@ const EdgeCapabilityLogOnlyBudgets = "log_only_budgets_v1"
 // serves sessions past their cap, so Studio names it where a cap is set.
 const EdgeCapabilitySessionCaps = "session_caps_v1"
 
+// EdgeCapabilitySessionClassCaps: the edge also enforces a cap for one class of
+// sessions (SessionCap.AutonomyClass). An edge without it only has the caps for
+// every session.
+const EdgeCapabilitySessionClassCaps = "session_class_caps_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

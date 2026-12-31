@@ -184,6 +184,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"models/ledger_roll.go", recordsOnly, "Records", "the context ledger's roller (ContextLedger)"},
 	{"models/repository_usage.go", recordsOnly, "var RepositoryUsages", "the days that aren't sealed; the others come from repository_usage_daily (TestSeal_Repositories_Postgres)"},
 	{"models/repository_usage.go", recordsOnly, "read", "the calls of a revision; UsageOfRevision says when some may be deleted"},
+	{"models/session_governance.go", recordsOnly, "SessionAutonomy", "how one coding session runs, for the cap its page shows; the guard warns (CodingSessions)"},
 	{"models/session_usage.go", recordsOnly, "var SessionTurns", "the calls of coding sessions; the guard warns (CodingSessions)"},
 	{"services/compliance/event_record.go", recordsOnly, "EventRecord EventsByRequest", "single events; the guard warns (ComplianceOverview)"},
 	{"services/guardrail_exceptions.go", recordsOnly, "checkExceptionSourceEvent", "one event; the guard warns (GuardrailReports)"},

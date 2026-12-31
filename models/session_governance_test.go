@@ -1,12 +1,14 @@
 package models_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -58,5 +60,47 @@ func TestSessionGovernanceOf_Postgres(t *testing.T) {
 		assert.Empty(t, plain.Policies)
 		assert.Empty(t, plain.Repositories)
 		assert.EqualValues(t, 1, plain.CallsWithoutPolicy)
+	})
+}
+
+// Like a Microgateway, by the latest of the session's own calls that names a class.
+func TestSessionAutonomy_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		call := func(user uint, session, parent string, autonomy models.Autonomy, second int) *models.LLMChatRecord {
+			r := sessionCall(1, user, session, parent, second)
+			r.Autonomy = autonomy
+			return r
+		}
+		storeCalls(t, db,
+			call(2, "resumed", "", models.AutonomyInteractive, 9), call(2, "resumed", "", models.AutonomyAutonomous, 1), call(2, "resumed", "", "", 12), call(2, "resumed", "", models.AutonomyUnknown, 13),
+			call(3, "resumed", "", models.AutonomyAutonomous, 20), // another user's session of that name
+			call(2, "job", "", models.AutonomyAutonomous, 1), call(2, "below", "job", models.AutonomyUnknown, 2),
+			call(2, "quiet", "", "", 1), call(2, "started", "quiet", models.AutonomyAutonomous, 2))
+		for _, c := range []struct {
+			user    uint
+			session string
+			want    models.Autonomy
+		}{
+			{2, "resumed", models.AutonomyInteractive}, {3, "resumed", models.AutonomyAutonomous}, {2, "job", models.AutonomyAutonomous},
+			{2, "below", ""}, {2, "quiet", ""}, {2, "started", models.AutonomyAutonomous},
+		} {
+			got, err := models.SessionAutonomy(db, sessionUnit(t, db, 1, c.user, c.session).ID)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got, "%s of user %d", c.session, c.user)
+		}
+		// The Microgateway uses agentident.KnownAutonomy for the same.
+		for i, autonomy := range []models.Autonomy{"", models.AutonomyInteractive, models.AutonomySupervised, models.AutonomyAutonomous, models.AutonomyUnknown, "made-up"} {
+			session, want := fmt.Sprint("only-", i), models.Autonomy("")
+			if agentident.KnownAutonomy(string(autonomy)) {
+				want = autonomy
+			}
+			storeCalls(t, db, call(2, session, "", autonomy, 1))
+			got, err := models.SessionAutonomy(db, sessionUnit(t, db, 1, 2, session).ID)
+			require.NoError(t, err)
+			assert.Equal(t, want, got, "%q", autonomy)
+		}
+		got, err := models.SessionAutonomy(db, 9999)
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 }
