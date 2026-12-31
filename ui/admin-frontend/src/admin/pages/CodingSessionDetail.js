@@ -27,6 +27,7 @@ import { ContentBox, TitleBox } from "../styles/sharedStyles";
 import { P } from "../rbac/permissions";
 import { useIsEnterprise } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
+import { requestLogPath } from "../utils/requestLogLink";
 import NotFound from "./NotFound";
 
 // One coding session (TAS-83): its totals, and its calls in order. A call's
@@ -48,19 +49,6 @@ const Fact = ({ label, children }) => (
 );
 
 const TABS = { calls: "Calls", context: "Context cost", tools: "Tool calls", hits: "Screening hits", insights: "Insights" };
-
-const HOUR = 60 * 60 * 1000;
-
-// The App page shows the last 30 days unless the link says otherwise.
-const logLink = (appId, call) => {
-  const at = new Date(call.time).getTime();
-  const params = new URLSearchParams({
-    log_search: call.request_id,
-    logs_from: new Date(at - HOUR).toISOString(),
-    logs_to: new Date(at + HOUR).toISOString(),
-  });
-  return `/admin/apps/${appId}?${params}`;
-};
 
 const CodingSessionDetail = () => {
   const { id } = useParams();
@@ -222,7 +210,7 @@ const CodingSessionDetail = () => {
       headerName: "Log",
       renderCell: (c) =>
         c.request_id ? (
-          <Link component={RouterLink} to={logLink(session.app_id, c)}>
+          <Link component={RouterLink} to={requestLogPath(session.app_id, c.request_id, c.time)}>
             View log
           </Link>
         ) : (

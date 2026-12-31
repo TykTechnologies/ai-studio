@@ -12,21 +12,27 @@ const LINKED_TYPES = new Set(["guardrail", "filter"]);
 
 const REQUEST_ID = /^tyai_[0-9a-f]{32}$/;
 
+/** The gateway request id on a model call span; "" when there is none. */
+export const spanRequestId = (span) => {
+  const id = attrsOf(span)["tyk.request.id"];
+  return typeof id === "string" && REQUEST_ID.test(id) ? id : "";
+};
+
 export const complianceEventPath = (id) => `/admin/compliance?event=${encodeURIComponent(id)}`;
 
 /**
  * requestIdOf is the gateway request id a guardrail or filter event's
  * compliance events record (metadata.request_id): the tyk.request.id of the
- * LLM span the event belongs to (tkg.2). "" when there is none.
+ * LLM span the event belongs to (tkg.2). "" when there is none. Every model
+ * call has that id, so it does not say that there are compliance events.
  */
 export const requestIdOf = (span, index) => {
   if (!LINKED_TYPES.has(gatewayEventOf(span).type)) return "";
   const parent = span?.parent_span_id ? index?.byId?.get(span.parent_span_id)?.span : null;
-  const id = attrsOf(parent)["tyk.request.id"];
-  return typeof id === "string" && REQUEST_ID.test(id) ? id : "";
+  return spanRequestId(parent);
 };
 
-const RequestIdText = ({ id }) => (
+export const RequestIdText = ({ id }) => (
   <Typography
     component="span"
     variant="caption"

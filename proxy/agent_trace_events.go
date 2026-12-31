@@ -114,7 +114,7 @@ func finishCapture(rec *agenttrace.Recorder, r *http.Request, status int) {
 		case strings.HasPrefix(path, "/plugins/"):
 			ev.Kind = agenttrace.KindPluginEndpoint
 		default:
-			ev.Kind = agenttrace.KindLLMInference
+			markModelCall(r.Context(), ev)
 		}
 	})
 }

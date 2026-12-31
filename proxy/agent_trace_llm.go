@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/extract"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 )
 
 // goAnalyzeFor is goAnalyze for the analysis of a request's response: it
@@ -39,6 +40,25 @@ func noteFirstToken(r *http.Request, ttft time.Duration) {
 			}
 		})
 	}
+}
+
+// markModelCall makes ev an llm_inference span and puts the gateway's request
+// id on it, the one the call's proxy log and usage record have (TAS-138). It
+// never mints one: with no id in ctx the span has none.
+func markModelCall(ctx context.Context, ev *agenttrace.Event) {
+	ev.Kind = agenttrace.KindLLMInference
+	setRequestID(ev, requestid.FromContext(ctx))
+}
+
+// setRequestID puts id on ev, unless it is not one of the gateway's.
+func setRequestID(ev *agenttrace.Event, id string) {
+	if !requestid.Valid(id) {
+		return
+	}
+	if ev.Attributes == nil {
+		ev.Attributes = map[string]string{}
+	}
+	ev.Attributes[agenttrace.AttrRequestID] = id
 }
 
 // captureLLM completes the request's llm_inference capture (spec §3.2) on
@@ -72,7 +92,7 @@ func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, r
 	}
 	requested := requestedModel(r)
 	rec.Update(func(ev *agenttrace.Event) {
-		ev.Kind = agenttrace.KindLLMInference
+		markModelCall(r.Context(), ev)
 		ev.Provider = metrics.GenAIProviderName(string(llm.Vendor))
 		ev.Operation = metrics.OperationChat
 		ev.RequestModel = firstNonEmptyString(requested, llm.DefaultModel)
@@ -144,7 +164,7 @@ func (p *Proxy) captureOuterCallAs(r *http.Request, format string, served llmAtt
 	}
 	if served.conf == nil {
 		rec.Update(func(ev *agenttrace.Event) {
-			ev.Kind = agenttrace.KindLLMInference
+			markModelCall(r.Context(), ev)
 			ev.Attempt = uint32(tried)
 			ev.HTTPStatus, ev.Status = status, agenttrace.StatusError
 		})
@@ -161,7 +181,7 @@ func (p *Proxy) captureOuterCallAs(r *http.Request, format string, served llmAtt
 			req.Apply(&x)
 		}
 		rec.Update(func(ev *agenttrace.Event) {
-			ev.Kind = agenttrace.KindLLMInference
+			markModelCall(r.Context(), ev)
 			ev.Provider = metrics.GenAIProviderName(string(served.conf.Vendor))
 			ev.Operation = metrics.OperationChat
 			ev.RequestModel, ev.ResponseModel = served.model, served.model
@@ -210,7 +230,7 @@ func (p *Proxy) captureOuterFailure(r *http.Request, format string, attempted ll
 			req.Apply(&x)
 		}
 		rec.Update(func(ev *agenttrace.Event) {
-			ev.Kind = agenttrace.KindLLMInference
+			markModelCall(r.Context(), ev)
 			ev.Provider = metrics.GenAIProviderName(string(attempted.conf.Vendor))
 			ev.Operation = metrics.OperationChat
 			ev.RequestModel = attempted.model

@@ -106,9 +106,9 @@ var captureAttributes = map[string]func(string) bool{
 	"http.request.method":   isHTTPMethod,
 	"tyk.server_tool_calls": isDigits,
 	"tyk.content.withheld":  func(v string) bool { return withheldReasons[v] },
-	// The gateway's request id (X-Tyk-AI-Request-ID), the one the request's
-	// compliance events record as metadata.request_id: it links a guardrail
-	// outcome on the trace to its compliance event (tkg.2).
+	// The gateway's request id (X-Tyk-AI-Request-ID), on every model call: it
+	// is request_id on the call's proxy log and usage record (TAS-138), and
+	// metadata.request_id on the request's compliance events (tkg.2).
 	AttrRequestID: requestid.Valid,
 }
 

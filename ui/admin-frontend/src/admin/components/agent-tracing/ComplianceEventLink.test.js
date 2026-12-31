@@ -54,6 +54,19 @@ describe("ComplianceEventLink", () => {
     expect(requestIdOf(guard, indexSpans([{ ...llm, attributes: { "tyk.request.id": "<b>x</b>" } }, guard]))).toBe("");
   });
 
+  // TAS-138: every model call carries the request id, so the id alone must
+  // not suggest that there are compliance events.
+  it("shows nothing on a model call, or on its other events, although the call has a request id", () => {
+    const index = indexSpans([llm, guard]);
+    expect(requestIdOf(llm, index)).toBe("");
+    for (const type of ["budget", "rate_limit", "fallback", "attempt"]) {
+      const event = { ...guard, gateway_event: { type, outcome: "denied" } };
+      const { container, unmount } = renderLink(event, [llm, event]);
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
+  });
+
   it("opens the one compliance event it finds", async () => {
     apiClient.get.mockResolvedValue({ data: { events: [{ id: 42, event_type: "guardrail.secrets.aws" }] } });
     renderLink();
