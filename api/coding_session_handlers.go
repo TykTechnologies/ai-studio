@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -126,9 +127,9 @@ type CodingSessionCall struct {
 	// TraceSessionID and TraceSpanID are the call's step in agent tracing, or
 	// TraceMissingReason says why there is none. Only while tracing is on, and
 	// with permission to read traces.
-	TraceSessionID     string             `json:"trace_session_id,omitempty"`
-	TraceSpanID        string             `json:"trace_span_id,omitempty"`
-	TraceMissingReason TraceMissingReason `json:"trace_missing_reason,omitempty" swaggertype:"string" enums:"not_traced,expired,unavailable"`
+	TraceSessionID     string                          `json:"trace_session_id,omitempty"`
+	TraceSpanID        string                          `json:"trace_span_id,omitempty"`
+	TraceMissingReason agenttracing.TraceMissingReason `json:"trace_missing_reason,omitempty" swaggertype:"string" enums:"not_traced,expired,unavailable"`
 }
 
 // CodingSessionCallList is a page of calls.

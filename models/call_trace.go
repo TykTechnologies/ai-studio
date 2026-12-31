@@ -23,6 +23,15 @@ func callLogOnSQL(db *gorm.DB) string {
 	return `p.request_id = r.request_id AND +p.app_id = +r.app_id AND r.request_id <> '' AND +p.deleted_at IS NULL`
 }
 
+// linkedCallSQL is the condition for the usage records (r) that can have a
+// trace: those of a session's usage, so not deleted and not the gateway's own.
+func linkedCallSQL(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return `r.deleted_at IS NULL AND ` + NotOwnCallSQL("r.")
+	}
+	return `+r.deleted_at IS NULL AND ` + NotOwnCallSQL("r.")
+}
+
 // callSpansSQL is the one place that maps usage records (r) to trace spans (s):
 // a row per call and span, with call_id, app_id, span_id, session_id and
 // start_time. where is a condition on r or s, and args are its arguments. The
@@ -32,11 +41,9 @@ func callSpansSQL(db *gorm.DB, scope AgentTraceAppScope, where string, args ...a
 	// The same condition both ways round, so that either side can be looked up
 	// by its index. A malformed id must not fail the query.
 	same := `s.app_id = +p.app_id AND s.span_id = unhex(p.trace_span_id) AND p.trace_span_id = lower(hex(s.span_id))`
-	stored := `+r.deleted_at IS NULL`
 	if db.Dialector.Name() == "postgres" {
 		same = `s.app_id = p.app_id AND s.span_id = CASE WHEN p.trace_span_id ~ '^[0-9a-f]{16}$' THEN decode(p.trace_span_id, 'hex') END
 			AND p.trace_span_id = encode(s.span_id, 'hex')`
-		stored = `r.deleted_at IS NULL`
 	}
 	inScope, all := "1 = 1", []any{}
 	if !scope.AllApps {
@@ -49,7 +56,7 @@ func callSpansSQL(db *gorm.DB, scope AgentTraceAppScope, where string, args ...a
 		FROM llm_chat_records r
 		JOIN proxy_logs p ON ` + callLogOnSQL(db) + ` AND p.trace_span_id <> ''
 		JOIN agent_trace_spans s ON ` + same + `
-		WHERE ` + stored + ` AND ` + NotOwnCallSQL("r.") + ` AND ` + inScope + ` AND ` + where, append(all, args...)
+		WHERE ` + linkedCallSQL(db) + ` AND ` + inScope + ` AND ` + where, append(all, args...)
 }
 
 // CallTrace is what is known about the trace of a call.
@@ -97,7 +104,7 @@ func CallTraces(db *gorm.DB, scope AgentTraceAppScope, callIDs []uint) (map[uint
 // a span id: they were not traced.
 func untracedCallsSQL(db *gorm.DB, where string) string {
 	return `SELECT r.id FROM llm_chat_records r JOIN proxy_logs p ON ` + callLogOnSQL(db) + `
-		WHERE ` + where + ` GROUP BY r.id HAVING MAX(COALESCE(p.trace_span_id, '')) = ''`
+		WHERE ` + linkedCallSQL(db) + ` AND ` + where + ` GROUP BY r.id HAVING MAX(COALESCE(p.trace_span_id, '')) = ''`
 }
 
 // SessionTrace is an agent trace session with calls of a coding session.

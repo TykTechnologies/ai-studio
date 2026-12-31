@@ -1527,7 +1527,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/session-usage", authz.Read("analytics"), a.getSessionUsage)
 	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
 	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
-	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)
+	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), noStore, a.listCodingSessionCalls)
 	v1.GET("/analytics/coding-sessions/:id/traces", authz.Read("analytics"), noStore, a.listCodingSessionTraces)
 	// From the context ledger (Enterprise; CE answers 402).
 	v1.GET("/analytics/coding-sessions/:id/breakdown", authz.Read("analytics"), a.getCodingSessionBreakdown)

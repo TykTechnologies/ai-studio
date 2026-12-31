@@ -105,15 +105,15 @@ func TestTraceLinks(t *testing.T) {
 	assert.Equal(t, "0000000000000001", calls[0].TraceSpanID)
 	assert.Empty(t, calls[0].TraceMissingReason)
 	assert.Empty(t, calls[1].TraceSessionID)
-	assert.Equal(t, TraceUnavailable, calls[1].TraceMissingReason)
+	assert.Equal(t, agenttracing.TraceUnavailable, calls[1].TraceMissingReason)
 	assert.Equal(t, "0000000000000003", calls[2].TraceSpanID, "the sub-agent's")
 
 	traces := f.traces()
 	require.Len(t, traces.Data, 1)
-	assert.EqualValues(t, 1, traces.TotalCount)
-	assert.Equal(t, [2]int{1, 100}, [2]int{traces.Page, traces.PageSize})
+	assert.EqualValues(t, 1, traces.Meta.TotalCount)
+	assert.Equal(t, [2]int{1, 100}, [2]int{traces.Meta.Page, traces.Meta.PageSize})
 	assert.Empty(t, traces.MissingReason)
-	assert.Equal(t, testSessionID, traces.Data[0].SessionID)
+	assert.Equal(t, testSessionID, traces.Data[0].TraceSessionID)
 	assert.EqualValues(t, 2, traces.Data[0].Calls)
 	assert.Equal(t, "0000000000000001", traces.Data[0].FirstSpanID)
 
@@ -121,7 +121,7 @@ func TestTraceLinks(t *testing.T) {
 	code, body := f.get(f.api.listAgentTraceCodingSessions, f.both, gin.Params{{Key: "session_id", Value: testSessionID}}, "", &sessions)
 	require.Equal(t, http.StatusOK, code, body)
 	require.Len(t, sessions.Data, 2)
-	assert.EqualValues(t, 2, sessions.TotalCount)
+	assert.EqualValues(t, 2, sessions.Meta.TotalCount)
 	assert.Equal(t, f.sub.ID, sessions.Data[0].ID)
 	assert.Equal(t, f.main.ID, *sessions.Data[0].ParentID)
 	assert.Equal(t, f.main.ID, sessions.Data[1].ID)
@@ -186,13 +186,13 @@ func TestTraceLinks_Pages(t *testing.T) {
 		var out CodingSessionTraceList
 		code, body := f.get(f.api.listCodingSessionTraces, f.both, f.id(f.main.ID), fmt.Sprintf("page=%d&page_size=1", page), &out)
 		require.Equal(t, http.StatusOK, code, body)
-		assert.EqualValues(t, 2, out.TotalCount)
-		assert.Equal(t, [2]int{page, 1}, [2]int{out.Page, out.PageSize})
+		assert.EqualValues(t, 2, out.Meta.TotalCount)
+		assert.Equal(t, [2]int{page, 1}, [2]int{out.Meta.Page, out.Meta.PageSize})
 		assert.Empty(t, out.MissingReason, "it has traces, also after the last page")
 		if want == "" {
 			assert.Equal(t, []CodingSessionTrace{}, out.Data)
 		} else if assert.Len(t, out.Data, 1) {
-			assert.Equal(t, want, out.Data[0].SessionID)
+			assert.Equal(t, want, out.Data[0].TraceSessionID)
 		}
 	}
 
@@ -201,8 +201,8 @@ func TestTraceLinks_Pages(t *testing.T) {
 		var out AgentTraceCodingSessionList
 		code, body := f.get(f.api.listAgentTraceCodingSessions, f.both, session, fmt.Sprintf("page=%d&page_size=1", page), &out)
 		require.Equal(t, http.StatusOK, code, body)
-		assert.EqualValues(t, 2, out.TotalCount)
-		assert.Equal(t, [2]int{page, 1}, [2]int{out.Page, out.PageSize})
+		assert.EqualValues(t, 2, out.Meta.TotalCount)
+		assert.Equal(t, [2]int{page, 1}, [2]int{out.Meta.Page, out.Meta.PageSize})
 		if want == 0 {
 			assert.Equal(t, []AgentTraceCodingSession{}, out.Data)
 		} else if assert.Len(t, out.Data, 1) {
@@ -218,9 +218,28 @@ func TestTraceLinks_Pages(t *testing.T) {
 	}
 }
 
+// A viewer of other Apps gets what there is without the trace.
+func TestTraceLinks_ViewerOfOtherApps(t *testing.T) {
+	f := newTraceLinkFixture(t)
+	f.trace(1, 2, 3)
+	links, ctx, other := f.api.traceLinks(), t.Context(), agenttracing.Viewer{AppIDs: []uint{f.app.ID + 1}}
+	_, _, err := links.CodingSessions(ctx, other, testSessionID, 0, 10)
+	assert.ErrorIs(t, err, agenttracing.ErrNotFound)
+	_, err = links.SpanCalls(ctx, other, f.app.ID, []byte{0, 0, 0, 0, 0, 0, 0, 1}, 10)
+	assert.ErrorIs(t, err, agenttracing.ErrNotFound)
+	rows, total, missing, err := links.SessionTraces(ctx, other, f.main.ID, 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	assert.Zero(t, total)
+	assert.Equal(t, agenttracing.TraceUnavailable, missing)
+	calls, err := links.CallTraces(ctx, other, map[uint]time.Time{f.calls[0].ID: f.calls[0].TimeStamp})
+	require.NoError(t, err)
+	assert.Equal(t, map[uint]agenttracing.CallTrace{f.calls[0].ID: {Missing: agenttracing.TraceUnavailable}}, calls)
+}
+
 func TestTraceLinks_MissingReasons(t *testing.T) {
 	f := newTraceLinkFixture(t)
-	reasons := func() (out []TraceMissingReason) {
+	reasons := func() (out []agenttracing.TraceMissingReason) {
 		calls, _ := f.callList(f.both)
 		for _, c := range calls {
 			assert.Empty(t, c.TraceSpanID)
@@ -228,7 +247,7 @@ func TestTraceLinks_MissingReasons(t *testing.T) {
 		}
 		return out
 	}
-	expect := func(session TraceMissingReason, calls ...TraceMissingReason) {
+	expect := func(session agenttracing.TraceMissingReason, calls ...agenttracing.TraceMissingReason) {
 		t.Helper()
 		assert.Equal(t, calls, reasons())
 		tr := f.traces()
@@ -236,21 +255,21 @@ func TestTraceLinks_MissingReasons(t *testing.T) {
 		assert.Equal(t, session, tr.MissingReason)
 	}
 	// A step without a span, inside the retention.
-	expect(TraceUnavailable, TraceUnavailable, TraceUnavailable, TraceUnavailable)
+	expect(agenttracing.TraceUnavailable, agenttracing.TraceUnavailable, agenttracing.TraceUnavailable, agenttracing.TraceUnavailable)
 	// Older than it.
 	f.api.service.AgentTraceRetention = time.Minute
-	expect(TraceExpired, TraceExpired, TraceExpired, TraceExpired)
+	expect(agenttracing.TraceExpired, agenttracing.TraceExpired, agenttracing.TraceExpired, agenttracing.TraceExpired)
 	// The log is gone: as old, and then not.
 	require.NoError(t, f.db.Unscoped().Where("trace_span_id = ?", "0000000000000001").Delete(&models.ProxyLog{}).Error)
-	expect(TraceExpired, TraceExpired, TraceExpired, TraceExpired)
+	expect(agenttracing.TraceExpired, agenttracing.TraceExpired, agenttracing.TraceExpired, agenttracing.TraceExpired)
 	f.api.service.AgentTraceRetention = 30 * 24 * time.Hour
-	expect(TraceUnavailable, TraceUnavailable, TraceUnavailable, TraceUnavailable)
+	expect(agenttracing.TraceUnavailable, agenttracing.TraceUnavailable, agenttracing.TraceUnavailable, agenttracing.TraceUnavailable)
 	// The log says so, however old the call is.
 	f.api.service.AgentTraceRetention = time.Minute
 	require.NoError(t, f.db.Model(&models.ProxyLog{}).Where("1 = 1").Update("trace_span_id", "").Error)
-	expect(TraceUnavailable, TraceExpired, TraceNotTraced, TraceNotTraced)
+	expect(agenttracing.TraceUnavailable, agenttracing.TraceExpired, agenttracing.TraceNotTraced, agenttracing.TraceNotTraced)
 	require.NoError(t, f.db.Create(&models.ProxyLog{AppID: f.app.ID, RequestID: f.calls[0].RequestID}).Error)
-	expect(TraceNotTraced, TraceNotTraced, TraceNotTraced, TraceNotTraced)
+	expect(agenttracing.TraceNotTraced, agenttracing.TraceNotTraced, agenttracing.TraceNotTraced, agenttracing.TraceNotTraced)
 }
 
 func TestTraceLinks_NeedBothPermissions(t *testing.T) {
@@ -307,7 +326,7 @@ func TestTraceLinks_TracingOffAndCommunity(t *testing.T) {
 		code, _ := f.get(f.api.listCodingSessionTraces, f.both, f.id(f.main.ID), "", &list)
 		assert.Equal(t, traces, code, name)
 		if code == http.StatusOK {
-			assert.Equal(t, CodingSessionTraceList{Data: []CodingSessionTrace{}, Page: 1, PageSize: 100, MissingReason: TraceOff}, list, name)
+			assert.Equal(t, CodingSessionTraceList{Data: []CodingSessionTrace{}, Meta: CodingSessionPageMeta{Page: 1, PageSize: 100}, MissingReason: agenttracing.TraceOff}, list, name)
 		}
 		code, _ = f.get(f.api.listAgentTraceCodingSessions, f.both, session, "", nil)
 		assert.Equal(t, others, code, name)
@@ -330,7 +349,7 @@ func TestTraceLinks_CallsWithoutReadableTraces(t *testing.T) {
 	require.NoError(t, f.db.Exec("DROP TABLE agent_trace_spans").Error)
 	got, _ := f.callList(f.both)
 	for i := range want {
-		want[i].TraceMissingReason = TraceUnavailable
+		want[i].TraceMissingReason = agenttracing.TraceUnavailable
 	}
 	assert.Equal(t, want, got)
 }
@@ -371,7 +390,7 @@ func countQueries(t *testing.T, db *gorm.DB) func() int {
 // The links are not cached, like the other reads of agent tracing.
 func TestTraceLinks_NoStore(t *testing.T) {
 	api, admin, _ := setupAuthzAPI(t)
-	for _, path := range []string{"/analytics/coding-sessions/1/traces", "/agent-tracing/sessions/" + testSessionID + "/coding-sessions",
+	for _, path := range []string{"/analytics/coding-sessions/1/traces", "/analytics/coding-sessions/1/calls", "/agent-tracing/sessions/" + testSessionID + "/coding-sessions",
 		"/agent-tracing/spans/0000000000000001/coding-calls?app_id=1"} {
 		w := apitest.PerformAuthRequest(api.router, "GET", "/api/v1"+path, nil, admin.APIKey)
 		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"), path)

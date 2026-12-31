@@ -106,6 +106,18 @@ func TestCallTraces(t *testing.T) {
 		assert.Equal(t, []models.CallTrace{found, {SessionID: traceB, SpanID: spanHex(1)}, {Untraced: true}, {}, {}, {}, {}, {}, {}},
 			callTraces(t, db, everyApp, one, two, untraced, noSpan, malformed, noLog, noRequest, stolen, purged))
 
+		// A deleted call and one of the gateway's own have no trace, and are not
+		// untraced either.
+		var none []*models.LLMChatRecord
+		for i, span := range []string{"", spanHex(1)} {
+			deleted := tracedCall(t, db, 1, 7, "s", "", 8, fmt.Sprint("deleted-", i), span)
+			require.NoError(t, db.Delete(deleted).Error)
+			judge := tracedCall(t, db, 1, 7, "s", "", 9, fmt.Sprint("judge-", i), span)
+			require.NoError(t, db.Model(judge).Update("interaction_type", models.GuardrailJudgeInteraction).Error)
+			none = append(none, deleted, judge)
+		}
+		assert.Equal(t, make([]models.CallTrace, 4), callTraces(t, db, everyApp, none...))
+
 		// A span outside the scope is as one that does not exist.
 		assert.Equal(t, []models.CallTrace{found, {}, {}}, callTraces(t, db, onlyApps(1), one, two, noSpan))
 		assert.Equal(t, []models.CallTrace{{}, {Untraced: true}}, callTraces(t, db, onlyApps(), one, untraced))
