@@ -192,9 +192,11 @@ A guardrail can only scan the definitions that an agent sends. Not every agent s
 | Codex, with a model with which it finds MCP tools by searching, such as `gpt-5.5` | The tools that a search returns | Yes, those |
 | Claude Code, as it is set by default | Each one once the model has loaded the tool, before its first call | Yes, but not the tools that the model never loads |
 
-What the agents send was tested with Codex CLI 0.180.0 and Claude Code 2.1.358, except for the row about searching. Other versions and models can differ.
+What the agents send was tested with Codex CLI 0.180.0 (`gpt-5.6-luna` and `gpt-5.4`) and Claude Code 2.1.358. The row about searching was not tested with these versions. Other versions and models can differ.
 
-So for Codex, don't rely on this scan to find a poisoned MCP tool. Allow only MCP servers that you have checked, with the [`mcp` section of a policy](./coding-agent-policies.md#mcp-servers). Give each one its name and its URL or command: with the name alone, Codex allows any remote server that has this name. In the Enterprise Edition, lock that section, so that users can't add other servers.
+So for Codex, don't rely on this scan to find a poisoned MCP tool. Allow only MCP servers that you have checked, with the [`mcp` section of a policy](./coding-agent-policies.md#mcp-servers). Give each one its name and its URL or command: with the name alone, Codex allows any remote server that has this name.
+
+To keep users from adding other servers, you need the Enterprise Edition: lock that section, and [serve the policy or install it on the machines](./coding-agent-policies.md#how-settings-reach-a-machine). Users can change settings that they set up themselves in the Portal. In Codex, the lock also blocks every plugin, because plugins can bring MCP servers of their own.
 
 #### Refused and blocked requests
 
