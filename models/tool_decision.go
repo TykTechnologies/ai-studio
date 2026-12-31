@@ -29,6 +29,10 @@ type ToolDecision struct {
 	AgentType string `json:"agent_type" gorm:"size:64;not null"`
 	// SessionID is what the client says, "" when it does not.
 	SessionID string `json:"session_id" gorm:"size:255;not null;default:'';index:idx_tool_decisions_session,priority:1"`
+	// ToolCallID is the model's id of the tool call, and TurnID the turn of the
+	// session it was in; "" when the client does not say.
+	ToolCallID string `json:"tool_call_id,omitempty" gorm:"size:255;not null;default:''"`
+	TurnID     string `json:"turn_id,omitempty" gorm:"size:255;not null;default:''"`
 
 	ToolKind  string `json:"tool_kind" gorm:"size:16;not null"` // permission.Kind
 	MCPServer string `json:"mcp_server" gorm:"column:mcp_server;size:255;not null;default:''"`

@@ -229,6 +229,7 @@ TABLE agent_trace_spans
   column `parent_confidence` text
   column `parent_rule` text
   column `agent_ref` text
+  column `client_turn_id` text
   column `kind` text NOT NULL
   column `name` text NOT NULL
   column `start_time` datetime NOT NULL
@@ -1605,6 +1606,7 @@ TABLE llm_chat_records
   column `requested_model` text
   column `price_multiplier` real
   column `request_id` text
+  column `trace_span_id` text
   column `source` text
   column `vcs_repository_id` integer
   column `vcs_revision` text
@@ -1639,6 +1641,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_agent_type_time ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''
   index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL
   index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''
+  index CREATE INDEX idx_llm_chat_records_trace_span ON llm_chat_records (trace_span_id) WHERE trace_span_id <> ''
   index CREATE INDEX idx_llm_chat_records_unexpected_agent_type ON llm_chat_records (project_id, time_stamp) WHERE agent_type_mismatch = 'unexpected'
   index CREATE INDEX idx_llm_chat_records_vcs ON llm_chat_records (vcs_repository_id, vcs_revision) WHERE vcs_repository_id IS NOT NULL
 TABLE llm_filters
@@ -2691,6 +2694,7 @@ TABLE proxy_logs
   column `request_kind` text DEFAULT ""
   column `service_tier` text
   column `trace_span_id` text
+  column `trace_id` text
   column `request_id` text
   column `client_request_id` text
   column `blocked` numeric
@@ -3339,6 +3343,8 @@ TABLE tool_decisions
   column `project_id` integer
   column `agent_type` text NOT NULL
   column `session_id` text NOT NULL DEFAULT ""
+  column `tool_call_id` text NOT NULL DEFAULT ""
+  column `turn_id` text NOT NULL DEFAULT ""
   column `tool_kind` text NOT NULL
   column `mcp_server` text NOT NULL DEFAULT ""
   column `tool` text NOT NULL DEFAULT ""
