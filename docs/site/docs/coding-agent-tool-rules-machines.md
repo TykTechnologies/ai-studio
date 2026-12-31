@@ -93,7 +93,7 @@ Decisions are kept on the machine first and sent when a session starts, then abo
 
 - **Decisions made before the first sign-in wait on the machine.** They are recorded for whoever signs in next for that agent on that account of the machine, also after a sign-out. If several people share the account, that may be someone else. If nobody signs in, AI Studio never gets them.
 - **Decisions older than the [retention time](./coding-agent-tool-rules.md#how-long-decisions-are-kept)** are dropped when they arrive.
-- **If the queue is full,** after more than 10,000 decisions, the least important are dropped first: calls that no rule decided, then allowed ones. The compliance event `tool_rule.decisions_lost` says how many. The number comes from the machine.
+- **If the queue is full,** at 4 MB, which is several thousand decisions, the least important are dropped first: calls that no rule decided, then allowed ones. The compliance event `tool_rule.decisions_lost` says how many. The number comes from the machine.
 - **If a user sends too much,** for example from several machines with a backlog, `tyk-ai` waits and sends the rest later. Nothing is lost by that.
 
 ### Why a call wasn't fully checked
