@@ -79,9 +79,15 @@ func (s *Service) ApplyMemberAppAssets(ctx context.Context, tx *gorm.DB, appIDs 
 			details: s.fetchInstanceDetails(prt.PluginID, prt.Slug, pr.InstanceIDs)})
 	}
 
+	// The Apps are locked before their grants are written, in id order, as
+	// every App edit does it (lockApp).
+	locked := tx
+	if tx.Dialector.Name() == "postgres" {
+		locked = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
 	var apps []models.App
-	if err := tx.Select("id", "user_id").
-		Where("id IN ? AND managed_by_project = ?", ids, true).Find(&apps).Error; err != nil {
+	if err := locked.Select("id", "user_id").
+		Where("id IN ? AND managed_by_project = ?", ids, true).Order("id").Find(&apps).Error; err != nil {
 		return nil, err
 	}
 	if len(apps) != len(ids) {
@@ -131,8 +137,7 @@ func (s *Service) ApplyMemberAppAssets(ctx context.Context, tx *gorm.DB, appIDs 
 }
 
 // memberAppsChanged marks member Apps whose assets changed in tx (apps with
-// id and user_id loaded) and returns what must wait
-// for the commit.
+// id and user_id loaded) and returns what must wait for the commit.
 func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []models.App, actorID uint, pluginResources bool) (func(), error) {
 	ids := make([]uint, 0, len(apps))
 	for _, a := range apps {
@@ -144,8 +149,8 @@ func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []mod
 	if err := tx.Model(&models.App{}).Where("id IN ?", ids).UpdateColumn("updated_at", now).Error; err != nil {
 		return nil, err
 	}
-	// Read now, with the rows locked by the update above: an App may have
-	// been attested since apps was read.
+	// Read now, with the rows locked: an App may have been attested since
+	// apps was read.
 	var attested []uint
 	if err := tx.Model(&models.App{}).Where("id IN ? AND guardrail_capability <> ''", ids).Pluck("id", &attested).Error; err != nil {
 		return nil, err
@@ -334,6 +339,10 @@ func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, m
 		for _, a := range apps {
 			ids = append(ids, a.ID)
 			rows = append(rows, map[string]interface{}{"app_id": a.ID, "tool_id": toolID})
+		}
+		// The Apps before their grants, as every App edit does it (lockApp).
+		if err := lock("UPDATE").Where("id IN ?", ids).Order("id").Find(&[]models.App{}).Error; err != nil {
+			return err
 		}
 		if grant {
 			err = tx.Table("app_tools").Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 200).Error

@@ -236,6 +236,11 @@ func (a *App) RemoveLLM(db *gorm.DB, llm *LLM) error {
 
 // AddTool adds a tool to the app
 func (a *App) AddTool(db *gorm.DB, tool *Tool) error {
+	// Without the Apps Tool.Get loaded: Append would save those too, and so
+	// wait for the edit of any other App that holds the tool.
+	apps := tool.Apps
+	tool.Apps = nil
+	defer func() { tool.Apps = apps }()
 	return db.Model(a).Association("Tools").Append(tool)
 }
 

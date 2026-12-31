@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -417,6 +418,7 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	if err != nil {
 		return nil, err
 	}
+	// The edit above is already saved when this fails.
 	if err := s.saveSubjectAssertion(app, o.agent); err != nil {
 		return nil, err
 	}
@@ -665,8 +667,9 @@ func updateAppDatasources(db *gorm.DB, app *models.App, datasourceIDs []uint) er
 		}
 	}
 
-	// Add all new datasources
-	for _, dsID := range datasourceIDs {
+	// Add all new datasources, by id: saving one locks its secret_references
+	// rows until the commit, so every edit takes them in the same order
+	for _, dsID := range slices.Sorted(slices.Values(datasourceIDs)) {
 		ds := models.NewDatasource()
 		if err := ds.Get(db, dsID); err != nil {
 			return err
@@ -691,8 +694,9 @@ func updateAppLLMs(db *gorm.DB, app *models.App, llmIDs []uint) error {
 		}
 	}
 
-	// Add all new LLMs
-	for _, llmID := range llmIDs {
+	// Add all new LLMs, by id: saving one locks its secret_references
+	// rows until the commit, so every edit takes them in the same order
+	for _, llmID := range slices.Sorted(slices.Values(llmIDs)) {
 		llm := models.NewLLM()
 		if err := llm.Get(db, llmID); err != nil {
 			return err
@@ -717,8 +721,9 @@ func updateAppTools(db *gorm.DB, app *models.App, toolIDs []uint) error {
 		}
 	}
 
-	// Add all new Tools
-	for _, toolID := range toolIDs {
+	// Add all new Tools, by id: saving one locks its secret_references
+	// rows until the commit, so every edit takes them in the same order
+	for _, toolID := range slices.Sorted(slices.Values(toolIDs)) {
 		tool := models.NewTool()
 		if err := tool.Get(db, toolID); err != nil {
 			return err
