@@ -1,6 +1,6 @@
 # Developer Costs (Enterprise)
 
-**Coding agents > Developer costs** shows what coding agents cost for each person and team. It puts two things side by side: the calls that went through your gateways, and what the vendors report and bill beside that, such as seats.
+**Agents > Developer costs** shows what coding agents cost for each person and team. It puts two things side by side: the calls that went through your gateways, and what the vendors report and bill beside that, such as seats.
 
 > **The vendors' costs count against no budget,** and they appear in no other report or [spend anomaly](./spend-anomalies.md). Amounts in different currencies are never converted or added: you see one amount for each currency.
 
@@ -53,7 +53,7 @@ A vendor's user belongs to the AI Studio user with the same email address. The t
 
 ## Enter seat prices
 
-Anthropic, OpenAI (for a ChatGPT workspace) and Grok Build don't report what a seat costs. Enter it on **Coding agents > Vendor usage**, in the section **Seat prices**. You need the permission `vendor-usage` write, and `delete` to delete a price.
+Anthropic, OpenAI (for a ChatGPT workspace) and Grok Build don't report what a seat costs. Enter it on **Agents > Vendor usage**, in the section **Seat prices**. You need the permission `vendor-usage` write, and `delete` to delete a price.
 
 | Field | Meaning |
 |---|---|
