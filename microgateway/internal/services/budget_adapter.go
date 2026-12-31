@@ -86,6 +86,12 @@ func (a *BudgetServiceAdapter) CheckBudgetLogOnly(app *models.App, llm *models.L
 	return c.CheckBudgetLogOnly(app.ID, llmID)
 }
 
+// AnyBudgetDowngrades implements budget.DowngradeSource.
+func (a *BudgetServiceAdapter) AnyBudgetDowngrades() bool {
+	s, ok := a.budgetService.(budget.DowngradeSource)
+	return ok && s.AnyBudgetDowngrades()
+}
+
 // identityBudgetService is implemented by budget services that enforce
 // budgets per signed-in user and per agent type (Enterprise).
 type identityBudgetService interface {
@@ -115,16 +121,16 @@ func (a *BudgetServiceAdapter) CheckIdentityBudgetLogOnly(userID uint, agentType
 // sessionCapService is implemented by budget services that cap the spend of
 // coding sessions (Enterprise).
 type sessionCapService interface {
-	CheckSessionCap(ctx context.Context, of budget.Session) error
+	CheckSessionCap(ctx context.Context, of budget.Session) ([]*budget.Refusal, error)
 	RecordSessionUsage(of budget.Session, dollars float64)
 }
 
 // CheckSessionCap implements the proxy's SessionCapChecker.
-func (a *BudgetServiceAdapter) CheckSessionCap(ctx context.Context, of budget.Session) error {
+func (a *BudgetServiceAdapter) CheckSessionCap(ctx context.Context, of budget.Session) ([]*budget.Refusal, error) {
 	if s, ok := a.budgetService.(sessionCapService); ok {
 		return s.CheckSessionCap(ctx, of)
 	}
-	return nil
+	return nil, nil
 }
 
 // AnalyzeBudgetUsage analyzes budget usage for an app and LLM combination

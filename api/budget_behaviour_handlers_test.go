@@ -292,3 +292,53 @@ func TestBudgetSettings_Mode(t *testing.T) {
 		assert.Empty(t, got.EdgesWithoutLogOnlyBudgets)
 	}
 }
+
+// downgradingBudgets is a budget service that can switch to a cheaper model.
+type downgradingBudgets struct{ logOnlyBudgets }
+
+func (downgradingBudgets) AnyBudgetDowngrades() bool                 { return true }
+func (downgradingBudgets) SetBehaviourSource(budget.BehaviourSource) {}
+
+func TestBudgetSettings_OnExhaustion(t *testing.T) {
+	withEnterpriseBudgets(t)
+	api, admin, member := setupAuthzAPI(t)
+	api.service.Projects = &roleSpy{db: api.service.DB}
+	paths := budgetSettingsPaths(t, api)
+	do := func(method, path string, body any) *httptest.ResponseRecorder {
+		return apitest.PerformAuthRequest(api.router, method, "/api/v1"+path, body, admin.APIKey)
+	}
+	on := func(action string, limit float64) map[string]any {
+		return map[string]any{"on_exhaustion": map[string]any{"action": action, "model": "small", "hard_limit": limit}}
+	}
+	path := paths["app"][0]
+	real := api.service.Budget
+	api.service.Budget = logOnlyBudgets{logOnlyChecks{real}}
+	assert.Equal(t, http.StatusConflict, do("PATCH", path, on("downgrade", 1e6)).Code, "this build would go on refusing")
+	assert.False(t, budgetSettingsOf(t, do("GET", path, nil)).DowngradeAvailable)
+
+	api.service.Budget = downgradingBudgets{logOnlyBudgets{logOnlyChecks{real}}}
+	require.NoError(t, api.service.DB.Create(&models.EdgeInstance{EdgeID: "old", Status: models.EdgeStatusConnected}).Error)
+	got := budgetSettingsOf(t, do("GET", path, nil))
+	assert.True(t, got.DowngradeAvailable)
+	assert.Equal(t, BudgetOnExhaustion{Action: "block"}, got.OnExhaustion)
+	for _, bad := range []map[string]any{on("compact", 1), on("", 1), on("downgrade", 0), {"on_exhaustion": map[string]any{"action": "downgrade"}}} {
+		assert.Equal(t, http.StatusBadRequest, do("PATCH", path, bad).Code, "%v", bad)
+	}
+	limit := 1e6
+	got = budgetSettingsOf(t, do("PATCH", path, on("downgrade", limit)))
+	assert.Equal(t, BudgetOnExhaustion{Action: "downgrade", Model: "small", HardLimit: &limit}, got.OnExhaustion)
+	require.NotNil(t, got.SomeEdgesWithoutBudgetDowngrade)
+	assert.True(t, *got.SomeEdgesWithoutBudgetDowngrade)
+	require.Len(t, got.EdgesWithoutBudgetDowngrade, 1)
+	assert.Equal(t, "old", got.EdgesWithoutBudgetDowngrade[0].EdgeID)
+	got = budgetSettingsOf(t, do("PATCH", path, map[string]any{"alert_thresholds": []int{50}}))
+	assert.Equal(t, "downgrade", got.OnExhaustion.Action, "what is not sent stays")
+	assert.Equal(t, BudgetOnExhaustion{Action: "block"}, budgetSettingsOf(t, do("PATCH", path, on("block", 1))).OnExhaustion)
+
+	// A Lead cannot change it for a member.
+	var p models.Project
+	require.NoError(t, api.service.DB.First(&p, "budget_code = ?", "P-1").Error)
+	api.service.Projects = &roleSpy{db: api.service.DB, roles: map[uint]map[uint]string{member.ID: {p.ID: models.ProjectRoleLead}}}
+	w := apitest.PerformAuthRequest(api.router, "PATCH", "/api/v1"+paths["member"][0], on("downgrade", 1e6), member.APIKey)
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+}

@@ -27,8 +27,10 @@ type LogOnlyHits struct {
 // LogOnlyChecker is implemented by budget services that apply log-only mode
 // (Enterprise). Their CheckBudget passes log-only budgets over.
 type LogOnlyChecker interface {
-	// CheckBudgetLogOnly is CheckBudget that also returns the refusals of the
-	// log-only budgets that are used up. Every budget is checked, so none of
-	// them hides one that refuses.
-	CheckBudgetLogOnly(app *models.App, llm *models.LLM) (logOnly []*Refusal, err error)
+	// CheckBudgetLogOnly is CheckBudget that also returns the refusals that do
+	// not refuse by themselves (Refusal.Passes): those of log-only budgets, and
+	// of budgets that want a cheaper model, which CheckBudget refuses for. The
+	// caller acts on them. Every budget is checked, so none of them hides one
+	// that refuses.
+	CheckBudgetLogOnly(app *models.App, llm *models.LLM) (passed []*Refusal, err error)
 }

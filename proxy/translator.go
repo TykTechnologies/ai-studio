@@ -405,6 +405,7 @@ func (p *Proxy) serveBufferedChat(w http.ResponseWriter, r *http.Request, conf *
 		p.captureOuterFailure(r, requestFilterFormatOpenAI, attempted, tried, last.statusOr(http.StatusBadGateway), reqBody)
 		return
 	}
+	served.model = relay.servedModel(served.model)
 	setServedHeaders(w, served)
 	relay.applyTo(w.Header())
 	// The inner hop streams to the driver, so a token rule's count comes as
@@ -550,6 +551,10 @@ func (p *Proxy) handleChatCompletionStream(
 	// after the loop has moved on to the next rung.
 	attemptGen := 0
 
+	// relay holds the cache headers of the attempt in flight; they go out
+	// with the first frame, when the header map is committed.
+	var relay *loopbackRelay
+
 	newChunk := func(delta ChatCompletionDelta) ChatCompletionChunk {
 		// delta.role belongs on the first frame and nowhere else: clients that
 		// build a message from the stream treat a repeat as a new message.
@@ -560,7 +565,7 @@ func (p *Proxy) handleChatCompletionStream(
 			ID:      completionID,
 			Object:  "chat.completion.chunk",
 			Created: created,
-			Model:   servedModel,
+			Model:   relay.servedModel(servedModel),
 			Choices: []ChatCompletionChunkChoice{{
 				Index:        0,
 				Delta:        delta,
@@ -576,9 +581,6 @@ func (p *Proxy) handleChatCompletionStream(
 	overall := p.newOuterStream(r.Context())
 	defer overall.cancel()
 
-	// relay holds the cache headers of the attempt in flight; they go out
-	// with the first frame, when the header map is committed.
-	var relay *loopbackRelay
 	send := func(chunk ChatCompletionChunk) error {
 		jsonBytes, err := json.Marshal(chunk)
 		if err != nil {
@@ -700,6 +702,8 @@ func (p *Proxy) handleChatCompletionStream(
 		return
 	}
 	conf = served.conf
+	servedModel = relay.servedModel(servedModel)
+	served.model = servedModel
 
 	// Fold the driver's per-content-block choices back into the single turn the
 	// caller asked for, exactly as the non-streaming path does.

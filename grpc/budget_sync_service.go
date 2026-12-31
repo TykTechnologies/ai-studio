@@ -591,7 +591,8 @@ func (s *BudgetSyncService) llmBudgets(now time.Time, modes *edgeBudgetModes) (m
 			blocks[uint32(llm.ID)] = scope + " exceeded"
 		}
 		if _, blocked := blocks[uint32(llm.ID)]; blocked && (limit <= 0 || !budget.MixedCurrency(u.byCurrency)) {
-			blockBudgets[uint32(llm.ID)] = budget.BlockingBudget{Budget: scope, Scope: models.BudgetScopeLLM, ScopeID: llm.ID, ResetsAt: nextPeriod(u.end)}
+			blockBudgets[uint32(llm.ID)] = budget.BlockingBudget{Budget: scope, Scope: models.BudgetScopeLLM, ScopeID: llm.ID, ResetsAt: nextPeriod(u.end),
+				Downgrade: limit > 0 && modes.downgrades(models.BudgetScopeLLM, llm.ID, dollars)}
 		}
 	}
 	return usages, blocks, blockBudgets, nil

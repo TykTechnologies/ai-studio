@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -48,6 +49,32 @@ type BudgetExhaustion struct {
 	// amount at which requests are refused after all.
 	Model     string   `json:"model" gorm:"size:255;not null;default:''"`
 	HardLimit *float64 `json:"hard_limit,omitempty"`
+}
+
+// ErrBudgetExhaustion refuses a BudgetExhaustion that is not one.
+var ErrBudgetExhaustion = errors.New("invalid action for a used-up budget")
+
+// Check checks e for a budget or cap of amount, nil for one without an amount, and
+// puts it in its stored form.
+func (e *BudgetExhaustion) Check(amount *float64) error {
+	switch e.Action {
+	case "", BudgetActionBlock:
+		*e = BudgetExhaustion{Action: BudgetActionBlock}
+		return nil
+	case BudgetActionDowngrade:
+	default:
+		return fmt.Errorf("%w: action %q must be %s or %s", ErrBudgetExhaustion, e.Action, BudgetActionBlock, BudgetActionDowngrade)
+	}
+	e.Model = strings.TrimSpace(e.Model)
+	switch h := e.HardLimit; {
+	case e.Model == "" || len(e.Model) > 255:
+		return fmt.Errorf("%w: %s needs the model to use instead, of at most 255 characters", ErrBudgetExhaustion, BudgetActionDowngrade)
+	case h == nil || !(*h > 0) || math.IsInf(*h, 0):
+		return fmt.Errorf("%w: %s needs a hard limit above 0, from which requests are refused", ErrBudgetExhaustion, BudgetActionDowngrade)
+	case amount != nil && *h <= *amount:
+		return fmt.Errorf("%w: the hard limit must be higher than the budget or cap", ErrBudgetExhaustion)
+	}
+	return nil
 }
 
 // BudgetBehaviour changes how one budget behaves. Without a row it alerts and
@@ -142,9 +169,8 @@ type SessionCap struct {
 	Scope   string `json:"scope" gorm:"size:16;not null;uniqueIndex:idx_session_caps_scope,priority:1"`
 	ScopeID string `json:"scope_id" gorm:"size:64;not null;uniqueIndex:idx_session_caps_scope,priority:2"`
 	// AutonomyClass is "", the cap for every session, or AutonomyAutonomous, one
-	// that counts for those sessions beside it. The client names the class, so the
-	// lower one applies: naming another never gives more than the cap for every
-	// session.
+	// that counts for those sessions beside it. The client names the class, so both
+	// apply: naming another never gives more than the cap for every session.
 	AutonomyClass Autonomy `json:"autonomy_class" gorm:"size:16;not null;default:'';uniqueIndex:idx_session_caps_scope,priority:3"`
 	Amount        float64  `json:"amount" gorm:"not null"`
 	BudgetExhaustion
@@ -168,6 +194,9 @@ func (c *SessionCap) Validate() error {
 	case c.AutonomyClass != "" && c.AutonomyClass != AutonomyAutonomous:
 		return fmt.Errorf("%w: a cap is for every session, or for the %s ones", ErrSessionCap, AutonomyAutonomous)
 	}
+	if err := c.BudgetExhaustion.Check(&c.Amount); err != nil {
+		return fmt.Errorf("%w: %w", ErrSessionCap, err)
+	}
 	return nil
 }
 
@@ -175,8 +204,8 @@ func (c *SessionCap) Validate() error {
 func (c *SessionCap) BeforeSave(*gorm.DB) error { return c.Validate() }
 
 // SessionCapSet is the caps of one project or agent type in an audit record:
-// "any" is the amount for every session, "autonomous" that for those. It has no
-// table.
+// "any" is the amount for every session, "autonomous" that for those, each with the
+// cheaper model and the hard limit of a downgrade. It has no table.
 type SessionCapSet struct {
 	SessionCaps JSONMap `gorm:"type:text"`
 }
@@ -185,7 +214,11 @@ type SessionCapSet struct {
 func NewSessionCapSet(caps []SessionCap) *SessionCapSet {
 	set := &SessionCapSet{SessionCaps: JSONMap{}}
 	for _, c := range caps {
-		set.SessionCaps[cmp.Or(string(c.AutonomyClass), "any")] = c.Amount
+		class := cmp.Or(string(c.AutonomyClass), "any")
+		set.SessionCaps[class] = c.Amount
+		if c.Action == BudgetActionDowngrade {
+			set.SessionCaps[class] = map[string]any{"amount": c.Amount, "action": c.Action, "model": c.Model, "hard_limit": c.HardLimit}
+		}
 	}
 	return set
 }

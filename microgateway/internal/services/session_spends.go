@@ -128,13 +128,19 @@ func (s *SessionSpends) chain(of budget.Session) []sessionKey {
 	return out
 }
 
-// Reached reports whether the session or one above it has spent a cap of its own.
-// Each counts with its own agent type and autonomy class; the project is that of
-// their App. All of them are in use then.
-func (s *SessionSpends) Reached(of budget.Session, caps budget.SessionCaps) bool {
+// reachedCap is a cap that a session has spent.
+type reachedCap struct {
+	budget.SessionCapData
+	spent float64
+}
+
+// Reached returns the caps that the session or one above it has spent, each once, with
+// the highest spend. Each session counts with its own agent type and autonomy class; the
+// project is that of their App. All of them are in use then.
+func (s *SessionSpends) Reached(of budget.Session, caps budget.SessionCaps) (reached []reachedCap) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now, reached := s.now(), false
+	now := s.now()
 	for i, k := range s.chain(of) {
 		e := s.entries[k]
 		if e == nil {
@@ -151,8 +157,19 @@ func (s *SessionSpends) Reached(of budget.Session, caps budget.SessionCaps) bool
 		}
 		of.Autonomy = e.autonomy
 		for _, of.AgentType = range types {
-			limit, ok := caps.Lowest(of)
-			reached = reached || ok && e.spent >= limit.Amount
+			for _, c := range caps.Of(of) {
+				if e.spent < c.Amount {
+					continue
+				}
+				i := slices.IndexFunc(reached, func(r reachedCap) bool {
+					return r.Scope == c.Scope && r.ScopeID == c.ScopeID && r.AutonomyClass == c.AutonomyClass
+				})
+				if i < 0 {
+					reached = append(reached, reachedCap{c, e.spent})
+				} else {
+					reached[i].spent = max(reached[i].spent, e.spent)
+				}
+			}
 		}
 	}
 	return reached

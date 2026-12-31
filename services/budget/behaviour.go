@@ -51,7 +51,8 @@ type Refusal struct {
 	// ResetsAt is when the budget's next period starts.
 	ResetsAt time.Time
 	// Mode and BudgetExhaustion are the budget's settings, "" for the
-	// defaults. A service only passes them on; its caller acts on them.
+	// defaults, with the action that applies at its spend (Exhausted). A
+	// service only passes them on; its caller acts on them.
 	Mode string
 	models.BudgetExhaustion
 	Err error

@@ -1,5 +1,7 @@
 package budget
 
+import "github.com/TykTechnologies/midsommar/v2/models"
+
 // SessionCapData is one spend cap per coding session in a budget.sync event
 // (models.SessionCap).
 type SessionCapData struct {
@@ -11,6 +13,7 @@ type SessionCapData struct {
 	// session. The budget sync sends those with a class apart
 	// (BudgetSyncPayload.SessionClassCaps).
 	AutonomyClass string `json:"autonomy_class,omitempty"`
+	models.BudgetExhaustion
 }
 
 // Session is the coding session of a request, and what its caps depend on.

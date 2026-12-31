@@ -48,6 +48,14 @@ func (s *EdgeService) EdgesWithoutSessionClassCaps(ctx context.Context) ([]Older
 	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilitySessionClassCaps)
 }
 
+// EdgesWithoutBudgetDowngrade lists the edges, as
+// EdgesWithoutIdentityRequirements does, that did not report
+// models.EdgeCapabilityBudgetDowngrade: they refuse requests that should go on
+// with a cheaper model.
+func (s *EdgeService) EdgesWithoutBudgetDowngrade(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityBudgetDowngrade)
+}
+
 // EdgesWithoutLogOnlyFilters lists the edges, as
 // EdgesWithoutIdentityRequirements does, that did not report
 // models.EdgeCapabilityLogOnlyFilters: while one of them is there, no edge of

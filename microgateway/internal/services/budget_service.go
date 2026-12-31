@@ -142,19 +142,21 @@ func (s *DatabaseBudgetService) budgetDetails() *BudgetDetails {
 }
 
 // refusal is err, the refusal of a budget whose period ends with the second
-// end, with its details.
-func (s *DatabaseBudgetService) refusal(name string, scope models.BudgetScope, id uint, end time.Time, err error) error {
-	return s.budgetDetails().refusal(budget.BlockingBudget{Budget: name, Scope: scope, ScopeID: id, ResetsAt: end.Add(time.Second)}, err)
+// end, with its details. spent is budget.Unspendable when the budget refuses
+// whatever its spend is.
+func (s *DatabaseBudgetService) refusal(name string, scope models.BudgetScope, id uint, end time.Time, spent float64, err error) error {
+	d := s.budgetDetails()
+	return d.refusal(budget.BlockingBudget{Budget: name, Scope: scope, ScopeID: id, ResetsAt: end.Add(time.Second), Downgrade: d.of(scope, id).downgrades(spent)}, err)
 }
 
 // appRefusal is refusal for an App's own budget, which for a project member's
 // App is the member's allocation. The id is 0 when no sync has named the member.
-func (s *DatabaseBudgetService) appRefusal(appID uint, app budgetApp, end time.Time, err error) error {
+func (s *DatabaseBudgetService) appRefusal(appID uint, app budgetApp, end time.Time, spent float64, err error) error {
 	scope, id := models.BudgetScopeApp, appID
 	if member, ok := s.budgetDetails().member(appID); ok || app.projectMember {
 		scope, id = models.BudgetScopeProjectMember, member
 	}
-	return s.refusal(app.budgetName(), scope, id, end, err)
+	return s.refusal(app.budgetName(), scope, id, end, spent, err)
 }
 
 // budgetName is what refusals call the App's own budget.
@@ -166,28 +168,46 @@ func (app budgetApp) budgetName() string {
 	return "app " + period + " budget"
 }
 
+// AnyBudgetDowngrades implements budget.DowngradeSource.
+func (s *DatabaseBudgetService) AnyBudgetDowngrades() bool { return s.budgetDetails().load().downgrades }
+
 // CheckIdentityBudget refuses a request of a verified user (0: none) and
 // agent type ("": none) when the budget of either is spent.
 func (s *DatabaseBudgetService) CheckIdentityBudget(userID uint, agentType string) error {
-	_, err := s.CheckIdentityBudgetLogOnly(userID, agentType)
-	return err
+	passed, err := s.CheckIdentityBudgetLogOnly(userID, agentType)
+	return refused(passed, err)
+}
+
+// refused is the error of a check for a caller that cannot change the model: a
+// budget that wants a cheaper one refuses.
+func refused(passed []*budget.Refusal, err error) error {
+	if err != nil {
+		return err
+	}
+	for _, r := range passed {
+		if r.Downgrades() {
+			return r
+		}
+	}
+	return nil
 }
 
 // CheckIdentityBudgetLogOnly is CheckIdentityBudget that also returns the
-// refusals of the log-only budgets.
-func (s *DatabaseBudgetService) CheckIdentityBudgetLogOnly(userID uint, agentType string) (logOnly []*budget.Refusal, err error) {
+// refusals that do not refuse by themselves (budget.Refusal.Passes).
+func (s *DatabaseBudgetService) CheckIdentityBudgetLogOnly(userID uint, agentType string) (passed []*budget.Refusal, err error) {
 	for _, r := range s.identityBudgets().Refusals(userID, agentType) {
-		of := s.budgetDetails().refusal(budget.BlockingBudget{Budget: r.Budget, Scope: r.Scope, ScopeID: r.ScopeID, ResetsAt: r.ResetsAt}, r.Err)
+		d := s.budgetDetails()
+		of := d.refusal(budget.BlockingBudget{Budget: r.Budget, Scope: r.Scope, ScopeID: r.ScopeID, ResetsAt: r.ResetsAt, Downgrade: d.of(r.Scope, r.ScopeID).downgrades(r.spent)}, r.Err)
 		switch {
-		case of.Mode == models.BudgetModeLogOnly:
-			logOnly = append(logOnly, of)
+		case of.Passes():
+			passed = append(passed, of)
 		case r.noDetails:
 			return nil, r.Err
 		default:
 			return nil, of
 		}
 	}
-	return logOnly, nil
+	return passed, nil
 }
 
 // RecordIdentityUsage adds a request's cost, in dollars, to the budgets of
@@ -206,27 +226,32 @@ func (s *DatabaseBudgetService) sessionSpends() *SessionSpends {
 }
 
 // CheckSessionCap refuses a request whose coding session, or a session above it, has
-// spent the lowest of its caps. A request that a cap would be for, but that names no
-// session or no user, is counted and goes on.
-func (s *DatabaseBudgetService) CheckSessionCap(ctx context.Context, of budget.Session) error {
+// spent one of its caps, or returns the refusals of the caps that want a cheaper
+// model. A request that a cap would be for, but that names no session or no user, is
+// counted and goes on.
+func (s *DatabaseBudgetService) CheckSessionCap(ctx context.Context, of budget.Session) (passed []*budget.Refusal, err error) {
 	caps := s.budgetDetails().load().sessionCaps
 	if len(caps) == 0 {
-		return nil
+		return nil, nil
 	}
-	if _, ok := caps.Lowest(of); of.ID == "" || of.UserID == 0 {
+	if of.ID == "" || of.UserID == 0 {
 		switch {
-		case !ok:
+		case len(caps.Of(of)) == 0:
 		case of.ID == "":
 			metrics.RecordSessionCapSkipped(ctx, "no_session")
 		default:
 			metrics.RecordSessionCapSkipped(ctx, "no_user")
 		}
-		return nil
+		return nil, nil
 	}
-	if !s.sessionSpends().Reached(of, caps) {
-		return nil
+	for _, c := range s.sessionSpends().Reached(of, caps) {
+		r := &budget.Refusal{Budget: "session spend cap", BudgetExhaustion: budget.Exhausted(c.BudgetExhaustion, c.spent), Err: errSessionCap}
+		if !r.Downgrades() {
+			return nil, r
+		}
+		passed = append(passed, r)
 	}
-	return &budget.Refusal{Budget: "session spend cap", Err: errSessionCap}
+	return passed, nil
 }
 
 // RecordSessionUsage adds a request's cost, in dollars, to its coding session.
@@ -260,34 +285,39 @@ func (s *DatabaseBudgetService) CheckLLMBudget(llmID uint) error {
 	if s.budgetDetails().of(models.BudgetScopeLLM, llmID).Mode == models.BudgetModeLogOnly {
 		return nil
 	}
-	_, _, err := s.checkLLMBudget(&llmID, 0)
-	return err
+	_, _, passed, err := s.checkLLMBudget(&llmID, 0)
+	return refused(passed, err)
 }
 
-func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float64) (float64, float64, error) {
+func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float64) (spent, limit float64, passed []*budget.Refusal, err error) {
 	if llmID == nil {
-		return 0, 0, nil
+		return 0, 0, passed, nil
 	}
 	if reason, blocked := s.llmBudgetBlocks().Reason(*llmID); blocked {
 		d := s.budgetDetails()
-		return 0, 0, d.blocked(d.load().LLMs, *llmID, fmt.Errorf("budget exceeded: %s", reason))
+		if passed, err = d.blocked(d.load().LLMs, *llmID, fmt.Errorf("budget exceeded: %s", reason)); err != nil {
+			return 0, 0, nil, err
+		}
+		// It is under its hard limit by what the control plane knew: the spend
+		// here can be higher.
 	}
 	// The budget the last sync carried, which follows a change in Studio at
 	// once; the LLM config only after the next config push. The config also
 	// gives the period until a sync names one. A synced LLM with no budget
 	// returns before the config is read, keeping the hot path to the cache.
-	limit, synced := s.llmBudgetSpend().Limit(*llmID)
+	var synced bool
+	limit, synced = s.llmBudgetSpend().Limit(*llmID)
 	set := s.budgetDetails().of(models.BudgetScopeLLM, *llmID)
 	if set.Limit != nil {
 		limit, synced = *set.Limit, true
 	}
 	if synced && limit <= 0 && set.Mode != models.BudgetModeLogOnly && !set.refusesAll() {
-		return 0, 0, nil
+		return 0, 0, passed, nil
 	}
 	cfg, cfgErr := s.llmBudgetConfig(*llmID)
 	if !synced {
 		if cfgErr != nil {
-			return 0, 0, fmt.Errorf("%w: reading LLM %d: %v", services.ErrBudgetCheckUnavailable, *llmID, cfgErr)
+			return 0, 0, nil, fmt.Errorf("%w: reading LLM %d: %v", services.ErrBudgetCheckUnavailable, *llmID, cfgErr)
 		}
 		limit = cfg.limit
 	}
@@ -295,25 +325,30 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 	// the text clients have always seen.
 	name := fmt.Sprintf("LLM %s budget", budget.PeriodKind(cfg.period.kind).Effective())
 	if reason := wouldBlock(set, name); reason != "" {
-		return 0, 0, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period), errors.New("budget exceeded: "+reason))
+		return 0, 0, nil, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period), budget.Unspendable, errors.New("budget exceeded: "+reason))
 	}
 	if set.refusesAll() { // with the text of its block
-		return 0, 0, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period),
+		return 0, 0, nil, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period), budget.Unspendable,
 			fmt.Errorf("budget exceeded: %s exceeded (budget is 0)", name))
 	}
 	// 0 is no limit here; a budget of 0 is refused through llm_blocks, or by the
 	// settings, above.
 	if limit <= 0 {
-		return 0, 0, nil
+		return 0, 0, passed, nil
 	}
-	spent := s.llmBudgetSpend().Spent(*llmID, cfg.period)
+	spent = s.llmBudgetSpend().Spent(*llmID, cfg.period)
 	// Spent once the spend reaches the budget, as Studio's check has it.
 	if spent+estimatedCost >= limit {
-		return spent, limit, s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period),
+		err := s.refusal(name, models.BudgetScopeLLM, *llmID, s.llmBudgetSpend().periodEnd(*llmID, cfg.period), spent+estimatedCost,
 			fmt.Errorf("budget exceeded: %s exceeded: current=%s, estimated=%s, limit=%s",
 				name, formatBudgetAmount(spent), formatBudgetAmount(estimatedCost), formatBudgetAmount(limit)))
+		var r *budget.Refusal
+		if errors.As(err, &r) && r.Downgrades() {
+			return spent, limit, []*budget.Refusal{r}, nil
+		}
+		return spent, limit, nil, err
 	}
-	return spent, limit, nil
+	return spent, limit, passed, nil
 }
 
 // formatBudgetAmount prints a dollar amount: cents from a dollar up, and
@@ -386,19 +421,19 @@ func (s *DatabaseBudgetService) CheckBudget(appID uint, llmID *uint, estimatedCo
 //
 // A log-only budget never refuses: see CheckBudgetLogOnly.
 func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estimatedCost float64) (float64, float64, error) {
-	spent, limit, _, err := s.checkBudgets(appID, llmID, estimatedCost)
-	return spent, limit, err
+	spent, limit, passed, err := s.checkBudgets(appID, llmID, estimatedCost)
+	return spent, limit, refused(passed, err)
 }
 
-// CheckBudgetLogOnly is CheckBudget that also returns the refusals of the
-// log-only budgets that are used up. They hide no budget that refuses.
+// CheckBudgetLogOnly is CheckBudget that also returns the refusals that do not
+// refuse by themselves (budget.Refusal.Passes). They hide no budget that refuses.
 func (s *DatabaseBudgetService) CheckBudgetLogOnly(appID uint, llmID *uint) ([]*budget.Refusal, error) {
-	_, _, logOnly, err := s.checkBudgets(appID, llmID, 0)
-	return logOnly, err
+	_, _, passed, err := s.checkBudgets(appID, llmID, 0)
+	return passed, err
 }
 
 // checkBudgets checks the budgets of the App and the LLM.
-func (s *DatabaseBudgetService) checkBudgets(appID uint, llmID *uint, estimatedCost float64) (spent, limit float64, logOnly []*budget.Refusal, err error) {
+func (s *DatabaseBudgetService) checkBudgets(appID uint, llmID *uint, estimatedCost float64) (spent, limit float64, passed []*budget.Refusal, err error) {
 	// The control plane's verdict comes first: an App whose Studio budget
 	// is 0, or whose team is over its hard-blocking budget, is refused
 	// whatever the local App row says (it reads 0 as "no limit").
@@ -408,7 +443,9 @@ func (s *DatabaseBudgetService) checkBudgets(appID uint, llmID *uint, estimatedC
 	}
 	if reason, blocked := blocks.Reason(appID); blocked {
 		d := s.budgetDetails()
-		return 0, 0, nil, d.blocked(d.load().Apps, appID, fmt.Errorf("budget exceeded: %s", reason))
+		if passed, err = d.blocked(d.load().Apps, appID, fmt.Errorf("budget exceeded: %s", reason)); err != nil {
+			return 0, 0, nil, err
+		}
 	}
 
 	// Get app's monthly budget and budget_start_date
@@ -420,31 +457,30 @@ func (s *DatabaseBudgetService) checkBudgets(appID uint, llmID *uint, estimatedC
 		return 0, 0, nil, fmt.Errorf("app not found or inactive: %w: %w", services.ErrAppInactive, gorm.ErrRecordNotFound)
 	}
 
-	// pass keeps the refusal of a log-only budget. Without one the budget could
-	// not be checked, which holds nothing up either.
-	pass := func(err error) {
+	// pass keeps a refusal that does not refuse by itself. A log-only budget that
+	// could not be checked holds nothing up either.
+	pass := func(err error, set syncedSettings) bool {
 		var r *budget.Refusal
-		if errors.As(err, &r) {
-			logOnly = append(logOnly, r)
-		} else if err != nil {
+		switch {
+		case errors.As(err, &r) && r.Passes():
+			passed = append(passed, r)
+		case set.Mode == models.BudgetModeLogOnly:
 			log.Warn().Err(err).Uint("app_id", appID).Msg("A log-only budget could not be checked; the request goes on")
+		default:
+			return false
 		}
+		return true
 	}
 	spent, limit, err = s.checkAppBudget(appID, app, llmID, estimatedCost)
-	if err != nil {
-		if s.budgetDetails().ofApp(appID).Mode != models.BudgetModeLogOnly {
-			return spent, limit, nil, err
-		}
-		pass(err)
+	if err != nil && !pass(err, s.budgetDetails().ofApp(appID)) {
+		return spent, limit, nil, err
 	}
 	// Whatever the App's budget says, the LLM's own budget applies.
-	if llmSpent, llmLimit, err := s.checkLLMBudget(llmID, estimatedCost); err != nil {
-		if s.budgetDetails().of(models.BudgetScopeLLM, *llmID).Mode != models.BudgetModeLogOnly {
-			return llmSpent, llmLimit, nil, err
-		}
-		pass(err)
+	llmSpent, llmLimit, llmPassed, err := s.checkLLMBudget(llmID, estimatedCost)
+	if err != nil && !pass(err, s.budgetDetails().of(models.BudgetScopeLLM, *llmID)) {
+		return llmSpent, llmLimit, nil, err
 	}
-	return spent, limit, logOnly, nil
+	return spent, limit, append(passed, llmPassed...), nil
 }
 
 // checkAppBudget checks the App's own budget and returns its spend and limit,
@@ -456,10 +492,10 @@ func (s *DatabaseBudgetService) checkAppBudget(appID uint, app budgetApp, llmID 
 	now := s.clock()
 	periodStart, periodEnd := calculateBudgetPeriod(app.budgetPeriod, app.budgetStartDate, now)
 	if reason := wouldBlock(set, "App budget"); reason != "" {
-		return 0, 0, s.appRefusal(appID, app, periodEnd, errors.New("budget exceeded: "+reason))
+		return 0, 0, s.appRefusal(appID, app, periodEnd, budget.Unspendable, errors.New("budget exceeded: "+reason))
 	}
 	if set.refusesAll() { // with the text of its block
-		return 0, 0, s.appRefusal(appID, app, periodEnd, fmt.Errorf("budget exceeded: %s is 0", app.budgetName()))
+		return 0, 0, s.appRefusal(appID, app, periodEnd, budget.Unspendable, fmt.Errorf("budget exceeded: %s is 0", app.budgetName()))
 	}
 	if monthlyBudget <= 0 {
 		return 0, 0, nil // No budget limit set
@@ -492,7 +528,7 @@ func (s *DatabaseBudgetService) checkAppBudget(appID uint, app budgetApp, llmID 
 		if app.projectMember {
 			which = "project allocation exceeded: "
 		}
-		return currentCost, monthlyBudget, s.appRefusal(appID, app, periodEnd, fmt.Errorf("budget exceeded: %scurrent=%s, estimated=%s, limit=%s",
+		return currentCost, monthlyBudget, s.appRefusal(appID, app, periodEnd, currentCost+estimatedCost, fmt.Errorf("budget exceeded: %scurrent=%s, estimated=%s, limit=%s",
 			which, formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget)))
 	}
 	return currentCost, monthlyBudget, nil

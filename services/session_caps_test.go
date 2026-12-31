@@ -120,3 +120,25 @@ func TestSessionCaps_Postgres(t *testing.T) {
 		assert.NoError(t, err)
 	})
 }
+
+func TestSessionCaps_Downgrade(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, ctx := NewService(db), context.Background()
+	p := &models.Project{Name: "P", BudgetCode: "P-1"}
+	require.NoError(t, db.Create(p).Error)
+	id := strconv.FormatUint(uint64(p.ID), 10)
+	set := func(limit float64) ([]models.SessionCap, error) {
+		_, after, err := s.SetSessionCaps(ctx, models.SessionCapProject, id, []models.SessionCap{{Amount: 5,
+			BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small", HardLimit: &limit}}})
+		return after, err
+	}
+	_, err := set(5)
+	assert.ErrorIs(t, err, models.ErrSessionCap)
+	after, err := set(6)
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, "small", after[0].Model)
+	six := 6.0
+	assert.Equal(t, models.JSONMap{"any": map[string]any{"amount": 5.0, "action": "downgrade", "model": "small", "hard_limit": &six}},
+		models.NewSessionCapSet(after).SessionCaps)
+}

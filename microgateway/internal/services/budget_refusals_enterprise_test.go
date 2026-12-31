@@ -82,7 +82,7 @@ func TestBudgetRefusals_OnTheEdge_Postgres(t *testing.T) {
 			Blocks: map[uint32]string{uint32(blocked): "team monthly budget exceeded", uint32(inProject): "project monthly budget exceeded",
 				uint32(mixed): "several currencies"},
 			BlockBudgets: map[uint32]budget.BlockingBudget{
-				uint32(blocked):   {Budget: "team monthly budget", Scope: models.BudgetScopeTeam, ScopeID: 4, ResetsAt: x.next},
+				uint32(blocked):   {Budget: "team monthly budget", Scope: models.BudgetScopeTeam, ScopeID: 4, ResetsAt: x.next, Downgrade: true},
 				uint32(inProject): {Budget: "project monthly budget", Scope: models.BudgetScopeProject, ScopeID: 5, ResetsAt: x.next},
 			},
 			LLMBlocks:        map[uint32]string{77: "LLM weekly budget exceeded"},
@@ -105,7 +105,7 @@ func TestBudgetRefusals_OnTheEdge_Postgres(t *testing.T) {
 				},
 			},
 		}
-		verify := func(t *testing.T) {
+		verify := func(t *testing.T, user models.BudgetExhaustion) {
 			x.refused(x.check(own, nil, 11), "budget exceeded: current=0.00, estimated=11.00, limit=10.00",
 				budget.Refusal{Budget: "app daily budget", Scope: models.BudgetScopeApp, ScopeID: own, ResetsAt: dayEnds.Add(time.Second), BudgetExhaustion: downgrade})
 			x.refused(x.check(member, nil, 11), "budget exceeded: project allocation exceeded: current=0.00, estimated=11.00, limit=10.00",
@@ -122,7 +122,7 @@ func TestBudgetRefusals_OnTheEdge_Postgres(t *testing.T) {
 			x.refused(x.svc.CheckLLMBudget(77), "budget exceeded: LLM weekly budget exceeded",
 				budget.Refusal{Budget: "LLM weekly budget", Scope: models.BudgetScopeLLM, ScopeID: 77, ResetsAt: x.next})
 			x.refused(x.svc.CheckIdentityBudget(5, ""), "budget exceeded: user monthly budget exceeded",
-				budget.Refusal{Budget: "user monthly budget", Scope: models.BudgetScopeIdentity, ScopeID: 21, ResetsAt: x.next, BudgetExhaustion: downgrade})
+				budget.Refusal{Budget: "user monthly budget", Scope: models.BudgetScopeIdentity, ScopeID: 21, ResetsAt: x.next, BudgetExhaustion: user})
 			x.refused(x.svc.CheckIdentityBudget(0, "codex"), "budget exceeded: agent type monthly budget exceeded (budget is 0)",
 				budget.Refusal{Budget: "agent type monthly budget", Scope: models.BudgetScopeIdentity, ScopeID: 22, ResetsAt: x.next})
 			err = x.svc.CheckIdentityBudget(6, "")
@@ -130,19 +130,20 @@ func TestBudgetRefusals_OnTheEdge_Postgres(t *testing.T) {
 			assert.NotErrorAs(t, err, new(*budget.Refusal))
 		}
 		x.sync(payload)
-		verify(t)
+		verify(t, downgrade)
 		x.refused(x.svc.CheckLLMBudget(x.llm.ID), "budget exceeded: LLM monthly budget exceeded: current=1.00, estimated=0.00, limit=1.00",
 			budget.Refusal{Budget: "LLM monthly budget", Scope: models.BudgetScopeLLM, ScopeID: x.llm.ID, ResetsAt: x.next})
 
 		// A restarted edge without its control plane has the same details.
 		x.restart()
-		verify(t)
+		// Its spend was not stored: it can be over the hard limit.
+		verify(t, models.BudgetExhaustion{Action: models.BudgetActionBlock})
 
 		// A sync that could not read the settings leaves them; one with an
 		// empty set takes them back.
 		payload.Settings = nil
 		x.sync(payload)
-		verify(t)
+		verify(t, downgrade)
 		x.sync(BudgetSyncPayload{Settings: &budget.EdgeSettings{}})
 		x.refused(x.check(member, nil, 11), "budget exceeded: project allocation exceeded: current=0.00, estimated=11.00, limit=10.00",
 			budget.Refusal{Budget: "monthly project allocation", Scope: models.BudgetScopeProjectMember, ResetsAt: x.next})

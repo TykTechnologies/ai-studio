@@ -24,9 +24,18 @@ func edgeRefusals(src EdgeBudgetSource) (map[uint32]string, map[uint32]budget.Bl
 	found, err := refuser.EdgeRefusals()
 	for id, refusal := range found {
 		blocks[uint32(id)] = refusal.Error()
+		var several budget.Refusals
+		if errors.As(refusal, &several) {
+			b := blockingBudget(several[0])
+			for _, r := range several[1:] {
+				b.More = append(b.More, blockingBudget(r))
+			}
+			budgets[uint32(id)] = b
+			continue
+		}
 		var r *budget.Refusal
 		if errors.As(refusal, &r) {
-			budgets[uint32(id)] = budget.BlockingBudget{Budget: r.Budget, Scope: r.Scope, ScopeID: r.ScopeID, ResetsAt: r.ResetsAt}
+			budgets[uint32(id)] = blockingBudget(r)
 		}
 	}
 	return blocks, budgets, err
@@ -41,7 +50,7 @@ func (s *BudgetSyncService) sessionCaps() (caps, classCaps []budget.SessionCapDa
 	}
 	caps = make([]budget.SessionCapData, 0, len(rows))
 	for _, r := range rows {
-		c := budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount, AutonomyClass: string(r.AutonomyClass)}
+		c := budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount, AutonomyClass: string(r.AutonomyClass), BudgetExhaustion: r.BudgetExhaustion}
 		if c.AutonomyClass == "" {
 			caps = append(caps, c)
 		} else {
@@ -49,6 +58,10 @@ func (s *BudgetSyncService) sessionCaps() (caps, classCaps []budget.SessionCapDa
 		}
 	}
 	return caps, classCaps, nil
+}
+
+func blockingBudget(r *budget.Refusal) budget.BlockingBudget {
+	return budget.BlockingBudget{Budget: r.Budget, Scope: r.Scope, ScopeID: r.ScopeID, ResetsAt: r.ResetsAt, Downgrade: r.Downgrades()}
 }
 
 // SetIdentityAlerts has the leader hand every budget per signed-in user and

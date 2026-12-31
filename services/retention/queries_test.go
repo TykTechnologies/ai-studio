@@ -224,7 +224,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"models/vcs_reference_store.go", noReport, "unreferenced", "asks only whether a call still names the repository"},
 	{"performance/framework/testutil.go", noReport, "NewBenchmarkDB", "a test database"},
 	{"pkg/testinfra/pgtest/pgtest.go", noReport, "HoldIndexBuild WaitIndexBuildHeld", "a test database"},
-	{"proxy/budget_log_only.go", noReport, "record", "writes"},
+	{"proxy/budget_log_only.go", noReport, "record recordSwitch", "writes"},
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
 	{"services/retention/clock.go", noReport, "newestRecord", "when the last record was stored"},
 	{"services/retention/ids.go", noReport, "var readIDs", "how ids are given out"},

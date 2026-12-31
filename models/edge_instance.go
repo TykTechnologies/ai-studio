@@ -139,6 +139,12 @@ const EdgeCapabilitySessionCaps = "session_caps_v1"
 // every session.
 const EdgeCapabilitySessionClassCaps = "session_class_caps_v1"
 
+// EdgeCapabilityBudgetDowngrade: the edge switches the requests of a used-up
+// budget to a cheaper model where the budget says so
+// (BudgetActionDowngrade). An edge without it refuses them, so Studio names it
+// where that is set.
+const EdgeCapabilityBudgetDowngrade = "budget_downgrade_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

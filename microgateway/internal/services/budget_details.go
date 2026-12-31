@@ -29,6 +29,7 @@ type budgetDetails struct {
 
 	sessionCaps budget.SessionCaps                        // SessionCaps and SessionClassCaps
 	settings    map[budgetOwner]budget.EdgeBudgetSettings // Budgets
+	downgrades  bool                                      // one of Budgets or sessionCaps has the downgrade action
 }
 
 type budgetOwner struct {
@@ -52,11 +53,16 @@ func (b *BudgetDetails) load() budgetDetails {
 }
 
 func (b *BudgetDetails) store(d budgetDetails) {
+	d.downgrades = false
 	d.settings = make(map[budgetOwner]budget.EdgeBudgetSettings, len(d.Budgets))
 	for _, s := range d.Budgets {
 		d.settings[budgetOwner{s.Scope, s.ScopeID}] = s
+		d.downgrades = d.downgrades || s.Action == models.BudgetActionDowngrade
 	}
 	d.sessionCaps = budget.NewSessionCaps(d.SessionCaps, d.SessionClassCaps)
+	for _, c := range d.sessionCaps {
+		d.downgrades = d.downgrades || c.Action == models.BudgetActionDowngrade
+	}
 	b.p.Store(&d)
 }
 
@@ -92,6 +98,11 @@ func (s syncedSettings) amount(configured float64) float64 {
 	return configured
 }
 
+// downgrades reports whether the budget only wants a cheaper model at spent.
+func (s syncedSettings) downgrades(spent float64) bool {
+	return budget.Exhausted(s.BudgetExhaustion, spent).Action == models.BudgetActionDowngrade
+}
+
 // wouldBlock is why a log-only budget would refuse whatever the spend is, ""
 // when it would not.
 func wouldBlock(s syncedSettings, name string) string {
@@ -116,17 +127,30 @@ func (s syncedSettings) refusesAll() bool {
 // refusal is err, the refusal of a budget that is used up, with its details.
 func (b *BudgetDetails) refusal(of budget.BlockingBudget, err error) *budget.Refusal {
 	s := b.load().settings[budgetOwner{of.Scope, of.ScopeID}]
+	spent := budget.Unspendable
+	if of.Downgrade {
+		spent = 0
+	}
 	return &budget.Refusal{Budget: of.Budget, Scope: of.Scope, ScopeID: of.ScopeID, ResetsAt: of.ResetsAt,
-		Mode: s.Mode, BudgetExhaustion: s.BudgetExhaustion, Err: err}
+		Mode: s.Mode, BudgetExhaustion: budget.Exhausted(s.BudgetExhaustion, spent), Err: err}
 }
 
 // blocked is err, the refusal of a blocked App or LLM: with its details when
-// the control plane named the budget.
-func (b *BudgetDetails) blocked(budgets map[uint32]budget.BlockingBudget, id uint, err error) error {
-	if of, ok := budgets[uint32(id)]; ok {
-		return b.refusal(of, err)
+// the control plane named the budget. When it is only of budgets that want a
+// cheaper model, it returns them as passed.
+func (b *BudgetDetails) blocked(budgets map[uint32]budget.BlockingBudget, id uint, err error) (passed []*budget.Refusal, refused error) {
+	of, ok := budgets[uint32(id)]
+	if !ok {
+		return nil, err
 	}
-	return err
+	for _, o := range append([]budget.BlockingBudget{of}, of.More...) {
+		r := b.refusal(o, err)
+		if !r.Downgrades() {
+			return nil, r
+		}
+		passed = append(passed, r)
+	}
+	return passed, nil
 }
 
 // detailsSync is the handler's side of BudgetDetails.

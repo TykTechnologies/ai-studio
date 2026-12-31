@@ -192,9 +192,10 @@ func TestBudgetSyncService_SessionCaps(t *testing.T) {
 	s.restart(&fakeEdgeBudget{err: errors.New("db down")})
 	p, _ = s.sync()
 	assert.True(t, p.SessionCapsIncluded)
-	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 2},
-		{Scope: "agent_type", ScopeID: "codex", Amount: 0.5}}, p.SessionCaps, "an older edge takes all of these for every session")
-	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 1, AutonomyClass: "autonomous"}}, p.SessionClassCaps)
+	block := models.BudgetExhaustion{Action: models.BudgetActionBlock}
+	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 2, BudgetExhaustion: block},
+		{Scope: "agent_type", ScopeID: "codex", Amount: 0.5, BudgetExhaustion: block}}, p.SessionCaps, "an older edge takes all of these for every session")
+	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 1, AutonomyClass: "autonomous", BudgetExhaustion: block}}, p.SessionClassCaps)
 
 	require.NoError(t, s.db.Migrator().DropTable(&models.SessionCap{}))
 	p, _ = s.sync()

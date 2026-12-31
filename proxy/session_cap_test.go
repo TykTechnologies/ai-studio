@@ -26,14 +26,14 @@ type sessionCapStub struct {
 	seen     []budget.Session
 }
 
-func (s *sessionCapStub) CheckSessionCap(_ context.Context, of budget.Session) error {
+func (s *sessionCapStub) CheckSessionCap(_ context.Context, of budget.Session) ([]*budget.Refusal, error) {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	s.seen = append(s.seen, of)
 	if s.sessions[of.ID] {
-		return &budget.Refusal{Budget: "session spend cap", Err: errText("budget exceeded: session spend cap exceeded")}
+		return nil, &budget.Refusal{Budget: "session spend cap", Err: errText("budget exceeded: session spend cap exceeded")}
 	}
-	return nil
+	return nil, nil
 }
 
 // The cap is checked for the request's session, user, project and agent type.

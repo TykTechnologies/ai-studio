@@ -29,7 +29,8 @@ func (cv *CredentialValidator) postAuth(w http.ResponseWriter, r *http.Request, 
 	if id != nil {
 		seen := *id
 		r = r.WithContext(WithAuthIdentity(r.Context(), &seen))
-		applyIdentitySources(r, cv.agentMatcher())
+		match := cv.agentMatcher()
+		agent := applyIdentitySources(r, match)
 		if cv.resolveAgent(w, r) {
 			return r, true
 		}
@@ -38,6 +39,7 @@ func (cv *CredentialValidator) postAuth(w http.ResponseWriter, r *http.Request, 
 			return r, true
 		}
 		id.Subject, id.SubjectFromHint, id.HintReplaced = seen.Subject, seen.SubjectFromHint, seen.HintReplaced
+		r = cv.p.downgrade(w, r, agent, match) // the hook judges the model that is served
 	}
 	if runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, appID) }) {
 		return r, true

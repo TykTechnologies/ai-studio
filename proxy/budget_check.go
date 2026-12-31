@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
@@ -28,34 +29,57 @@ type IdentityLogOnlyChecker interface {
 // coding session (the Enterprise Microgateway). Studio's embedded gateway does
 // not.
 type SessionCapChecker interface {
-	CheckSessionCap(ctx context.Context, of budget.Session) error
+	// CheckSessionCap returns the error of a cap that refuses, or the refusals
+	// of the caps that want a cheaper model.
+	CheckSessionCap(ctx context.Context, of budget.Session) (passed []*budget.Refusal, err error)
 }
 
 // checkBudget is the budget check of a request on llm: the App's and the
 // LLM's budgets, then those of its verified user and agent type, then the
 // spend cap of its coding session. It charges nothing: spend is recorded once,
-// with the request's analytics record. What log-only budgets would have refused
-// is recorded when no other one refuses.
+// with the request's analytics record. A budget that wants a cheaper model
+// refuses a request that did not get it (downgrade). What log-only budgets would
+// have refused, and the switches, are recorded when no other one refuses.
 func (p *Proxy) checkBudget(r *http.Request, app *models.App, llm *models.LLM) error {
-	var logOnly []*budget.Refusal
-	var err error
+	passed, err := p.askBudgets(r, app, llm)
+	if err != nil {
+		return err
+	}
+	downgrades, logOnly := downgradesOf(passed)
+	d := downgradedFrom(r.Context())
+	if len(downgrades) > 0 {
+		if d, err = p.checkDowngrades(r, app, llm, downgrades); err != nil {
+			return err
+		}
+	}
+	if d != nil && d.from != d.model {
+		tellServedModel(r, d.model)
+		p.logOnlyBudgets.note(r, app, llm, downgrades, d)
+	}
+	p.logOnlyBudgets.note(r, app, llm, logOnly, nil)
+	return nil
+}
+
+// askBudgets asks every budget about a request of r's identity on llm. passed are
+// the refusals that do not refuse by themselves (budget.Refusal.Passes).
+func (p *Proxy) askBudgets(r *http.Request, app *models.App, llm *models.LLM) (passed []*budget.Refusal, err error) {
 	if c, ok := p.budgetService.(budget.LogOnlyChecker); ok {
-		logOnly, err = c.CheckBudgetLogOnly(app, llm)
+		passed, err = c.CheckBudgetLogOnly(app, llm)
 	} else {
 		_, _, err = p.budgetService.CheckBudget(app, llm)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	identity, err := p.checkIdentityBudget(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := p.checkSessionCap(r, app); err != nil {
-		return err
+	session, err := p.checkSessionCap(r, app)
+	if err != nil {
+		return nil, err
 	}
-	p.logOnlyBudgets.note(r, app, llm, append(logOnly, identity...))
-	return nil
+	return slices.Concat(passed, identity, session), nil
 }
 
 func (p *Proxy) checkIdentityBudget(r *http.Request) ([]*budget.Refusal, error) {
@@ -75,11 +99,16 @@ func (p *Proxy) checkIdentityBudget(r *http.Request) ([]*budget.Refusal, error) 
 
 // checkSessionCap runs after every budget, so a cap can only refuse what they
 // let through.
-func (p *Proxy) checkSessionCap(r *http.Request, app *models.App) error {
+func (p *Proxy) checkSessionCap(r *http.Request, app *models.App) ([]*budget.Refusal, error) {
 	c, ok := p.budgetService.(SessionCapChecker)
 	if !ok {
-		return nil
+		return nil, nil
 	}
+	return c.CheckSessionCap(r.Context(), budgetSession(r, app))
+}
+
+// budgetSession is whose spend r is.
+func budgetSession(r *http.Request, app *models.App) budget.Session {
 	of := budget.Session{AppID: app.ID}
 	if app.ProjectID != nil {
 		of.ProjectID = *app.ProjectID
@@ -97,5 +126,5 @@ func (p *Proxy) checkSessionCap(r *http.Request, app *models.App) error {
 			of.ParentID = call.ParentSessionID
 		}
 	}
-	return c.CheckSessionCap(r.Context(), of)
+	return of
 }
