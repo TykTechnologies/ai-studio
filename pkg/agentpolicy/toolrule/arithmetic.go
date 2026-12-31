@@ -55,11 +55,14 @@ var (
 	// reads is arithmetic that sets nothing.
 	reads = regexp.MustCompile(`\$\(\((?:[A-Za-z0-9_$ +*/%<>-]|\$\{[A-Za-z0-9_]+\})*\)\)`)
 	// named is a name as a word, with what tells how it is used.
-	named = regexp.MustCompile(`(?:\$\{?#?|-)?[A-Za-z0-9_]+`)
+	named = regexp.MustCompile(`(?:\$\{?#?|-)?[A-Za-z0-9_]+\[?`)
 	// escaped is a quoted text that can write a name in another way.
 	escaped = regexp.MustCompile(`\$'[^']*\\`)
-	// unquoted is a text without what can split a name.
+	// unjoined is the end of a line after backslashes.
+	unjoined = regexp.MustCompile(`\\+\n`)
+	// unquoted is a text without what can split a name. In dollars, a $ before a quote is one.
 	unquoted = strings.NewReplacer("$'", "", `$"`, "", "\\\n", "", `\`, "", `"`, "", "'", "")
+	dollars  = strings.NewReplacer(`\`, "", `"`, "", "'", "")
 )
 
 // given returns the variables that a text sets to a number at its start, if it
@@ -115,22 +118,48 @@ func given(src string) map[string]bool {
 	if escaped.MatchString(src) {
 		return nil
 	}
-	text := reads.ReplaceAllString(unquoted.Replace(rest.String()), "0")
+	forget(out, rest.String())
+	return out
+}
+
+// forget removes the numbers that a text names, other than to read them.
+func forget(numbers map[string]bool, text string) {
+	text = reads.ReplaceAllString(text, "0")
+	// Both ways to read what can be between two names: the end of a line is not joined in a
+	// comment, and a $ before a quote can be the end of a text.
+	text = unquoted.Replace(text) + "\n" + dollars.Replace(unjoined.ReplaceAllString(text, "\n"))
 	for _, name := range named.FindAllString(text, -1) {
+		name, item := strings.CutSuffix(name, "[")
 		switch name[0] {
 		case '$':
+			if item { // an expansion can set a part of it
+				delete(numbers, strings.TrimLeft(name, "${#"))
+			}
 		case '-': // an option can end in a name
 			if len(name) > 64 {
-				return nil
+				clear(numbers)
 			}
-			for i := 1; i < len(name); i++ {
-				delete(out, name[i:])
+			for i := 1; i < min(len(name), 65); i++ {
+				delete(numbers, name[i:])
 			}
 		default:
-			delete(out, name)
+			delete(numbers, name)
 		}
 	}
-	return out
+}
+
+// agree compares the numbers with the words of the commands, which another reader found.
+// If a word names one, it is none, and what was read with it isn't known.
+func (e *evaluated) agree(commands []*command) {
+	before := len(e.numbers)
+	for _, c := range commands {
+		for _, w := range c.words {
+			if len(e.numbers) > 0 && !numeral.MatchString(w.text) {
+				forget(e.numbers, w.text)
+			}
+		}
+	}
+	e.unknown = e.unknown || e.used && len(e.numbers) < before
 }
 
 // plainCommand reports whether the words are assignments that no shell refuses,
@@ -153,6 +182,7 @@ func plainCommand(words []string) bool {
 // an option.
 func setsInteger(s string) bool {
 	return slices.ContainsFunc(named.FindAllString(s, -1), func(name string) bool {
+		name = strings.TrimSuffix(name, "[")
 		if name[0] != '-' {
 			return has(integers, name)
 		}

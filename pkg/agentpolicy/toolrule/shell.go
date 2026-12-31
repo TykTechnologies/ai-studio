@@ -503,6 +503,7 @@ func (l *line) parse(src string, depth int) {
 	} else {
 		p = &splitter{src: src, null: l.null, depth: depth, tries: new(int), left: l.left, evaluated: &l.evaluated}
 		p.list(0)
+		l.evaluated.agree(p.commands)
 		p.bad = p.bad || len(p.docs) > 0 || slices.ContainsFunc(defaults.FindAllStringSubmatch(src, -1), func(m []string) bool { return !shellVariable(m[1]) })
 	}
 	if p.refused && l.unknown && depth == 0 {
