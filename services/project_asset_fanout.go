@@ -167,6 +167,7 @@ func (s *Service) memberAppsChanged(ctx context.Context, tx *gorm.DB, apps []mod
 				"guardrail_capability":          "",
 				"guardrail_capability_reset_by": by,
 				"guardrail_capability_reset_at": now,
+				"guardrails_changed_at":         now,
 			}).Error; err != nil {
 			return nil, err
 		}

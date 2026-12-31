@@ -425,6 +425,7 @@ func stripLoopbackMarkers(h http.Header) {
 	// the token could replay it at this gateway's loopback.
 	h.Del(hdrInternalHop)
 	h.Del(hdrInternalSpan)
+	h.Del(hdrInternalTrace)
 	h.Del(hdrInternalDeadline)
 	h.Del(hdrInternalClientAddress)
 	h.Del(hdrInternalStreamTiming)

@@ -128,8 +128,18 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 	// administrator), the App stays inactive.
 	var approved []uint
 	if err := s.DB.Transaction(func(tx *gorm.DB) error {
+		if !active { // while it is still on
+			if err := models.MarkAppGuardrails(tx, id); err != nil {
+				return err
+			}
+		}
 		if err := tx.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil {
 			return err
+		}
+		if active {
+			if err := models.MarkAppGuardrails(tx, id); err != nil {
+				return err
+			}
 		}
 		// Its flags as they are now, with the row locked.
 		stored, err := lockApp(tx, id)

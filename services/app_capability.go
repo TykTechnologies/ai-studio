@@ -186,6 +186,9 @@ func (s *Service) SetAppGuardrailCapability(appID uint, value string, userID uin
 		"guardrail_capability":          string(c),
 		"guardrail_capability_reset_by": nil,
 		"guardrail_capability_reset_at": nil,
+		// Only for another value than the one stored now.
+		"guardrails_changed_at": gorm.Expr(
+			"CASE WHEN COALESCE(guardrail_capability, '') <> ? THEN ? ELSE guardrails_changed_at END", string(c), time.Now()),
 	}).Error; err != nil {
 		return nil, err
 	}
@@ -253,9 +256,10 @@ func appCapabilityResources(db *gorm.DB, appID uint) (string, error) {
 // guardCapabilityDrift runs change, a change to the App's resources, and
 // clears the App's attested guardrail capability when the change altered
 // them and the actor is not a full administrator. It reports whether it
-// cleared it visibly (clearGuardrailCapability).
+// cleared it visibly (clearGuardrailCapability). Resources that changed also
+// move the App's updated_at, whoever the actor is (models.TouchApps).
 //
-// Both are one transaction with the App's row locked: an edge never gets the
+// All are one transaction with the App's row locked: an edge never gets the
 // new resources with the old capability, nor can an administrator attest in
 // between. If either fails, neither is saved. change must use tx for every
 // query, and must not call a plugin.
@@ -271,9 +275,6 @@ func (s *Service) guardCapabilityDrift(appID uint, o appOptions, change func(tx 
 		if err != nil {
 			return err
 		}
-		if app.GuardrailCapability == "" || (actor != nil && actor.fullAdmin) {
-			return change(tx)
-		}
 		before, err := appCapabilityResources(tx, appID)
 		if err != nil {
 			return err
@@ -286,6 +287,12 @@ func (s *Service) guardCapabilityDrift(appID uint, o appOptions, change func(tx 
 			return err
 		}
 		if before == after {
+			return nil
+		}
+		if err := models.TouchApps(tx, appID); err != nil {
+			return err
+		}
+		if app.GuardrailCapability == "" || (actor != nil && actor.fullAdmin) {
 			return nil
 		}
 		if visible, err = clearGuardrailCapability(tx, appID, by); err != nil {
@@ -336,14 +343,16 @@ func clearGuardrailCapability(tx *gorm.DB, appID uint, by *uint) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	now := time.Now()
 	updates := map[string]any{
 		"guardrail_capability":          "",
 		"guardrail_capability_reset_by": nil,
 		"guardrail_capability_reset_at": nil,
+		"guardrails_changed_at":         now, // it had a value: only an attested App gets here
 	}
 	if visible {
 		updates["guardrail_capability_reset_by"] = by
-		updates["guardrail_capability_reset_at"] = time.Now()
+		updates["guardrail_capability_reset_at"] = now
 	}
 	return visible, tx.Model(&models.App{}).Where("id = ?", appID).Updates(updates).Error
 }

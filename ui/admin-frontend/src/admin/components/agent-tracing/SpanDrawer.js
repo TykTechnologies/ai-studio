@@ -49,6 +49,7 @@ import { usePermissions } from "../../context/PermissionsContext";
 import { P } from "../../rbac/permissions";
 import { requestLogPath } from "../../utils/requestLogLink";
 import { RequestIdText, spanRequestId } from "./ComplianceEventLink";
+import StepContextCost from "./StepContextCost";
 
 // The span detail drawer (spec §6.2): right-anchored and resizable, with
 // Overview, Input, Output, Attributes and Links tabs. The span's links and
@@ -264,6 +265,7 @@ const RequestLog = ({ id, span }) => {
 };
 
 const Overview = ({ span, events, resources }) => {
+  const { appId } = useSessionDetail();
   const requestId = spanRequestId(span);
   const u = span.usage || {};
   const candidates = (span.links || []).filter((l) => l.type === "candidate");
@@ -306,6 +308,7 @@ const Overview = ({ span, events, resources }) => {
           <Row label="Request log">{requestId ? <RequestLog id={requestId} span={span} /> : undefined}</Row>
         </TableBody>
       </Table>
+      <StepContextCost span={span} appId={appId} />
       {candidates.length > 0 && (
         <Box sx={{ mt: 2 }}>
           <Typography variant="subtitle2">Candidate links (not used for nesting)</Typography>

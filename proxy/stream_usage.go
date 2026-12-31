@@ -123,7 +123,7 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 	if logBody == nil {
 		logBody = cut.logged(stream, text)
 	}
-	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
+	recordStreamExchange(service, llm, app, response, cut.dialect, logCode, logBody, reqBody, r, timestamp)
 }
 
 // analyzeEndedStream records a stream the upstream closed cleanly, which
@@ -184,7 +184,7 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 	if cut.logBody != nil {
 		logBody = cut.logBody
 	}
-	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
+	recordStreamExchange(service, llm, app, response, cut.dialect, logCode, logBody, reqBody, r, timestamp)
 }
 
 // binary reports Bedrock's binary event stream.

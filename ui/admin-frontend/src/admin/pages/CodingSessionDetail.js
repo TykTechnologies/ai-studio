@@ -22,6 +22,7 @@ import {
   usageCost,
   usageSum,
 } from "../components/coding-agents/format";
+import { governanceFacts } from "../components/coding-agents/governanceFacts";
 import { callReason, tracePath } from "../components/coding-agents/traceLinks";
 import { formatDuration, formatTokens } from "../components/agent-tracing/sessionFilters";
 import { codingSessionService } from "../services/codingSessionService";
@@ -261,7 +262,11 @@ const CodingSessionDetail = () => {
       <ContentBox>
         <Section title="Overview">
           <Grid container spacing={2}>
-            <Fact label="Agent">{[agentTypeName(session.agent_type, catalog), session.agent_type_version].filter(Boolean).join(" ")}</Fact>
+            {governanceFacts(session, catalog).map(([label, content]) => (
+              <Fact key={label} label={label}>
+                {content}
+              </Fact>
+            ))}
             <Fact label="User">
               <SessionUserCell session={session} />
             </Fact>

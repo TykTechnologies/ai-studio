@@ -37,14 +37,10 @@ func linkedCallSQL(db *gorm.DB) string {
 // start_time. where is a condition on r or s, and args are its arguments. The
 // gateway's own calls and spans outside scope are left out. Failover attempts
 // share a span, so a span can have several calls.
+//
+// A usage record has its span id itself; one from before that column gets it
+// from its proxy log.
 func callSpansSQL(db *gorm.DB, scope AgentTraceAppScope, where string, args ...any) (string, []any) {
-	// The same condition both ways round, so that either side can be looked up
-	// by its index. A malformed id must not fail the query.
-	same := `s.app_id = +p.app_id AND s.span_id = unhex(p.trace_span_id) AND p.trace_span_id = lower(hex(s.span_id))`
-	if db.Dialector.Name() == "postgres" {
-		same = `s.app_id = p.app_id AND s.span_id = CASE WHEN p.trace_span_id ~ '^[0-9a-f]{16}$' THEN decode(p.trace_span_id, 'hex') END
-			AND p.trace_span_id = encode(s.span_id, 'hex')`
-	}
 	inScope, all := "1 = 1", []any{}
 	if !scope.AllApps {
 		inScope = "1 = 0"
@@ -52,12 +48,30 @@ func callSpansSQL(db *gorm.DB, scope AgentTraceAppScope, where string, args ...a
 			inScope, all = "s.app_id IN ?", append(all, scope.AppIDs)
 		}
 	}
-	return `SELECT DISTINCT r.id AS call_id, s.app_id, s.span_id, s.session_id, s.start_time
-		FROM llm_chat_records r
+	all = append(all, args...)
+	columns := `r.id AS call_id, s.app_id, s.span_id, s.session_id, s.start_time FROM llm_chat_records r`
+	cond := ` WHERE ` + linkedCallSQL(db) + ` AND ` + inScope + ` AND ` + where
+	return `SELECT ` + columns + `
+		JOIN agent_trace_spans s ON ` + spanOfSQL(db, "r") + cond + ` AND r.trace_span_id <> ''
+		UNION ALL SELECT DISTINCT ` + columns + `
 		JOIN proxy_logs p ON ` + callLogOnSQL(db) + ` AND p.trace_span_id <> ''
-		JOIN agent_trace_spans s ON ` + same + `
-		WHERE ` + linkedCallSQL(db) + ` AND ` + inScope + ` AND ` + where, append(all, args...)
+		JOIN agent_trace_spans s ON ` + spanOfSQL(db, "p") + cond + ` AND ` + noOwnSpanSQL, slices.Concat(all, all)
 }
+
+// spanOfSQL joins the span (s) that a usage record or proxy log names, in its
+// own App. The id is compared both ways round, so that either side can be
+// looked up by its index, and a malformed one does not fail the query.
+func spanOfSQL(db *gorm.DB, of string) string {
+	if db.Dialector.Name() == "postgres" {
+		return `s.app_id = ` + of + `.app_id AND s.span_id = CASE WHEN ` + of + `.trace_span_id ~ '^[0-9a-f]{16}$' THEN decode(` + of + `.trace_span_id, 'hex') END
+			AND ` + of + `.trace_span_id = encode(s.span_id, 'hex')`
+	}
+	return `s.app_id = +` + of + `.app_id AND s.span_id = unhex(` + of + `.trace_span_id) AND ` + of + `.trace_span_id = lower(hex(s.span_id))`
+}
+
+// noOwnSpanSQL is the condition for a usage record without a span id: one of an
+// older schema, or of a call that was not traced.
+const noOwnSpanSQL = `COALESCE(r.trace_span_id, '') = ''`
 
 // CallTrace is what is known about the trace of a call.
 type CallTrace struct {
@@ -89,7 +103,7 @@ func CallTraces(db *gorm.DB, scope AgentTraceAppScope, callIDs []uint) (map[uint
 		SessionID string
 	}
 	query, args := callSpansSQL(db, scope, "r.id IN ?", callIDs)
-	if err := db.Raw(query+` ORDER BY s.start_time, s.span_id`, args...).Scan(&found).Error; err != nil {
+	if err := db.Raw(query+` ORDER BY start_time, span_id`, args...).Scan(&found).Error; err != nil {
 		return nil, err
 	}
 	for _, f := range found {
@@ -101,10 +115,10 @@ func CallTraces(db *gorm.DB, scope AgentTraceAppScope, callIDs []uint) (map[uint
 }
 
 // untracedCallsSQL is the ids of the calls that have a proxy log, but none with
-// a span id: they were not traced.
+// a span id, and have none themselves: they were not traced.
 func untracedCallsSQL(db *gorm.DB, where string) string {
 	return `SELECT r.id FROM llm_chat_records r JOIN proxy_logs p ON ` + callLogOnSQL(db) + `
-		WHERE ` + linkedCallSQL(db) + ` AND ` + where + ` GROUP BY r.id HAVING MAX(COALESCE(p.trace_span_id, '')) = ''`
+		WHERE ` + linkedCallSQL(db) + ` AND ` + where + ` AND ` + noOwnSpanSQL + ` GROUP BY r.id HAVING MAX(COALESCE(p.trace_span_id, '')) = ''`
 }
 
 // SessionTrace is an agent trace session with calls of a coding session.

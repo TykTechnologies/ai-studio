@@ -180,6 +180,13 @@ func edgeTraceSpanID(s string) string {
 	return id.String()
 }
 
+// edgeTraceID is an edge proxy log's trace_id as the hub stores it, as
+// edgeTraceSpanID.
+func edgeTraceID(s string) string {
+	id, _ := agenttrace.ParseTraceID(s)
+	return id.String()
+}
+
 // edgeRequestID is an edge proxy log's request_id as the hub stores it: an
 // edge mints request ids itself, so one over the column size (or with
 // control characters) is not one, and is cleared.

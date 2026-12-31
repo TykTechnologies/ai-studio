@@ -2,9 +2,12 @@ package models
 
 import (
 	"errors"
+	"slices"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 type App struct {
@@ -98,6 +101,18 @@ type App struct {
 	// Cleared when the capability is attested again.
 	GuardrailCapabilityResetBy *uint      `json:"guardrail_capability_reset_by"`
 	GuardrailCapabilityResetAt *time.Time `json:"guardrail_capability_reset_at"`
+	// GuardrailsChangedAt is when a change to the App last changed what the
+	// pushed configuration says about its guardrails; nil for never. Each
+	// statement that gives GuardrailCapability another value writes it too, and
+	// MarkAppGuardrails does when the App comes or goes. The pending changes
+	// list goes by it.
+	GuardrailsChangedAt *time.Time `json:"-"`
+	// PluginResources are the App's plugin resource grants, once
+	// LoadAppPluginResources has read them for an App that is sent to an edge
+	// (PluginResourcesLoaded). No gorm association: AppPluginResource.App would
+	// lose its foreign key.
+	PluginResources       []AppPluginResource `json:"-" gorm:"-"`
+	PluginResourcesLoaded bool                `json:"-" gorm:"-"`
 	// GuardrailCapabilityReset is not stored: the service sets it on the App
 	// it returns when that call reset the capability visibly.
 	GuardrailCapabilityReset bool `json:"-" gorm:"-"`
@@ -113,8 +128,10 @@ type App struct {
 // AppGuardedColumns are never written by a save of the whole App, which
 // could write back a stale value loaded before an administrator changed it.
 // Only the guardrail capability service (Service.SetAppGuardrailCapability
-// and the reset on a resource change) and SetAppSubjectAssertion write them.
+// and the reset on a resource change), MarkAppGuardrails and
+// SetAppSubjectAssertion write them.
 var AppGuardedColumns = []string{"guardrail_capability", "guardrail_capability_reset_by", "guardrail_capability_reset_at",
+	"guardrails_changed_at",
 	"may_assert_subject", "assert_subject_pattern"}
 
 type Apps []App
@@ -151,6 +168,63 @@ func (a *App) Update(db *gorm.DB) error {
 	omit := make([]string, 0, len(AppGuardedColumns)+1)
 	omit = append(append(omit, AppGuardedColumns...), "agent_status")
 	return db.Omit(omit...).Save(a).Error
+}
+
+// TouchApps moves updated_at of the Apps a grant of which changed: the
+// changes-only credential sync (pkg/credsync) goes by it. No hooks, and
+// nothing else of the App is written.
+func TouchApps(tx *gorm.DB, ids ...uint) error {
+	for chunk := range slices.Chunk(ids, IDsPerQuery) {
+		if err := tx.Model(&App{}).Where("id IN ?", chunk).UpdateColumn("updated_at", time.Now()).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LockApps locks the rows of the live Apps with these ids, in id order, as
+// every change that takes several Apps does. Call it before their grants are
+// written. A no-op on SQLite, which has one writer.
+func LockApps(tx *gorm.DB, ids []uint) error {
+	if tx.Dialector.Name() != "postgres" || len(ids) == 0 {
+		return nil
+	}
+	var locked []uint
+	return tx.Model(&App{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id IN ?", ids).Order("id").Pluck("id", &locked).Error
+}
+
+// touchAppsOf is TouchApps for the Apps that hold id, by the join table, whose
+// grants of it are about to be deleted.
+func touchAppsOf(tx *gorm.DB, table, column string, id uint) error {
+	var ids []uint
+	if err := tx.Table(table).Where(column+" = ?", id).Order("app_id").Pluck("app_id", &ids).Error; err != nil {
+		return err
+	}
+	if err := LockApps(tx, ids); err != nil {
+		return err
+	}
+	return TouchApps(tx, ids...)
+}
+
+// MarkAppGuardrails records that an App is about to leave the pushed
+// configuration, or has just joined it: it is switched off or on, or deleted.
+// Its row must be live and switched on when this is called. Only an App with
+// an attested guardrail capability, or an approved guardrail exception or
+// prompt template, is marked: those are the parts of an App that wait for a
+// push, and they come and go with it.
+func MarkAppGuardrails(tx *gorm.DB, id uint) error {
+	approved := func(model any, status string) *gorm.DB {
+		return tx.Session(&gorm.Session{NewDB: true}).Model(model).Select("1").Where("app_id = ? AND status = ?", id, status)
+	}
+	var n int64
+	if err := tx.Model(&App{}).Where("id = ? AND is_active = ?", id, true).
+		Where("guardrail_capability <> '' OR EXISTS (?) OR EXISTS (?)",
+			approved(&GuardrailException{}, GuardrailExceptionApproved), approved(&AppPromptTemplate{}, templates.StatusApproved)).
+		Count(&n).Error; err != nil || n == 0 {
+		return err // no write at all for the others
+	}
+	return tx.Model(&App{}).Where("id = ?", id).UpdateColumn("guardrails_changed_at", time.Now()).Error
 }
 
 // Delete an app, its identity bindings (a soft-deleted App must not

@@ -38,7 +38,9 @@ func TestGuardrailBlocks_PortalOwnerOnlySharedEventsNoText(t *testing.T) {
 	otherApp := &models.App{Name: "Other", UserID: other.ID}
 	require.NoError(t, otherApp.Create(db))
 
-	now := time.Now()
+	// Whole seconds: the response shows the time, and a fraction such as
+	// 20.98 s would look like the leaked score below.
+	now := time.Now().Truncate(time.Second)
 	shared := `{"action":"block","reason":"size","max_chars":321097,"limit":262144,"owner_visible":true,"request_id":"tyai_0192d8a4f6b37c1e9a5b2d4c6e8f0a1b",` +
 		`"segments":[{"kind":"tool_result","role":"tool","tool":"fetch_results","chars":321097,"sha256":"ab"}]}`
 	quarantined := `{"action":"quarantine","category":"injection","max_score":0.98,"owner_visible":true,` +

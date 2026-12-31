@@ -45,9 +45,13 @@ type SessionCapsResponse struct {
 	Data SessionCapsView `json:"data"`
 }
 
+// projectSessionCapsRole is the least project role that reads a project's caps
+// without projects read.
+const projectSessionCapsRole = authz.ProjectCoordinator
+
 func (a *API) registerSessionCapRoutes(v1 *permRouter) {
 	ws := v1.InWorkspace()
-	ws.ProjectRole(authz.ProjectCoordinator).GET("/projects/:id/session-caps", authz.Read("projects"), a.getProjectSessionCaps)
+	ws.ProjectRole(projectSessionCapsRole).GET("/projects/:id/session-caps", authz.Read("projects"), a.getProjectSessionCaps)
 	ws.PUT("/projects/:id/session-caps", authz.Write("projects"), a.setProjectSessionCaps)
 	v1.GET("/agent-types/:id/session-caps", authz.Read("agent-types"), a.getAgentTypeSessionCaps)
 	v1.PUT("/agent-types/:id/session-caps", authz.Write("agent-types"), a.setAgentTypeSessionCaps)
@@ -140,7 +144,7 @@ func (a *API) getProjectSessionCaps(c *gin.Context) {
 	if !sessionCapsLicensed(c) {
 		return
 	}
-	if p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator); ok {
+	if p, _, ok := a.loadProjectFor(c, authz.Read("projects"), projectSessionCapsRole); ok {
 		a.showSessionCaps(c, models.SessionCapProject, strconv.FormatUint(uint64(p.ID), 10))
 	}
 }

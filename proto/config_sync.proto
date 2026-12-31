@@ -753,6 +753,9 @@ message AnalyticsEvent {
   string vcs_type = 77;
   string vcs_repository = 78;
   string vcs_revision = 79;
+  // The agent trace (32 hex) of trace_span_id, when the client declared it.
+  // Empty otherwise, and from older edges. Lands in proxy_logs.trace_id.
+  string trace_id = 80;
 }
 
 // LedgerCallProto is one call in the context ledger, the ledger_calls columns

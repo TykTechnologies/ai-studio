@@ -190,7 +190,7 @@ func resentResults(s *judged) (out []finding) {
 	if !big { // most sessions: what follows takes as long as the rollups
 		return nil
 	}
-	for _, t := range s.toolResultsOf(nil, s.check) {
+	for _, t := range s.toolResultsOf(nil, func() bool { s.check(); return true }) {
 		if t.Tokens < resentTokens || t.CarriedCalls < resentCalls {
 			continue
 		}

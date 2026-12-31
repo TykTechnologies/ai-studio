@@ -87,6 +87,16 @@ func TestApplyMemberAppAssets(t *testing.T) {
 	assert.Empty(t, cap.GuardrailCapability)
 	require.NotNil(t, cap.GuardrailCapabilityResetBy)
 	assert.EqualValues(t, 1, *cap.GuardrailCapabilityResetBy)
+	// Of all this only the capability waits for a push, and it is listed.
+	require.NoError(t, models.MarkNamespacePushed(svc.DB, "default", before))
+	pending, err := NewSyncStatusService(svc.DB).GetPendingChanges("default")
+	require.NoError(t, err)
+	listed := map[string][]uint{}
+	for _, c := range pending.Changes {
+		listed[c.Type] = append(listed[c.Type], c.ID)
+	}
+	assert.Equal(t, []uint{appIDs[3]}, listed["app_guardrails"])
+	assert.NotContains(t, listed, "app")
 }
 
 // An App attested after the change read it is cleared too: the attestation

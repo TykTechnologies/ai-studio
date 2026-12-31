@@ -162,6 +162,7 @@ type PulsePluginConfig struct {
 type AnalyticsMetadata struct {
 	RequestID    string
 	TraceSpanID  string // agent tracing gateway span id; empty while tracing is off
+	TraceID      string // agent trace id the client declared, if it did
 	ModelName    string
 	Vendor       string
 	RequestBody  string
@@ -515,6 +516,7 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 	metadata := AnalyticsMetadata{
 		RequestID:    req.RequestID,
 		TraceSpanID:  req.TraceSpanID,
+		TraceID:      req.TraceID,
 		ModelName:    req.ModelName,
 		Vendor:       req.Vendor,
 		RequestBody:  req.RequestBody,  // From analytics interface
@@ -1413,6 +1415,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 		analyticsEvents = append(analyticsEvents, &pb.AnalyticsEvent{
 			RequestId:               event.RequestID,
 			TraceSpanId:             eventMetadata.TraceSpanID,
+			TraceId:                 eventMetadata.TraceID,
 			AppId:                   uint32(event.AppID),
 			LlmId:                   llmID,
 			FailoverFromLlmId: failoverFrom,

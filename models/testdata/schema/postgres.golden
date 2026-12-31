@@ -251,6 +251,7 @@ TABLE agent_trace_spans
   column parent_confidence character varying(varchar) nullable=YES len=16
   column parent_rule character varying(varchar) nullable=YES len=64
   column agent_ref character varying(varchar) nullable=YES len=36
+  column client_turn_id character varying(varchar) nullable=YES len=64
   column kind character varying(varchar) nullable=NO len=32
   column name character varying(varchar) nullable=NO len=255
   column start_time timestamp with time zone(timestamptz) nullable=NO
@@ -481,6 +482,7 @@ TABLE apps
   column guardrail_capability character varying(varchar) nullable=YES len=16 default=''::character varying
   column guardrail_capability_reset_by bigint(int8) nullable=YES precision=64 scale=0
   column guardrail_capability_reset_at timestamp with time zone(timestamptz) nullable=YES
+  column guardrails_changed_at timestamp with time zone(timestamptz) nullable=YES
 TABLE attestation_templates
   constraint attestation_templates_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX attestation_templates_pkey ON attestation_templates USING btree (id)
@@ -1660,6 +1662,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records USING btree (session_id, time_stamp) WHERE ((session_id)::text <> ''::text)
   index CREATE INDEX idx_llm_chat_records_team_time ON llm_chat_records USING btree (team_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_time ON llm_chat_records USING btree (time_stamp)
+  index CREATE INDEX idx_llm_chat_records_trace_span ON llm_chat_records USING btree (trace_span_id) WHERE ((trace_span_id)::text <> ''::text)
   index CREATE INDEX idx_llm_chat_records_unexpected_agent_type ON llm_chat_records USING btree (project_id, time_stamp) WHERE ((agent_type_mismatch)::text = 'unexpected'::text)
   index CREATE INDEX idx_llm_chat_records_user_id ON llm_chat_records USING btree (user_id)
   index CREATE INDEX idx_llm_chat_records_vcs ON llm_chat_records USING btree (vcs_repository_id, vcs_revision) WHERE (vcs_repository_id IS NOT NULL)
@@ -1718,6 +1721,7 @@ TABLE llm_chat_records
   column requested_model text(text) nullable=YES
   column price_multiplier numeric(numeric) nullable=YES
   column request_id character varying(varchar) nullable=YES len=64
+  column trace_span_id character varying(varchar) nullable=YES len=16
   column source character varying(varchar) nullable=YES len=16
   column vcs_repository_id bigint(int8) nullable=YES precision=64 scale=0
   column vcs_revision character varying(varchar) nullable=YES len=255
@@ -2894,6 +2898,7 @@ TABLE proxy_logs
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying
   column service_tier character varying(varchar) nullable=YES len=32
   column trace_span_id character varying(varchar) nullable=YES len=16
+  column trace_id character varying(varchar) nullable=YES len=32
   column request_id character varying(varchar) nullable=YES len=64
   column client_request_id character varying(varchar) nullable=YES len=128
   column blocked boolean(bool) nullable=YES
@@ -3600,6 +3605,8 @@ TABLE tool_decisions
   column project_id bigint(int8) nullable=YES precision=64 scale=0
   column agent_type character varying(varchar) nullable=NO len=64
   column session_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column tool_call_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column turn_id character varying(varchar) nullable=NO len=255 default=''::character varying
   column tool_kind character varying(varchar) nullable=NO len=16
   column mcp_server character varying(varchar) nullable=NO len=255 default=''::character varying
   column tool character varying(varchar) nullable=NO len=255 default=''::character varying

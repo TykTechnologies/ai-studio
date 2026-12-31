@@ -49,7 +49,7 @@ func assertVendorHygiene(t *testing.T, call vendorCall) {
 	t.Helper()
 	assert.Equal(t, clientTraceID, traceIDOf(call.Headers.Get("Traceparent")), "the vendor call continues the caller's trace")
 	assert.Equal(t, "session.id=s1", call.Headers.Get("Baggage"), "only allowlisted baggage reaches the vendor")
-	for _, hdr := range []string{hdrInternalHop, hdrInternalSpan, hdrInternalDeadline, hdrFailoverOrigin, hdrFailoverAttempt, hdrFailoverToken} {
+	for _, hdr := range []string{hdrInternalHop, hdrInternalSpan, hdrInternalTrace, hdrInternalDeadline, hdrFailoverOrigin, hdrFailoverAttempt, hdrFailoverToken} {
 		assert.Empty(t, call.Headers.Get(hdr), "leaked %s to the vendor", hdr)
 	}
 }
@@ -87,6 +87,38 @@ func TestAgentTraceIdentity_AIFailoverSharesOneSpan(t *testing.T) {
 	assert.Equal(t, span, logs[1].TraceSpanID, "every rung of one /ai/ call shares the outer call's span id")
 	_, ok := agenttrace.ParseSpanID(span)
 	assert.True(t, ok)
+	for _, l := range logs {
+		assert.Equal(t, clientTraceID, l.TraceID, "the trace the client declared, at once")
+		assert.Equal(t, clientTraceID, models.NewProxyLogResponse(l).Attributes.TraceID)
+		assert.Equal(t, span, models.NewProxyLogResponse(l).Attributes.TraceSpanID)
+	}
+	assert.Equal(t, span, waitForChatRecord(t, h).TraceSpanID)
+}
+
+func waitForChatRecord(t *testing.T, h *failoverHarness) (rec models.LLMChatRecord) {
+	t.Helper()
+	require.Eventually(t, func() bool { return h.db.Limit(1).Find(&rec).RowsAffected == 1 }, 5*time.Second, 20*time.Millisecond)
+	return rec
+}
+
+// A trace the gateway made up is not written to the proxy log, although an /ai/
+// call sends it on in the traceparent of its loopback hop: the call may be put
+// in another trace.
+func TestAgentTraceIdentity_UndeclaredTraceNotOnLog(t *testing.T) {
+	withW3CPropagation(t)
+	withAgentTracing(t, true)
+	for path, traced := range map[string][]string{
+		"/ai/primary/v1/chat/completions":       nil,
+		"/llm/rest/primary/v1/chat/completions": {"X-Tyk-Internal-Trace", clientTraceID}, // a client's is no hop's
+	} {
+		h := newFailoverHarness(t, serveOpenAIText("direct"), serveOpenAIText("never"), nil)
+		resp, body := h.post(path, failoverChatBody, traced...)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+		log := waitForLogs(t, h, 1)[0]
+		assert.Len(t, log.TraceSpanID, 16, path)
+		assert.Empty(t, log.TraceID, path)
+		assert.Equal(t, log.TraceSpanID, waitForChatRecord(t, h).TraceSpanID, path)
+	}
 }
 
 // The same request with tracing off: no span id is minted, yet the caller's
@@ -105,7 +137,9 @@ func TestAgentTraceIdentity_TracingOffKeepsTraceAndHygiene(t *testing.T) {
 	}
 	for _, l := range waitForLogs(t, h, 2) {
 		assert.Empty(t, l.TraceSpanID, "no trace link while tracing is off")
+		assert.Empty(t, l.TraceID)
 	}
+	assert.Empty(t, waitForChatRecord(t, h).TraceSpanID)
 }
 
 // The streaming path clones the request headers for the vendor: the hop

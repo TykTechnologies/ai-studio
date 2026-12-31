@@ -963,8 +963,14 @@ type AppConfig struct {
 	// tools takes effect with them. An older control plane leaves it empty:
 	// not known.
 	CurrentGuardrailCapability string `protobuf:"bytes,36,opt,name=current_guardrail_capability,json=currentGuardrailCapability,proto3" json:"current_guardrail_capability,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// settings_complete: tracing and plugin_resources are the App's, empty
+	// included. Set where the control plane sends one App on demand, so an edge
+	// replaces what it holds. An older control plane never sets it, and the edge
+	// keeps the values of the last snapshot. Unset in the snapshot, which always
+	// has both.
+	SettingsComplete bool `protobuf:"varint,37,opt,name=settings_complete,json=settingsComplete,proto3" json:"settings_complete,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AppConfig) Reset() {
@@ -1247,6 +1253,13 @@ func (x *AppConfig) GetCurrentGuardrailCapability() string {
 		return x.CurrentGuardrailCapability
 	}
 	return ""
+}
+
+func (x *AppConfig) GetSettingsComplete() bool {
+	if x != nil {
+		return x.SettingsComplete
+	}
+	return false
 }
 
 // TokenConfig represents an API token configuration
@@ -5537,7 +5550,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xa1\v\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xce\v\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -5580,7 +5593,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x04kind\x18! \x01(\tR\x04kind\x120\n" +
 	"\x14expected_agent_types\x18\" \x03(\tR\x12expectedAgentTypes\x12;\n" +
 	"\x1aagent_type_mismatch_action\x18# \x01(\tR\x17agentTypeMismatchAction\x12@\n" +
-	"\x1ccurrent_guardrail_capability\x18$ \x01(\tR\x1acurrentGuardrailCapability\"\xe8\x02\n" +
+	"\x1ccurrent_guardrail_capability\x18$ \x01(\tR\x1acurrentGuardrailCapability\x12+\n" +
+	"\x11settings_complete\x18% \x01(\bR\x10settingsComplete\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +
