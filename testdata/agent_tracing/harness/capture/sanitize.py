@@ -20,9 +20,9 @@ PROJECT = re.compile(r'("X-Opencode-Project": ")[0-9a-f]{40}')
 # OpenCode v1 on OpenAI puts the host's kernel release in the User-Agent.
 KERNEL = re.compile(r'(opencode/[0-9.]+ \(linux )[^;)]+')
 
-# Claude Code auto mode: 32-hex ids in body.safeguards whose origin is unknown.
+# Claude Code auto mode: 16- and 32-hex ids in body.safeguards whose origin is unknown.
 # Numbered, so equal ids stay equal within a run of this script.
-SAFEGUARD_ID = re.compile(r'"id": "([0-9a-f]{32})"')
+SAFEGUARD_ID = re.compile(r'"id": "([0-9a-f]{16,64})"')
 safeguard_ids = {}
 
 
@@ -37,6 +37,9 @@ def number_safeguard_ids(body):
 groups = {
     # Before 'cc-': the first match wins.
     'cc-I': 'claude-code-2.1.358/instructions.jsonl',
+    'cc-L': 'claude-code-2.1.358/sessions.jsonl',
+    'cx-L': 'codex-cli-0.180.0/sessions.jsonl',
+    'oc-L': 'opencode-2.7.0/sessions.jsonl',
     'cx-I': 'codex-cli-0.180.0/instructions.jsonl',
     'cc-': 'claude-code-2.1.355/anthropic-messages.jsonl',
     'cx-oai-': 'codex-cli-0.179.0/openai-responses.jsonl',
@@ -88,8 +91,8 @@ for line in open(src):
         'headers': headers,
         'body': number_safeguard_ids(r.get('body')),
     }
-    for k in ('usage', 'upstream_tools_dropped'):
-        if r.get(k):
+    for k in ('usage', 'upstream_tools_dropped', 'start_ms', 'end_ms', 'response_tool_ids'):
+        if r.get(k) or k == 'start_ms' and k in r:  # the first call starts at 0
             rec[k] = r[k]
     files.setdefault(target, []).append(scrub(json.dumps(rec, sort_keys=True)))
 

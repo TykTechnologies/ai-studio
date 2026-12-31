@@ -68,7 +68,7 @@ Things to know when using these:
 - Goose used the Responses API for gpt-5.5 even with `OPENAI_BASE_PATH=v1/chat/completions`, so there is no Goose Chat Completions fixture.
 - Not captured: `CLAUDE_CODE_*` behavior in a real CI runner, Codex's TUI, WebSocket frames, Copilot signed in to GitHub.
 
-Also scrubbed: the per-project `X-Opencode-Project` id and the kernel release in OpenCode v1's User-Agent, and the 32-hex ids in Claude Code's `body.safeguards` (origin unknown; numbered, so equal ids stay equal).
+Also scrubbed: the per-project `X-Opencode-Project` id and the kernel release in OpenCode v1's User-Agent, and the 16- and 32-hex ids in Claude Code's `body.safeguards` (origin unknown; numbered, so equal ids stay equal).
 
 ## 2026-12-29 capture: instruction files (bead `midsommar-clean-p9x9.46`)
 
@@ -174,6 +174,29 @@ ibox codex-instructions.sh gpt-5.6-luna; ibox codex-instructions-edge.sh gpt-5.6
 python3 -I "$C/keep_instructions.py" "$OUT/out/capture.jsonl" "$OUT/out/raw.jsonl" > "$OUT/out/kept.jsonl"
 python3 -I "$C/sanitize.py" "$OUT/out/kept.jsonl" testdata/agent_tracing/harness
 ```
+
+## 2026-12-31 capture: whole sessions with their hooks (bead `midsommar-clean-kh3ib.1`)
+
+`claude-code-2.1.358/sessions.jsonl`, `codex-cli-0.180.0/sessions.jsonl` and `opencode-2.7.0/sessions.jsonl` are whole sessions through a Studio and a Microgateway to the real vendor. Paths are therefore the gateway's, such as `/llm/call/signin/v1/responses`. The hook payloads of the same Claude Code and Codex sessions are in `../../agent_hooks/<client>/linux-x64/session.jsonl`, with the same IDs.
+
+Extra fields: `start_ms` and `end_ms`, counted from the first call of the file, and `response_tool_ids`, the IDs of the tool calls in the answer. The lines are in the order the calls started.
+
+| Run | What it shows |
+|---|---|
+| `cc-L1-tool` | Interactive. The first call of the session is a side request (`auxiliary`), just before the first `main` call. |
+| `cc-L2-subagent` | A sub-agent in the background: the main thread answers first, then the sub-agent goes on with the same prompt ID. When it is done, Claude Code starts a prompt of its own, with a new prompt ID. |
+| `cc-L3-compact` | `/compact` after a finished turn |
+| `cc-L4-after-compact` | The next prompt |
+| `cc-L5-autocompact` | Another session, with `-p`: two automatic compactions within one prompt |
+| `cx-L1-tool`, `cx-L2-subagent`, `cx-L3-compact` | One Codex session, resumed twice: a tool call, a sub-agent, two automatic compactions within one turn. Calls that return a tool result end with a `custom_tool_call_output` item, except seq 8 and 11, where a `message` item follows it. |
+| `oc-L1-tool`, `oc-L2-subagent` | One OpenCode session: a title call next to the first call, and a sub-agent in the background. The credential was a configured key; OpenCode's own sign-in sends a bearer token. |
+
+IDs in the traffic and in the hook:
+
+| | Tool call | Turn |
+|---|---|---|
+| Claude Code | The same `toolu_` ID, also for a sub-agent | `prompt_id` is `X-Claude-Code-Prompt-Id`. The hooks around a manual `/compact` have a prompt ID that no request carries. |
+| Codex | Different: `call_` in the traffic, `exec-` in the hook, and not one hook call per traffic call | The same `turn_id`. A sub-agent's hook has the sub-agent's own turn, not `root_turn_id`. |
 
 ## Re-capturing after a harness upgrade
 
