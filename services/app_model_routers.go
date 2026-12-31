@@ -65,13 +65,18 @@ type appOptions struct {
 	// memberProjectID makes a new App the member App of that project
 	// (asMemberApp).
 	memberProjectID *uint
-	// createdID receives the ID of a new App once its row is stored, so that
-	// a caller can remove it when a later step of the create fails
-	// (CreateMemberApp).
-	createdID *uint
+	// created tells how far the creation of an App got, so that a caller can
+	// remove it when a later step fails (CreateMemberApp).
+	created *createdApp
 	// agent makes a new App an agent, or changes an agent's fields
 	// (WithAgent).
 	agent *AgentSpec
+}
+
+// createdApp is how far the creation of an App got.
+type createdApp struct {
+	id        uint // its row is stored; 0 before that
+	announced bool // system.app.created was sent
 }
 
 // WithAppExternalRef sets a new App's external_id and managed_by (POST,

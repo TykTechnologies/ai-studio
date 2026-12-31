@@ -93,8 +93,8 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 	}); err != nil {
 		return nil, err
 	}
-	if o.createdID != nil {
-		*o.createdID = app.ID
+	if o.created != nil {
+		o.created.id = app.ID
 	}
 	s.auditNewSubjectAssertion(app, o.agent)
 
@@ -186,6 +186,9 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 	// Emit system event
 	if s.SystemEvents != nil {
 		s.SystemEvents.EmitAppCreated(finalApp, finalApp.ID, userID)
+	}
+	if o.created != nil {
+		o.created.announced = true
 	}
 
 	return finalApp, nil

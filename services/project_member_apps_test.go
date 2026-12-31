@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -157,6 +159,74 @@ func TestCreateMemberApp_FailedLeavesNothing(t *testing.T) {
 
 			_, err = svc.CreateMemberApp(context.Background(), spec)
 			assert.NoError(t, err, "joining again works")
+		})
+	}
+}
+
+// Whoever was told of a member App (system.app.created) is told when its
+// clean-up removes it; an App that failed earlier was never announced. A
+// clean-up that fails itself is logged with the App's ID, and says whether the
+// App is still there.
+func TestCreateMemberApp_CleanUpIsToldAndLogged(t *testing.T) {
+	type counts struct{ created, deleted, apps int64 }
+	for name, tc := range map[string]struct {
+		createFails, deleteFails string // tables
+		want                     counts
+		logged, notLogged        string
+	}{
+		"not announced yet":             {createFails: "app_llms", want: counts{}},
+		"announced":                     {createFails: "app_plugin_resources", want: counts{created: 1, deleted: 1}},
+		"the App cannot be deleted":     {createFails: "app_plugin_resources", deleteFails: "apps", want: counts{created: 1, apps: 1}, logged: "could not be removed and is still there", notLogged: "cleaning up after"},
+		"a step after the delete fails": {createFails: "app_plugin_resources", deleteFails: "access_tokens", want: counts{created: 1, deleted: 1}, logged: "cleaning up after the removed", notLogged: "still there"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, spec := pluginAssetFixture(t)
+			prev := logger.Log.Logger()
+			t.Cleanup(func() { logger.Use(prev) })
+			logs := &lockedBuffer{}
+			logger.Use(zerolog.New(logs).Level(zerolog.ErrorLevel))
+			bus := eventbridge.NewBus()
+			svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+			var created, deleted, appID atomic.Int64
+			bus.Subscribe(TopicAppCreated, func(eventbridge.Event) { created.Add(1) })
+			bus.Subscribe(TopicAppDeleted, func(eventbridge.Event) { deleted.Add(1) })
+
+			refused, stuck := errors.New("refused"), errors.New("stuck")
+			require.NoError(t, svc.DB.Callback().Create().After("gorm:create").Register("test:app_id", func(tx *gorm.DB) {
+				if app, ok := tx.Statement.Dest.(*models.App); ok && tx.Statement.Table == "apps" {
+					appID.Store(int64(app.ID))
+				}
+			}))
+			require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register("test:fail_create", func(tx *gorm.DB) {
+				if tx.Statement.Table == tc.createFails {
+					_ = tx.AddError(refused)
+				}
+			}))
+			require.NoError(t, svc.DB.Callback().Delete().Before("gorm:delete").Register("test:fail_delete", func(tx *gorm.DB) {
+				if tc.deleteFails != "" && tx.Statement.Table == tc.deleteFails {
+					_ = tx.AddError(stuck)
+				}
+			}))
+			_, err := svc.CreateMemberApp(context.Background(), spec)
+			require.ErrorIs(t, err, refused)
+
+			got := func() counts {
+				c := counts{created: created.Load(), deleted: deleted.Load()}
+				assert.NoError(t, svc.DB.Model(&models.App{}).Count(&c.apps).Error)
+				return c
+			}
+			assert.Eventually(t, func() bool { return got() == tc.want }, 2*time.Second, 5*time.Millisecond)
+			time.Sleep(50 * time.Millisecond) // nothing more is sent
+			assert.Equal(t, tc.want, got())
+			if tc.deleteFails == "" {
+				assert.Empty(t, logs.String())
+				return
+			}
+			require.ErrorIs(t, err, stuck)
+			assert.Contains(t, logs.String(), tc.logged)
+			assert.NotContains(t, logs.String(), tc.notLogged)
+			assert.NotContains(t, err.Error(), tc.notLogged)
+			assert.Regexp(t, `member App `+strconv.FormatInt(appID.Load(), 10)+`\b`, logs.String())
 		})
 	}
 }
