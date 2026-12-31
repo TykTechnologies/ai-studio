@@ -71,11 +71,15 @@ type HarnessInfo struct {
 	Name    string
 	Version string
 	// TurnID is a client-declared turn id (Codex CLI X-Codex-Turn-Metadata
-	// turn_id): one id for all requests of a user turn.
+	// turn_id, Claude Code X-Claude-Code-Prompt-Id): one id for all requests
+	// of a user turn.
 	TurnID string
 	// SubAgentID is a client-declared sub-agent instance (Claude Code
 	// X-Claude-Code-Agent-Id); empty on the main agent's requests.
 	SubAgentID string
+	// RequestClass is what the call is for, an agentident.Class* constant
+	// (Claude Code only). Its compaction and auxiliary calls have no TurnID.
+	RequestClass string
 }
 
 // Result is the extracted context of one request.
@@ -205,6 +209,7 @@ func (x *Extractor) Headers(h http.Header, bodyKind string, body []byte) Result 
 	}
 
 	r.Declared.Harness, r.Declared.TurnID, r.Declared.SubAgentID = r.Harness.Name, r.Harness.TurnID, r.Harness.SubAgentID
+	r.Declared.RequestClass = r.Harness.RequestClass
 	r.finish()
 	return r
 }

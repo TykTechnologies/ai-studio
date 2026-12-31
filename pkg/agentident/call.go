@@ -65,7 +65,7 @@ func (a Agent) Call(h http.Header) *Call {
 	c.SessionID = session
 	switch a.Type {
 	case ClaudeCode:
-		c.claudeCode(h)
+		c.claudeCode(h, c.invalid)
 	case Codex:
 		c.codex(h, session)
 	case OpenCode:
@@ -74,19 +74,29 @@ func (a Agent) Call(h http.Header) *Call {
 	return c
 }
 
+// ClaudeCodeCall is what Claude Code says about a call besides its session. The
+// version's headers must be verified (Agent.SignalsVerified). invalid is called
+// as by Agent.Sessions.
+func ClaudeCodeCall(h http.Header, invalid func(header, reason string)) Call {
+	c := Call{Agent: ClaudeCode, Autonomy: AutonomyUnknown}
+	c.claudeCode(h, invalid)
+	return c
+}
+
 // claudeCode reads the gateway hint headers
 // (CLAUDE_CODE_GATEWAY_HINT_HEADERS=1). Without them only the session id and
 // a sub-agent's ids are sent, so there is no turn, and a call of the main
 // thread has no class.
-func (c *Call) claudeCode(h http.Header) {
-	c.TurnID = c.read(h, "X-Claude-Code-Prompt-Id", uuid)
-	c.SubagentID = c.read(h, "X-Claude-Code-Agent-Id", claudeAgentID)
-	c.ParentSubagentID = c.read(h, "X-Claude-Code-Parent-Agent-Id", claudeAgentID)
+func (c *Call) claudeCode(h http.Header, invalid func(header, reason string)) {
+	read := func(key string, parse func(string) string) string { return sessionHeader(h, key, parse, invalid) }
+	c.TurnID = read("X-Claude-Code-Prompt-Id", uuid)
+	c.SubagentID = read("X-Claude-Code-Agent-Id", claudeAgentID)
+	c.ParentSubagentID = read("X-Claude-Code-Parent-Agent-Id", claudeAgentID)
 	if c.SubagentID == "" || c.ParentSubagentID == c.SubagentID {
 		c.ParentSubagentID = ""
 	}
-	c.Compaction = c.read(h, "X-Claude-Code-Compaction", compactionTrigger)
-	c.RequestClass = c.read(h, "X-Claude-Code-Request-Class", requestClass)
+	c.Compaction = read("X-Claude-Code-Compaction", compactionTrigger)
+	c.RequestClass = read("X-Claude-Code-Request-Class", requestClass)
 	if c.RequestClass == "" {
 		switch {
 		case c.Compaction != "":
