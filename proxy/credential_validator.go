@@ -449,6 +449,45 @@ func (cv *CredentialValidator) agentMatcher() *agentident.Matcher {
 	return cv.authHooks.AgentMatcher()
 }
 
+// accessTokenInAPIKey is for clients that send whatever credential they have
+// as X-Api-Key to an Anthropic endpoint (GitHub Copilot). If that is a valid
+// access token, the request goes on as if it had come as a bearer token, so
+// the same checks decide about it, on both hops of a bridge. In any other case
+// r is unchanged and the value stays an App key, or a credential for the
+// endpoint's auth plugins; err is why it is no access token, nil if it was not
+// looked up.
+//
+// Only a value with the prefix of access tokens is looked up, so App keys cost
+// nothing. Where sign-in tokens are not served on LLM routes (Studio's
+// embedded gateway) none is.
+func (cv *CredentialValidator) accessTokenInAPIKey(r *http.Request) (_ *http.Request, err error) {
+	key := r.Header.Get("X-Api-Key")
+	if !cv.signInTokensOnLLMRoutes || !strings.HasPrefix(key, services.AccessTokenPrefix) || r.Header.Get("Authorization") != "" || !cv.takesAnthropicKey(r) {
+		return r, nil
+	}
+	token, err := cv.accessToken(r, key)
+	if err != nil {
+		return r, err
+	}
+	// The bearer branch need not look it up again.
+	r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{bearer: key, token: token}))
+	r.Header = r.Header.Clone()
+	r.Header.Del("X-Api-Key")
+	r.Header.Set("Authorization", "Bearer "+key)
+	return r, nil
+}
+
+// takesAnthropicKey reports whether r is for an endpoint that reads an App key
+// from X-Api-Key: /anthropic/{slug}/, or /llm/ with an Anthropic LLM.
+func (cv *CredentialValidator) takesAnthropicKey(r *http.Request) bool {
+	t := targetFromPath(r.URL.Path)
+	if t.kind == targetLLM {
+		llm, ok := cv.p.GetLLM(t.slug)
+		return ok && llm.Vendor == models.ANTHROPIC
+	}
+	return t.kind == targetRoute && strings.HasPrefix(r.URL.Path, "/anthropic/")
+}
+
 // Middleware authenticates a request and hands it to next. With the hop span
 // recording, the whole of it, from the pre-auth hooks on, is the hop's
 // aistudio.auth span, and credential resolution runs with that span current.
@@ -535,8 +574,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 		}
 
 		// --- Bearer Token Authentication (includes OAuth for MCP servers) ---
+		r, accessTokenErr := cv.accessTokenInAPIKey(r) // why the credential is not an access token
 		authHeader := r.Header.Get("Authorization")
-		var accessTokenErr error // why the bearer is not an access token
 		if strings.HasPrefix(authHeader, "Bearer ") {
 			tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
@@ -978,7 +1017,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				return
 			}
 			if denial.status == http.StatusUnauthorized {
-				cv.respondInvalidCredential(w, reqWithCtx, denial.message, nil, denial.knownBad)
+				cv.respondInvalidCredential(w, reqWithCtx, denial.message, nil, denial.knownBad && (accessTokenErr == nil || credentialKnownBad(accessTokenErr)))
 				return
 			}
 			respondWithError(w, denial.status, denial.message, nil, false)
