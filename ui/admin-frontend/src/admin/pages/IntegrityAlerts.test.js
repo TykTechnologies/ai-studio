@@ -157,7 +157,8 @@ describe("IntegrityAlerts", () => {
     expect(await row("search")).toHaveTextContent("Another definition of this tool is approved for Claude Code");
     await act("search", "Stop watching");
     const question = await confirm("Stop watching");
-    expect(question).toContain("Hidden text still does, and all versions are still recorded");
+    expect(question).toContain("the alerts it has get no new sessions");
+    expect(question).toContain("Hidden text still does both, and all versions are still recorded");
     await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/tool-definitions/12/watch", { watched: false }));
   });
 
@@ -166,7 +167,7 @@ describe("IntegrityAlerts", () => {
     renderAt("/admin/integrity-alerts?tab=tool_definition");
     expect(await row("search")).toHaveTextContent(`Not watched since ${new Date(at).toLocaleString()}, by Grace`);
     await act("search", "Watch");
-    await confirm("Watch");
+    expect(await confirm("Watch")).toContain("Sessions from the time it was not watched are not added to its alerts later.");
     await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/tool-definitions/12/watch", { watched: true }));
   });
 

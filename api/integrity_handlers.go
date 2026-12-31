@@ -746,7 +746,7 @@ type IntegrityWatchInput struct {
 }
 
 // @Summary Watch a tool, or stop watching it
-// @Description The version names the tool: one tool of one server, for one agent type in one namespace. Changes of a tool that is not watched open no alerts. A definition that hides something still does, and versions are still stored.
+// @Description The version names the tool: one tool of one server, for one agent type in one namespace. While a tool is not watched, its changes open no alerts, and sessions are not added to the alerts it has; they are not added later either. A definition that hides something still does both, and versions are still stored.
 // @Tags agent-integrity
 // @Accept json
 // @Produce json

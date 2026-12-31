@@ -81,8 +81,8 @@ export const useIntegrityActions = (onDone) => {
       buttonLabel: watched ? "Watch" : "Stop watching",
       title: `${watched ? "Watch" : "Stop watching"} ${subjectName(of)}?`,
       message: watched
-        ? "The next call with a version that is not approved opens an alert."
-        : `Changes of this tool open no alerts any more, for this server, agent type and namespace only. Hidden text still does, and all versions are still recorded.`,
+        ? "The next call with a version that is not approved opens an alert. Sessions from the time it was not watched are not added to its alerts later."
+        : `Changes of this tool open no alerts any more, and the alerts it has get no new sessions, for this server, agent type and namespace only. Hidden text still does both, and all versions are still recorded.`,
     });
   const dialog = (
     <ConfirmationDialog
