@@ -154,7 +154,7 @@ The message names the day, how many records were added up, how many of them were
 |---|---|---|
 | `something else removed records of the day. Reports are right` | Something other than AI Studio deleted records, for example a clean-up job of your own | Stop that job. Contact support to release the day |
 | `ids of records were given out again. Reports leave the new records with those ids out` | Records have IDs that were used before, for example after a single table was restored. They are in no report | Contact support |
-| `records that were deleted may have come back, from a backup` | A backup of the table was restored. Reports are based on the daily total, so they don't count these records twice | Contact support |
+| `records that were deleted may have come back, from a backup` | A backup of the table was restored. Reports may count some of the restored records twice, see [Backups](#backups) | Contact support |
 | `the day was sealed with a total that is too low. Reports show less than was used` | The day was added up without all of its records | Contact support |
 
 If the message says `was not sealed … The next pass tries again`, there is nothing to do. Records changed while the day was being added up.
@@ -244,7 +244,7 @@ While it deleted, a cost report over 7 days took about 20% longer.
 ## Backups
 
 - **A backup keeps what was deleted.** If records must be gone after a certain time, your backups need to expire too.
-- **Restore the whole database, not single tables.** Records, daily totals and settings belong together. If you restore only `llm_chat_records`, AI Studio may stop deleting chat records until it is [repaired](#when-a-run-fails).
+- **Restore the whole database, not single tables.** Records, daily totals and settings belong together. If you restore only `llm_chat_records`, AI Studio can add restored records to the daily totals again, so that **reports count them twice**. It may also stop deleting chat records until it is [repaired](#when-a-run-fails).
 - **Expired records from a backup are deleted again.** For proxy logs and compliance events, that can take until the next day or a restart of AI Studio.
 - **If you want to keep the restored records,** remove or raise the period before AI Studio deletes them:
     - **The newest record in the backup is less than 7 days old:** AI Studio can start to delete as soon as it runs. Change the period in the restored database before you start it.
