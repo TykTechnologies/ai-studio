@@ -46,7 +46,7 @@ type RetentionRun struct {
 	Dataset RetentionDataset `gorm:"type:varchar(32);not null;index:idx_retention_runs_dataset_started,priority:1"`
 	// Cutoff is the time before which rows were removed.
 	Cutoff      time.Time `gorm:"not null"`
-	Method      string    `gorm:"type:varchar(16);not null"` // RetentionBatch, or partition
+	Method      string    `gorm:"type:varchar(16);not null"` // RetentionBatch, or RetentionLate
 	RowsRemoved int64     `gorm:"not null;default:0"`
 	StartedAt   time.Time `gorm:"not null;index:idx_retention_runs_dataset_started,priority:2"`
 	DurationMS  int64     `gorm:"column:duration_ms;not null;default:0"`
