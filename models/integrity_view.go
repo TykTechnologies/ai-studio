@@ -37,7 +37,7 @@ type IntegrityAlertFilter struct {
 	Status                             string // of the alert
 	Kind                               IntegrityKind
 	Namespace, AgentType, Server, Name string
-	// NotWatched has also the alerts for changes of tools that are not watched.
+	// NotWatched has also the open alerts for changes of tools that are not watched.
 	NotWatched bool
 }
 
@@ -69,7 +69,7 @@ func (f IntegrityAlertFilter) of(db *gorm.DB) *gorm.DB {
 	if !f.NotWatched {
 		// Flags are JSON.
 		unwatched, args := notWatchedSQL("p")
-		q = q.Where("NOT (p.id IS NOT NULL AND COALESCE(a.flags, '') IN ('', 'null', '[]') AND "+unwatched+")", args...)
+		q = q.Where("NOT (a.status = ? AND p.id IS NOT NULL AND COALESCE(a.flags, '') IN ('', 'null', '[]') AND "+unwatched+")", append([]any{IntegrityAlertOpen}, args...)...)
 	}
 	return q
 }

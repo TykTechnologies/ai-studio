@@ -96,7 +96,7 @@ func TestListIntegrityAlerts_Postgres(t *testing.T) {
 
 // The open alerts of a tool that is not watched any more leave the list, except
 // those for what a definition hides. They are there when they are asked for,
-// and when the tool is watched again.
+// and when the tool is watched again. Closed ones stay in the list.
 func TestListIntegrityAlerts_NotWatched_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		migrateFiles(t, db)
@@ -152,6 +152,16 @@ func TestListIntegrityAlerts_NotWatched_Postgres(t *testing.T) {
 		_, _, err = models.SetIntegrityToolWatch(db, plain, true, admin, now)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []uint{plain, hides, server}, names(models.IntegrityAlertFilter{}))
+
+		_, err = models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, plain, admin, now)
+		require.NoError(t, err)
+		_, _, err = models.SetIntegrityToolWatch(db, plain, false, admin, now)
+		require.NoError(t, err)
+		closed, total, err := models.ListIntegrityAlerts(db, models.IntegrityAlertFilter{Status: models.IntegrityAlertApproved}, 0, 50)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, total)
+		require.Len(t, closed, 1)
+		assert.Equal(t, plain, closed[0].VersionID)
 	})
 }
 
