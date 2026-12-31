@@ -478,7 +478,7 @@ func TestInstructionFiles_EraseSessions_Postgres(t *testing.T) {
 }
 
 // Texts that may be pasted, in any number, leave nothing behind after the
-// retention: only what hides something has an alert, and that goes too.
+// retention: only what hides something or is a change has an alert, and that goes too.
 func TestInstructionFiles_PastedTextsGo_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		migrateFiles(t, db)

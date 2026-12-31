@@ -322,3 +322,28 @@ func TestRecord_UnsureChange(t *testing.T) {
 	assert.Equal(t, []string{"CLAUDE.md low"}, changed("summary", file("five")))
 	assert.Empty(t, changed("summary", file("five"), "go on"))
 }
+
+// A text that may be pasted finds no room among as many files as are remembered. It
+// is a change of the file all the same, in every call.
+func TestFileSightings_PastedAtTheLimit(t *testing.T) {
+	key := testKey(t, 1)
+	block := func(ordinal int, body string) []Block {
+		return []Block{{LedgerBlock: models.LedgerBlock{Part: contextledger.PartInput, Ordinal: ordinal},
+			Content: contextledger.Block{Kind: contextledger.KindText, Role: contextledger.RoleUser, Body: body}}}
+	}
+	var files []string
+	for i := range contextledger.MaxFiles {
+		files = append(files, fmt.Sprintf("/w/%d.md", i), "one")
+	}
+	_, known := fileSightings(key, block(0, instructions(files...)), nil)
+	require.Len(t, known, contextledger.MaxFiles)
+	for range 2 {
+		got, after := fileSightings(key, block(2, instructions("/w/0.md", "two", "/w/x.md", "one")), known)
+		require.Len(t, got, 2)
+		assert.Equal(t, []string{"low", "low"}, []string{got[0].Confidence, got[1].Confidence})
+		assert.Equal(t, []string{contextledger.FlagChanged}, got[0].Flags)
+		assert.Empty(t, got[1].Flags, "the thread had no such file")
+		assert.Equal(t, known, after)
+		known = after
+	}
+}
