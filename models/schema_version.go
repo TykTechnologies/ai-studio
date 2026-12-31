@@ -527,7 +527,10 @@ const (
 	//     a usage record's step in agent tracing, a proxy log's trace, and the
 	//     client's own ids. Additive: all may be empty or NULL, and rows from
 	//     older code are found by their request id as before.
-	SchemaVersion          = 108
+	// 109: retention_status (new table; midsommar-clean-7hvz.6, TAS-108): what
+	//     the last pass of the purge found, for the replicas that don't lead.
+	//     Additive: older code doesn't read it, and its passes don't write it.
+	SchemaVersion          = 109
 	MinReaderSchemaVersion = 94
 )
 
