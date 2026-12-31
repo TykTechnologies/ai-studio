@@ -267,7 +267,7 @@ const CodingSessions = () => {
               </Button>
             )}
           </Stack>
-          <RemovedByRetention datasets={["llm_chat_records"]} from={start} sx={{ mb: 2 }}>
+          <RemovedByRetention from={{ llm_chat_records: start }} sx={{ mb: 2 }}>
             They are missing from the figures of the sessions they belong to.
           </RemovedByRetention>
           {error && (

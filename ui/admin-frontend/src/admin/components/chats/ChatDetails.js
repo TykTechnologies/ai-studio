@@ -197,7 +197,7 @@ const ChatDetails = () => {
         <Typography variant="h6" gutterBottom>
           Chat Interactions
         </Typography>
-        <RemovedByRetention datasets={["llm_chat_records"]} from={startDate} sx={{ mb: 2 }}>
+        <RemovedByRetention from={{ llm_chat_records: startDate }} sx={{ mb: 2 }}>
           The chart does not show them.
         </RemovedByRetention>
         <Box height={300}>

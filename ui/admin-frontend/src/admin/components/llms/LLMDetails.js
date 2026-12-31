@@ -1169,7 +1169,7 @@ const LLMDetails = () => {
               {formatLogWindow(logWindow)}
             </Alert>
           )}
-          {canReadProxyLogs && <RemovedByRetention datasets={["proxy_logs"]} from={startDate} sx={{ mb: 2 }} />}
+          {canReadProxyLogs && <RemovedByRetention from={{ proxy_logs: startDate }} sx={{ mb: 2 }} />}
           <Box sx={{ mb: 2, maxWidth: 400 }}>
             <SearchInput
               value={proxyLogSearchTerm}

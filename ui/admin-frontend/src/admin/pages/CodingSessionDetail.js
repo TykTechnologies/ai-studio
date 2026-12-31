@@ -261,7 +261,7 @@ const CodingSessionDetail = () => {
         </Box>
       </TitleBox>
       <ContentBox>
-        <RemovedByRetention datasets={["llm_chat_records"]} from={session.started_at} sx={{ mb: 2 }}>
+        <RemovedByRetention from={{ llm_chat_records: session.started_at }} sx={{ mb: 2 }}>
           This session began before that, so its calls and totals can be incomplete.
         </RemovedByRetention>
         <Section title="Overview">
