@@ -254,7 +254,7 @@ When a request arrives, the plugin receives a rich `EndpointRequest`:
 | `headers` | map[string]string | Request headers |
 | `body` | bytes | Request body |
 | `query_string` | string | Raw query string (`foo=bar&baz=1`) |
-| `remote_addr` | string | Client IP address |
+| `remote_addr` | string | Client IP address (see [Trusted proxies](./configuration.md#trusted-proxies)) |
 | `host` | string | Request Host header |
 | `protocol` | string | `"http"` (future: `"websocket"`, `"sse"`) |
 | `context` | PluginContext | Request ID, metadata |
