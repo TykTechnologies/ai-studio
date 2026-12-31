@@ -22,6 +22,9 @@ const agentTracingService = {
     apiClient.get(`${BASE}/traces/${traceId}`, { params: { ...params, app_id: appId } }).then((r) => r.data),
   getSpan: (spanId, appId) =>
     apiClient.get(`${BASE}/spans/${spanId}`, { params: { app_id: appId } }).then((r) => r.data),
+  // What a tool step's result cost in the context of its coding session.
+  getSpanContextCost: (spanId, appId, signal) =>
+    apiClient.get(`${BASE}/spans/${spanId}/context-cost`, { params: { app_id: appId }, signal }).then((r) => r.data),
   // Captured content of one part (audited server-side, jyx.26).
   getPayload: (spanId, appId, part, maxBytes) =>
     apiClient

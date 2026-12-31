@@ -506,23 +506,29 @@ func (a *API) listCodingSessionToolCalls(c *gin.Context) {
 	}
 	out := CodingSessionToolCallList{Data: []CodingSessionToolCall{}, Meta: CodingSessionPageMeta{TotalCount: int64(found.Total), Page: page, PageSize: size},
 		LedgerCoverage: LedgerCoverage{found.Calls, found.CoveredCalls}, RawExpiredOn: dateOrNull(found.RawExpiredOn)}
-	for i, t := range found.Page {
-		name := names[t.CategoryID]
-		row := CodingSessionToolCall{Time: t.At, TurnID: t.TurnID, SubAgent: t.SubAgent, Tool: t.Tool, MCPServer: t.Server,
-			CategoryID: t.CategoryID, Category: name.Key, CategoryName: name.Name, Bytes: t.Bytes, Tokens: t.Tokens, TokensEstimated: t.Apportioned,
-			CarriedCalls: t.CarriedCalls, CarriedTokens: t.CarriedTokens, Costs: []CodingSessionToolCallCost{}}
-		if t.CallID != 0 {
-			row.CallID = &found.Page[i].CallID
-		}
+	for _, t := range found.Page {
+		row := toolCallRow(t, names)
 		if !hitsFrom.IsZero() {
-			row.ScreeningHits = &found.Page[i].Hits
-		}
-		for _, cost := range t.Costs {
-			row.Costs = append(row.Costs, CodingSessionToolCallCost{cost.Currency, float64(cost.First) / ledgerNanos, float64(cost.Carried) / ledgerNanos})
+			row.ScreeningHits = &t.Hits
 		}
 		out.Data = append(out.Data, row)
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// toolCallRow is a tool result without its screening hits.
+func toolCallRow(t ledger.ToolResult, names map[contextledger.CategoryID]ledger.CategoryName) CodingSessionToolCall {
+	name := names[t.CategoryID]
+	row := CodingSessionToolCall{Time: t.At, TurnID: t.TurnID, SubAgent: t.SubAgent, Tool: t.Tool, MCPServer: t.Server,
+		CategoryID: t.CategoryID, Category: name.Key, CategoryName: name.Name, Bytes: t.Bytes, Tokens: t.Tokens, TokensEstimated: t.Apportioned,
+		CarriedCalls: t.CarriedCalls, CarriedTokens: t.CarriedTokens, Costs: []CodingSessionToolCallCost{}}
+	if t.CallID != 0 {
+		row.CallID = &t.CallID
+	}
+	for _, cost := range t.Costs {
+		row.Costs = append(row.Costs, CodingSessionToolCallCost{cost.Currency, float64(cost.First) / ledgerNanos, float64(cost.Carried) / ledgerNanos})
+	}
+	return row
 }
 
 // @Summary List what filters and guardrails flagged in a coding-agent session

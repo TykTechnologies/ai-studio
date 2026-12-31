@@ -288,6 +288,34 @@ func ReadToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, st
 	return readToolResults(ctx, db, key, start, offset, limit, sizeLimit{maxCalls, maxBlocks})
 }
 
+// ReadToolCall returns the tool results of a session that answer one of the
+// vendor's tool call ids, with the figures ReadToolResults has for them. There are
+// several when the result came again behind another prefix. Total is how many
+// results the session has.
+func ReadToolCall(ctx context.Context, db *gorm.DB, key models.SessionKey, ids []string) (ToolResults, error) {
+	keys, err := models.LedgerKeys(db.WithContext(ctx))
+	if err != nil {
+		return ToolResults{}, err
+	}
+	refs := map[int32]map[string]bool{} // by the key they were made with
+	for id, k := range keys {
+		refs[id] = map[string]bool{}
+		for _, call := range ids {
+			ref := k.ToolRef(call)
+			refs[id][string(ref[:])] = true
+		}
+	}
+	out, err := readResults(ctx, db, key, sizeLimit{maxCalls, maxBlocks}, func(l sessionLedger) ([]ToolResult, int) {
+		all := l.toolResultsOf(nil, func() bool { return ctx.Err() == nil })
+		total := len(all)
+		return slices.Clip(slices.DeleteFunc(all, func(r ToolResult) bool { return !refs[r.key.keyID][r.ref] })), total
+	})
+	if err == nil {
+		err = ctx.Err() // the results are not complete then
+	}
+	return out, err
+}
+
 func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, start time.Time, offset, limit int, size sizeLimit) (out ToolResults, err error) {
 	var events []hitEvent
 	if !start.IsZero() {
@@ -295,16 +323,24 @@ func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, st
 			return out, err
 		}
 	}
-	out.RawExpiredOn, err = readRaw(ctx, db, key, size, func(l sessionLedger) {
+	return readResults(ctx, db, key, size, func(l sessionLedger) ([]ToolResult, int) {
 		all := l.toolResultsOf(flagsOf(events), nil)
 		for _, h := range hitsOf(events, all) {
 			if h.Result != nil {
 				h.Result.Hits++
 			}
 		}
-		out.Total, out.CoveredCalls = len(all), int64(len(l.of))
 		// A copy, so that the others can go.
-		out.Page = slices.Clone(all[min(offset, out.Total):min(offset+limit, out.Total)])
+		return slices.Clone(all[min(offset, len(all)):min(offset+limit, len(all))]), len(all)
+	})
+}
+
+// readResults reads the results that pick takes, which also returns how many
+// there are.
+func readResults(ctx context.Context, db *gorm.DB, key models.SessionKey, size sizeLimit, pick func(sessionLedger) ([]ToolResult, int)) (out ToolResults, err error) {
+	out.RawExpiredOn, err = readRaw(ctx, db, key, size, func(l sessionLedger) {
+		out.Page, out.Total = pick(l)
+		out.CoveredCalls = int64(len(l.of))
 		for _, r := range l.records {
 			if c := l.of[r]; c != nil {
 				out.TaxonomyVersionID = c.TaxonomyVersionID
@@ -324,15 +360,15 @@ func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, st
 
 func (l sessionLedger) toolResults() []ToolResult { return l.toolResultsOf(nil, nil) }
 
-// toolResultsOf notes which of the flags are of a result. It calls check, if
-// there is one, for each call.
-func (l sessionLedger) toolResultsOf(flags map[toolFlag]bool, check func()) []ToolResult {
+// toolResultsOf notes which of the flags are of a result. It asks more, if there
+// is one, before each call, and stops at the first false.
+func (l sessionLedger) toolResultsOf(flags map[toolFlag]bool, more func() bool) []ToolResult {
 	at := map[resultKey]int{}
 	var out []ToolResult
 	turns := l.turns(l.records)
 	for n, r := range l.records {
-		if check != nil {
-			check()
+		if more != nil && !more() {
+			break
 		}
 		c := l.of[r]
 		if c == nil {

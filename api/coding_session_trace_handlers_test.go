@@ -37,7 +37,12 @@ type traceLinkFixture struct {
 // logged with the span ids 1 to 4, which have no spans yet.
 func newTraceLinkFixture(t *testing.T) *traceLinkFixture {
 	t.Helper()
-	f := &traceLinkFixture{workspaceFixture: newWorkspaceFixture(t), t: t,
+	return traceLinkFixtureOf(t, newWorkspaceFixture(t))
+}
+
+func traceLinkFixtureOf(t *testing.T, w *workspaceFixture) *traceLinkFixture {
+	t.Helper()
+	f := &traceLinkFixture{workspaceFixture: w, t: t,
 		both: authz.GlobalGrants(authz.NewSet(authz.Read("analytics"), authz.Read("traces"))),
 		only: authz.GlobalGrants(authz.NewSet(authz.Read("analytics")))}
 	f.app, _ = codingSessionCalls(t, f.workspaceFixture, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
@@ -391,7 +396,7 @@ func countQueries(t *testing.T, db *gorm.DB) func() int {
 func TestTraceLinks_NoStore(t *testing.T) {
 	api, admin, _ := setupAuthzAPI(t)
 	for _, path := range []string{"/analytics/coding-sessions/1/traces", "/analytics/coding-sessions/1/calls", "/agent-tracing/sessions/" + testSessionID + "/coding-sessions",
-		"/agent-tracing/spans/0000000000000001/coding-calls?app_id=1"} {
+		"/agent-tracing/spans/0000000000000001/coding-calls?app_id=1", "/agent-tracing/spans/0000000000000001/context-cost?app_id=1"} {
 		w := apitest.PerformAuthRequest(api.router, "GET", "/api/v1"+path, nil, admin.APIKey)
 		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"), path)
 		assert.NotEqual(t, http.StatusForbidden, w.Code, path)

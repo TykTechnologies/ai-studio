@@ -22,7 +22,9 @@ import (
 func codingSessionCalls(t *testing.T, f *workspaceFixture, at time.Time) (app *models.App, user *models.User) {
 	t.Helper()
 	require.NoError(t, analytics.Migrate(f.db))
-	app = &models.App{Name: "coders", WorkspaceID: f.w1}
+	credential := &models.Credential{KeyID: "coders", Secret: "coders"}
+	require.NoError(t, f.db.Create(credential).Error)
+	app = &models.App{Name: "coders", WorkspaceID: f.w1, CredentialID: credential.ID}
 	require.NoError(t, f.db.Create(app).Error)
 	user = &models.User{Name: "Dev", Email: "dev@example.com"}
 	require.NoError(t, f.db.Create(user).Error)
