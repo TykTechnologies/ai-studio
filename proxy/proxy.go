@@ -3332,8 +3332,9 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 
 	// Extract messages using the message extractor registry
 	messages, err := p.messageExtractorRegistry.Extract(format, r, bodyBytes)
+	failsClosed := p.messageExtractorRegistry.FailsClosed(format)
 	if err != nil {
-		if p.messageExtractorRegistry.FailsClosed(format) {
+		if failsClosed || errors.Is(err, errUnreadableMessages) {
 			if !enforces(runners) {
 				recordUnscreened(r, llm, filtersIn(runners), "proxy_request", "the request could not be read", true)
 				return bodyBytes, nil
@@ -3386,7 +3387,7 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 	}
 
 	// Run REQUEST filters in chain
-	for _, rf := range runners {
+	for i, rf := range runners {
 		filter := rf.filter
 		output, err := rf.runner.RunScript(scriptInput, p.gatewayService)
 		if err != nil {
@@ -3412,22 +3413,31 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 			}
 			scriptInput.RawInput = string(reconstructed)
 			bodyBytes = reconstructed
-
-			// Re-extract messages from reconstructed payload for next filter
-			if newMessages, err := p.messageExtractorRegistry.Extract(format, r, bodyBytes); err == nil {
-				scriptInput.Messages = newMessages
-				scriptInput.MessageTools = p.messageExtractorRegistry.MessageTools(format, bodyBytes)
-			}
 		} else if output.Payload != "" && output.Payload != scriptInput.RawInput {
 			scriptInput.RawInput = output.Payload
 			bodyBytes = []byte(output.Payload)
-
-			// Re-extract messages from modified payload for next filter
-			if newMessages, err := p.messageExtractorRegistry.Extract(format, r, bodyBytes); err == nil {
-				scriptInput.Messages = newMessages
-				scriptInput.MessageTools = p.messageExtractorRegistry.MessageTools(format, bodyBytes)
-			}
+		} else {
+			continue
 		}
+
+		// Re-extract the messages from the new body for the filters after
+		// this one, if any.
+		rest := runners[i+1:]
+		if len(rest) == 0 {
+			break
+		}
+		newMessages, err := p.messageExtractorRegistry.Extract(format, r, bodyBytes)
+		if err != nil && (len(scriptInput.Messages) > 0 || failsClosed || errors.Is(err, errUnreadableMessages)) {
+			// The old messages are not what is sent, and a filter that
+			// returns them would undo the change.
+			if !enforces(rest) {
+				recordUnscreened(r, llm, filtersIn(rest), "proxy_request", "the request could not be read", true)
+				return bodyBytes, nil
+			}
+			return nil, fmt.Errorf("Policy error: the request could not be read for screening after filter '%s' changed it: %v", filter.Name, err)
+		}
+		scriptInput.Messages = newMessages
+		scriptInput.MessageTools = p.messageExtractorRegistry.MessageTools(format, bodyBytes)
 	}
 
 	return bodyBytes, nil

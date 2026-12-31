@@ -1,0 +1,233 @@
+//go:build enterprise
+
+package proxy
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
+
+func scriptFilter(name, script string) *models.Filter {
+	return &models.Filter{Name: name, Script: []byte(script)}
+}
+
+// Script filters that read input.messages, as most custom scripts do.
+func blockSecretInMessages() *models.Filter {
+	return scriptFilter("block", `
+text := import("text")
+hit := false
+for m in input.messages { if text.contains(m.content, "SECRET") { hit = true } }
+output := {block: hit, message: "secret found"}`)
+}
+
+func redactSecretInMessages() *models.Filter {
+	return scriptFilter("redact", `
+text := import("text")
+msgs := []
+for m in input.messages { msgs = append(msgs, {role: m.role, content: text.replace(m.content, "SECRET", "[REDACTED]", -1)}) }
+output := {block: false, messages: msgs}`)
+}
+
+// A script that reads input.messages sees the content whatever the type of
+// the request's other fields (midsommar-clean-6no74).
+func TestScriptFilters_SeeMessagesBesideOddFields(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAI, serveStatus(500), func(primary, _ *models.LLM) {
+		primary.Failover = models.LLMFailover{}
+	})
+	const msgs = `"messages":[{"role":"user","content":"my SECRET is here"}]`
+	bodies := map[string]string{
+		"well formed":      `{"model":"gpt-4o",` + msgs + `}`,
+		"reasoning_effort": `{"model":"gpt-4o","reasoning_effort":50,` + msgs + `}`,
+		"max_tokens":       `{"model":"gpt-4o","max_tokens":"100",` + msgs + `}`,
+		"user":             `{"model":"gpt-4o","user":42,` + msgs + `}`,
+		"tool call arguments": `{"model":"gpt-4o","messages":[{"role":"user","content":"my SECRET is here"},` +
+			`{"role":"assistant","content":null,"tool_calls":[{"id":"a","type":"function","function":{"name":"x","arguments":{"a":1}}}]}]}`,
+	}
+	for _, path := range []string{"/llm/rest/primary/v1/chat/completions", "/llm/call/primary/v1/chat/completions"} {
+		h.setFilters(blockSecretInMessages())
+		for name, body := range bodies {
+			before := len(h.primaryVendor.calls())
+			resp, out := h.post(path, body)
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "%s %s: %s", path, name, out)
+			assert.Contains(t, string(out), "secret found", "%s %s", path, name)
+			assert.Len(t, h.primaryVendor.calls(), before, "%s %s must not reach the vendor", path, name)
+		}
+		h.setFilters(redactSecretInMessages())
+		for name, body := range bodies {
+			resp, out := h.post(path, body)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s %s: %s", path, name, out)
+			calls := h.primaryVendor.calls()
+			sent := string(calls[len(calls)-1].Body)
+			assert.Contains(t, sent, "[REDACTED]", "%s %s", path, name)
+			assert.NotContains(t, sent, "SECRET", "%s %s", path, name)
+		}
+	}
+}
+
+// A key in another letter case can't hide the messages from a script: the
+// request is refused, also when that key is the only one.
+func TestScriptFilters_OtherLetterCaseIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAI, serveStatus(500), func(primary, _ *models.LLM) {
+		primary.Failover = models.LLMFailover{}
+		primary.Filters = []*models.Filter{blockSecretInMessages()}
+	})
+	const msgs = `[{"role":"user","content":"my SECRET is here"}]`
+	for _, members := range []string{`"messages":` + msgs + `,"Messages":[]`, `"Messages":[],"messages":` + msgs, `"Messages":` + msgs} {
+		resp, out := h.post("/llm/call/primary/v1/chat/completions", `{"model":"gpt-4o",`+members+`}`)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, members)
+		assert.Contains(t, string(out), "could not be read for screening", members)
+	}
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// Requests without messages reach a script with an empty list and pass.
+func TestScriptFilters_NotChatPasses(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	for _, tc := range notChats {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/x", strings.NewReader(tc.body))
+			llm := &models.LLM{Vendor: models.Vendor(tc.format), Filters: []*models.Filter{
+				scriptFilter("count", `output := {block: len(input.messages) != 0, message: "messages"}`),
+				redactSecretInMessages(),
+			}}
+			out, err := p.runRequestFilters(llm, r, []byte(tc.body), tc.format, "m")
+			require.NoError(t, err)
+			assert.Equal(t, tc.body, string(out))
+		})
+	}
+}
+
+// After a filter changes the body, the next one reads the new messages. When
+// they can no longer be read it must not get the old ones: a script that
+// returns input.messages would put the earlier text back.
+func TestScriptFilters_RereadAfterAChange(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	run := func(body string, filters ...*models.Filter) (string, error) {
+		r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/v1/chat/completions", strings.NewReader(body))
+		out, err := p.runRequestFilters(&models.LLM{Vendor: models.OPENAI, Filters: filters}, r, []byte(body), "openai", "m")
+		return string(out), err
+	}
+	replaceBody := func(payload string) *models.Filter {
+		return scriptFilter("replace", "output := {block: false, payload: `"+payload+"`}")
+	}
+	const chat = `{"messages":[{"role":"user","content":"my SECRET is here"}]}`
+
+	t.Run("an odd field added by a filter", func(t *testing.T) {
+		_, err := run(`{"messages":[{"role":"user","content":"hi"}]}`,
+			replaceBody(`{"reasoning_effort":50,"messages":[{"role":"user","content":"SECRET"}]}`), blockSecretInMessages())
+		require.ErrorContains(t, err, "secret found")
+	})
+	for name, payload := range map[string]string{
+		"messages that cannot be read": `{"messages":["cleaned"]}`,
+		"no longer JSON":               `{"messages":[`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := run(chat, replaceBody(payload), redactSecretInMessages())
+			require.ErrorContains(t, err, "could not be read for screening")
+
+			// Nothing after the change reads the messages.
+			out, err := run(chat, replaceBody(payload))
+			require.NoError(t, err)
+			assert.Equal(t, payload, out)
+
+			// Only log-only filters after it.
+			out, err = run(chat, replaceBody(payload), logOnly(redactSecretInMessages()))
+			require.NoError(t, err)
+			assert.Equal(t, payload, out)
+		})
+	}
+	t.Run("messages removed", func(t *testing.T) {
+		out, err := run(chat, replaceBody(`{"input":"x"}`), redactSecretInMessages())
+		require.NoError(t, err)
+		assert.Equal(t, `{"input":"x"}`, out)
+	})
+	t.Run("a body that never was JSON", func(t *testing.T) {
+		out, err := run("--b\r\nold\r\n", replaceBody("--b new"), redactSecretInMessages())
+		require.NoError(t, err)
+		assert.Equal(t, "--b new", out)
+	})
+}
+
+// The same for decision requests; ordinary ones are screened as before.
+func TestScriptFilters_DecisionOtherLetterCaseIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		format, path, ordinary string
+		vendor                 models.Vendor
+		serve                  http.HandlerFunc
+	}{
+		{requestFilterFormatOpenAIDecisions, "/v1/decisions", decisionRequestOpenAI, models.OPENAI, serveOpenAIDecision()},
+		{requestFilterFormatSystemOne, "/v1/systemone", decisionRequestSystemOne, models.SYSTEMONE, serveSystemOneDecision()},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			h := newFailoverHarness(t, tc.serve, serveStatus(500), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{blockSecretInMessages()}
+			})
+			for _, route := range []string{"/llm/call/primary", "/llm/rest/primary"} {
+				for _, c := range decisionLetterCases() {
+					if c.format != tc.format {
+						continue
+					}
+					resp, out := h.post(route+tc.path, c.body)
+					assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "%s %s", route, c.name)
+					assert.Contains(t, string(out), "could not be read for screening", "%s %s", route, c.name)
+				}
+				assert.Empty(t, h.primaryVendor.calls(), route)
+				resp, out := h.post(route+tc.path, strings.Replace(tc.ordinary, "charged twice", "SECRET", 1))
+				assert.Equal(t, http.StatusBadRequest, resp.StatusCode, route)
+				assert.Contains(t, string(out), "secret found", route)
+				assert.Empty(t, h.primaryVendor.calls(), route)
+			}
+			for i, route := range []string{"/llm/call/primary", "/llm/rest/primary"} {
+				resp, out := h.post(route+tc.path, tc.ordinary)
+				require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", route, out)
+				calls := h.primaryVendor.calls()
+				require.Len(t, calls, i+1)
+				assert.JSONEq(t, tc.ordinary, string(calls[i].Body), route)
+			}
+		})
+	}
+}
+
+// Today's behaviour, not a goal (midsommar-clean-6t0rn): a script reading
+// input.messages does not see the text in a content part whose type is not
+// "text", so the request passes. input.raw_input holds it.
+func TestScriptFilters_OtherPartTypesAreNotInMessages(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	for _, tc := range []struct{ name, format, part string }{
+		{"openai, unknown type", "openai", `{"type":"input_text","text":"SECRET"}`},
+		{"anthropic, unknown type", "anthropic", `{"type":"note","text":"SECRET"}`},
+		{"anthropic document", "anthropic", `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"SECRET"}}`},
+		{"anthropic search result", "anthropic", `{"type":"search_result","source":"s","title":"t","content":[{"type":"text","text":"SECRET"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hi"},` + tc.part + `]}]}`
+			run := func(f *models.Filter) (string, error) {
+				r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/x", strings.NewReader(body))
+				out, err := p.runRequestFilters(&models.LLM{Vendor: models.Vendor(tc.format), Filters: []*models.Filter{f}}, r, []byte(body), tc.format, "m")
+				return string(out), err
+			}
+			out, err := run(blockSecretInMessages())
+			require.NoError(t, err)
+			assert.Equal(t, body, out)
+			_, err = run(scriptFilter("raw", `
+text := import("text")
+output := {block: text.contains(input.raw_input, "SECRET"), message: "secret found"}`))
+			require.ErrorContains(t, err, "secret found")
+		})
+	}
+}
