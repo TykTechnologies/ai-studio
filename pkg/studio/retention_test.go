@@ -2,6 +2,8 @@ package studio
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,12 @@ func storeAll(t *testing.T, db *gorm.DB, at time.Time) {
 	require.NoError(t, db.Create(&models.LLMChatRecord{Model: m, TimeStamp: at, AppID: 1, LLMID: 1, Name: "m", Vendor: "v", Currency: "USD", TotalTokens: 5, Cost: 7}).Error)
 	require.NoError(t, db.Create(&models.ProxyLog{Model: m, TimeStamp: at, AppID: 1}).Error)
 	require.NoError(t, db.Create(&models.ComplianceEvent{Model: m, TimeStamp: at, AppID: 1}).Error)
+}
+
+// purging says whether a goroutine is in the retention's loop.
+func purging() bool {
+	stacks := make([]byte, 16<<20)
+	return strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), "services/retention.(*Service).Start.")
 }
 
 // before counts the rows of each table from before a time.
@@ -73,7 +81,9 @@ func TestStudioKeepsEverythingByDefault_Postgres(t *testing.T) {
 				return err == nil && outcome == models.RetentionInterrupted
 			}, 20*time.Second, 20*time.Millisecond, "no pass has run")
 			then(s)
+			require.True(t, purging(), "purging looks for the wrong function")
 			stopStudio(t, s)
+			assert.False(t, purging(), "Stop leaves the loop running")
 		}
 		count := func(model any) (n int64) {
 			t.Helper()
@@ -125,7 +135,9 @@ func TestStudioRetentionLooksBeforeItRecords_Postgres(t *testing.T) {
 			for analytics.GetHandler() == nil {
 				select {
 				case <-started:
-					return
+					if analytics.GetHandler() == nil { // New has failed
+						return
+					}
 				case <-time.After(time.Millisecond):
 				}
 			}

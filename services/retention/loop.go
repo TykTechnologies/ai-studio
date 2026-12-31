@@ -48,7 +48,7 @@ func (s *Service) Start(leader partition.Leader, trail func() audit.Service) (st
 	go func() {
 		defer close(done)
 		safe.Loop("retention", ctx.Done(), func() {
-			ticker := time.NewTicker(purgeInterval)
+			ticker := time.NewTicker(s.every)
 			defer ticker.Stop()
 			for {
 				s.runPass(ctx, leader.IsLeader, trail)
@@ -98,7 +98,7 @@ func (s *Service) runPass(ctx context.Context, leads func() bool, trail func() a
 		return
 	}
 	metrics.RecordRetentionFailure(ctx, wholePass)
-	logger.Errorf("Retention failed, next attempt in %s at the latest: %v", purgeInterval, err)
+	logger.Errorf("Retention failed, next attempt in %s at the latest: %v", s.every, err)
 }
 
 // auditRun adds a run to the audit trail, which records nothing in Community
@@ -145,7 +145,8 @@ func auditRun(ctx context.Context, trail func() audit.Service, run Run) {
 // A replica without a policy_format is older. That column has nothing to do with
 // the summaries. It only stands in for "reads sealed days", because no release has
 // one without the other; the version doesn't tell, as it is the host's own where
-// Studio is embedded. When the way sealed days are read changes, this has to
+// Studio is embedded. One from before v2.2.1 isn't in cluster_nodes, so it isn't
+// noticed at all. When the way sealed days are read changes, this has to
 // change too.
 func (s *Service) olderReplicas(ctx context.Context) error {
 	nodes, err := cluster.LiveNodes(s.db.WithContext(ctx))

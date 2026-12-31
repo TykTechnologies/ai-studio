@@ -45,7 +45,7 @@ type Run struct {
 // after it had removed something. The error is for the pass as a whole.
 // It is ErrClock, which is already logged, when the clock can't be trusted:
 // nothing is sealed or deleted then, but late records are still added. With
-// ErrOlderReplica, nothing is done at all.
+// ErrOlderReplica, nothing is sealed, moved or deleted.
 func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 	if !leads() {
 		return nil, nil
@@ -105,10 +105,12 @@ func (s *Service) interrupted(ctx context.Context) ([]Run, error) {
 	var runs []Run
 	for _, r := range open {
 		r.Outcome = models.RetentionInterrupted
-		if err := db.Model(&r).Select("outcome").Updates(&r).Error; err != nil {
-			return runs, err
+		// Not if a leader that has just lost the lease stored how it ended meanwhile.
+		closed := db.Model(&r).Where("outcome = ?", models.RetentionRunning).Select("outcome").Updates(&r)
+		if closed.Error != nil {
+			return runs, closed.Error
 		}
-		if r.RowsRemoved > 0 {
+		if closed.RowsAffected > 0 && r.RowsRemoved > 0 {
 			runs = append(runs, Run{RetentionRun: r})
 		}
 	}

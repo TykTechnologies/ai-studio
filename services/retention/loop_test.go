@@ -125,6 +125,55 @@ func TestPurge_TwoReplicas_Postgres(t *testing.T) {
 	assert.EqualValues(t, 2*(deleteBatch+5+3), removed)
 }
 
+// alone always leads.
+type alone struct{}
+
+func (alone) IsLeader() bool                   { return true }
+func (alone) OnLeading(func()) (remove func()) { return func() {} }
+
+// A replica that goes on leading purges again and again.
+func TestPurge_Again_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		assert.Equal(t, 10*time.Minute, s.every)
+		s.every = 100 * time.Millisecond
+		keep(db, logs, ptr(40))
+		defer s.Start(alone{}, (&auditTrail{}).service)()
+		for range 3 {
+			storeEvent(t, db, logs, ago(50), ago(50))
+			require.Eventually(t, func() bool {
+				var n int64
+				return db.Model(&models.ProxyLog{}).Count(&n).Error == nil && n == 0
+			}, 10*time.Second, 20*time.Millisecond)
+		}
+	})
+}
+
+// stop cuts off the pass that runs, and returns when it has ended: its run is
+// stored and audited, and nothing more is deleted.
+func TestPurge_StopsMidPass_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		keep(db, logs, ptr(40))
+		require.NoError(t, db.CreateInBatches(ptr(slices.Repeat([]models.ProxyLog{{Model: gorm.Model{CreatedAt: ago(50)}, TimeStamp: ago(50)}}, 3*deleteBatch)), 200).Error)
+		pausing := make(chan struct{}, 10)
+		s.wait = func(ctx context.Context, _ time.Duration) error {
+			pausing <- struct{}{}
+			return sleep(ctx, 3*time.Second)
+		}
+		trail := &auditTrail{}
+		stop := s.Start(alone{}, trail.service)
+		<-pausing
+		began := time.Now()
+		stop()
+		assert.Less(t, time.Since(began), 2*time.Second)
+		assert.Equal(t, []result{{logs, models.RetentionBatch, deleteBatch, models.RetentionStopped}}, storedRuns(t, db))
+		assert.Len(t, trail.routes(), 1)
+		time.Sleep(4 * time.Second)
+		assert.EqualValues(t, 2*deleteBatch, count(t, db, &models.ProxyLog{}))
+	})
+}
+
 // node registers a replica, seen that long ago.
 func node(t *testing.T, db *gorm.DB, id string, format *int, seen time.Duration) {
 	t.Helper()
@@ -183,6 +232,7 @@ func TestPurge_OlderReplica_Postgres(t *testing.T) {
 
 		// One that starts during a pass stops it.
 		old(t, db, ago(45), 3*deleteBatch)
+		old(t, db, ago(60), 1) // late: it isn't moved either
 		wait := s.wait
 		s.wait = func(ctx context.Context, d time.Duration) error {
 			if d < time.Second {
@@ -192,9 +242,81 @@ func TestPurge_OlderReplica_Postgres(t *testing.T) {
 			return wait(ctx, d)
 		}
 		runs := purge(t, s)
-		assert.Equal(t, []result{{chats, models.RetentionBatch, deleteBatch, models.RetentionStopped}}, results(runs))
+		assert.Equal(t, result{chats, models.RetentionBatch, deleteBatch, models.RetentionStopped}, results(runs)[0])
 		assert.EqualValues(t, 2*deleteBatch, left(t, db, ago(45)))
+		assert.EqualValues(t, 1, left(t, db, ago(60)))
+
+		// So does a search that fails during a pass.
+		require.NoError(t, db.Delete(&models.ClusterNode{NodeID: "old-3"}).Error)
+		failing := false
+		require.NoError(t, db.Callback().Query().Before("*").Register("test:nodes", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Model.(*models.ClusterNode); ok && failing {
+				_ = tx.AddError(broken)
+			}
+		}))
+		s.wait = func(ctx context.Context, d time.Duration) error {
+			failing = true
+			c.uptime += askReplicas
+			return wait(ctx, d)
+		}
+		runs = purge(t, s)
+		assert.Equal(t, result{chats, models.RetentionBatch, deleteBatch, models.RetentionStopped}, results(runs)[0])
+		assert.EqualValues(t, deleteBatch, left(t, db, ago(45)))
+		assert.EqualValues(t, 1, left(t, db, ago(60)))
+
+		// Without all that, it is moved.
+		require.NoError(t, db.Callback().Query().Remove("test:nodes"))
+		s.wait = wait
+		purge(t, s)
+		assert.Zero(t, left(t, db, ago(60)))
 	})
+}
+
+// A leader that has just lost the lease stores how its run ended, between the two
+// statements that would close it.
+func TestPurge_EndedMeanwhile_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		keep(db, chats, nil)
+		run := models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, RowsRemoved: 5, Outcome: models.RetentionRunning}
+		require.NoError(t, db.Create(&run).Error)
+		pool, err := db.DB()
+		require.NoError(t, err)
+		ended := 0
+		require.NoError(t, db.Callback().Query().After("*").Register("test:ended", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*[]models.RetentionRun); ok && ended == 0 {
+				ended++
+				_, err := pool.Exec(fmt.Sprintf("UPDATE retention_runs SET outcome = '%s' WHERE id = %d", models.RetentionStopped, run.ID))
+				assert.NoError(t, err)
+			}
+		}))
+		assert.Empty(t, purge(t, s))
+		require.Equal(t, 1, ended)
+		assert.Equal(t, []result{{logs, models.RetentionBatch, 5, models.RetentionStopped}}, storedRuns(t, db))
+	})
+}
+
+// The run of a crash is closed by then, so it is returned also when nothing may be
+// deleted: it would never get its audit record.
+func TestPurge_InterruptedThenHeld(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, c := purger(t, db, nil)
+	crashed := func() {
+		require.NoError(t, db.Create(&models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, RowsRemoved: 5, Outcome: models.RetentionRunning}).Error)
+	}
+	want := []result{{logs, models.RetentionBatch, 5, models.RetentionInterrupted}}
+	crashed()
+	node(t, db, "old", nil, 0)
+	runs, err := s.Purge(context.Background(), always)
+	require.ErrorIs(t, err, ErrOlderReplica)
+	assert.Equal(t, want, results(runs))
+
+	crashed()
+	require.NoError(t, db.Delete(&models.ClusterNode{NodeID: "old"}).Error)
+	c.ahead += time.Hour
+	runs, err = s.Purge(context.Background(), always)
+	require.ErrorIs(t, err, ErrClock)
+	assert.Equal(t, want, results(runs))
 }
 
 // With everything kept, older replicas don't matter, and nothing is logged.
@@ -358,6 +480,12 @@ func TestPurge_Metrics(t *testing.T) {
 	pass()
 	assert.Empty(t, metric(fmt.Sprintf(failures, wholePass)), "waiting for an upgrade is no failure")
 	require.NoError(t, db.Delete(&models.ClusterNode{NodeID: "old"}).Error)
+
+	// Nor is it one that Studio stops.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.runPass(ctx, always, func() audit.Service { return nil })
+	assert.Empty(t, metric(fmt.Sprintf(failures, wholePass)))
 
 	// A hold because of the clock counts when it starts or has another reason.
 	held := func(want string, why string) {

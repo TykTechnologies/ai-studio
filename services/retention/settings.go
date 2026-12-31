@@ -40,13 +40,14 @@ type Service struct {
 	// lateAfter is how long after a seal AddLate moves nothing: reportTime,
 	// except in tests.
 	lateAfter time.Duration
+	every     time.Duration // purgeInterval, except in tests
 }
 
 // New returns the service. conf says how long performance rollups are kept. Create
 // the one that purges before this process stores any chat record, proxy log or
 // compliance event (lookForNewest).
 func New(db *gorm.DB, conf config.PerformanceConfig) *Service {
-	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock()), lateAfter: reportTime}
+	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock()), lateAfter: reportTime, every: purgeInterval}
 	s.now = func() time.Time { return s.clock().wall }
 	return s
 }
