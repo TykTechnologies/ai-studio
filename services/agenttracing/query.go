@@ -67,8 +67,8 @@ type SessionQuery struct {
 	Status     string // active | closed | error
 	Source     string // declared | inferred
 	// OnBehalfOf and ActingAgent are who the calls were for and the agent that
-	// made them: the first of each that the session saw. OnBehalfOf is personal
-	// data as well.
+	// made them, of the session's first call that has either. OnBehalfOf is
+	// personal data as well.
 	OnBehalfOf  string
 	ActingAgent string
 	// WeakLinks keeps sessions whose weakest link is weak.

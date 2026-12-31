@@ -144,7 +144,7 @@ type SessionQueryBody struct {
 // @Param user_id query int false "Studio user"
 // @Param session_id query string false "Exact session id"
 // @Param agent query string false "Agent name"
-// @Param acting_agent query string false "Agent that made the calls for a user, exactly as the session shows it: the first one it saw"
+// @Param acting_agent query string false "Agent that made the calls for a user, exactly as the session shows it (see the query endpoint)"
 // @Param model query string false "Model"
 // @Param tool query string false "Tool called"
 // @Param status query string false "active, closed or error"
@@ -179,7 +179,7 @@ func (a *API) listAgentSessions(c *gin.Context) {
 
 // queryAgentSessions godoc
 // @Summary Query agent sessions (Enterprise)
-// @Description The sessions list with every filter in the body, including end_user, external_id and on_behalf_of. on_behalf_of and acting_agent match exactly, and a session keeps the first of each that it sees: one whose later calls were for another user or by another agent is not found by those.
+// @Description The sessions list with every filter in the body, including end_user, external_id and on_behalf_of. on_behalf_of and acting_agent match exactly, and a session takes both together, from its first call that has either: one of them can stay empty, and later calls do not change them.
 // @Tags agent-tracing
 // @Accept json
 // @Produce json
