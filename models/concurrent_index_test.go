@@ -253,12 +253,9 @@ func TestProxyLogWindowIndex_IgnoresStatementTimeout(t *testing.T) {
 
 	// A one-connection pool whose sessions start with a 100 ms statement
 	// and lock timeout.
-	var schema string
-	require.NoError(t, db.Raw("SELECT current_schema()").Scan(&schema).Error)
-	u, err := url.Parse(pgtest.DSN(t))
+	u, err := url.Parse(pgtest.URL(t, db))
 	require.NoError(t, err)
 	q := u.Query()
-	q.Set("search_path", schema)
 	q.Set("statement_timeout", "100")
 	q.Set("lock_timeout", "100")
 	u.RawQuery = q.Encode()
