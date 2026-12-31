@@ -88,7 +88,7 @@ func TestAgentTraceAllocGate(t *testing.T) {
 				r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/v1/chat/completions", nil)
 				r.Header.Set("Traceparent", clientTraceparent)
 				r, rec := beginRequestCapture(r)
-				captureLLM(r, llm, app, http.StatusOK, nil, body, respBody, false)
+				captureLLM(r, llm, app, http.StatusOK, nil, body, respBody, "")
 				rec.Finish()
 			}
 			allocs := testing.AllocsPerRun(200, one)

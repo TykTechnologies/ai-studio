@@ -67,21 +67,27 @@ func setRequestID(ev *agenttrace.Event, id string) {
 // and cost are copied from the chat record the analytics just built, never
 // computed again. The bodies go to the content pipeline through CaptureRaw;
 // the capture sees them before the ProxyLog's truncation and DontLogBodies,
-// because what may be kept is the content pipeline's decision.
-func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, record *models.LLMChatRecord, reqBody, respBody []byte, streamed bool) {
+// because what may be kept is the content pipeline's decision. A streamed
+// response comes with the dialect it was relayed in, which names the request's
+// format too: r may be the upstream request, whose path does not tell it.
+// dialect is "" for a response that was not streamed.
+func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, record *models.LLMChatRecord, reqBody, respBody []byte, dialect streamDialect) {
 	rec := agenttrace.From(r.Context())
 	if rec == nil || llm == nil {
 		return
 	}
 	reqBody = captureRequestBody(r.Context(), reqBody)
 	fp := agenttrace.CurrentFingerprinter()
-	format := requestFilterFormatFor(r, llm)
+	format := string(dialect)
+	if dialect == "" {
+		format = requestFilterFormatFor(r, llm)
+	}
 	var x agenttrace.Extracts
 	var serverTools int
 	var streamModel string
-	if streamed {
+	if dialect != "" {
 		ct, _ := r.Context().Value(upstreamContentTypeKey{}).(string)
-		res := captureStreamedResponse(r, llm, ct, respBody, 0, fp)
+		res := captureStreamedResponse(ct, dialect, respBody, 0, fp)
 		x, serverTools, streamModel = res.Extracts, len(res.ServerToolCalls), res.Model
 	} else if resp, err := extract.ParseResponse(format, respBody, fp); err == nil {
 		resp.Apply(&x)

@@ -810,7 +810,7 @@ func (c *nativeCall) log() {
 	reqBody, respBody, status := c.reqBody, c.respBody, c.status
 	c.p.goAnalyzeFor(r, func() {
 		analytics.RecordExchange(ctx, l, nil)
-		captureLLM(r, llm, app, status, nil, reqBody, respBody, false)
+		captureLLM(r, llm, app, status, nil, reqBody, respBody, "")
 	})
 }
 
