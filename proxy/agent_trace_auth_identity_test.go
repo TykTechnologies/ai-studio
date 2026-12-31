@@ -36,7 +36,7 @@ func TestAgentTraceAuthIdentity_EveryEventKind(t *testing.T) {
 		{"auth-time stamp (all a call refused before its capture has)", "/llm/rest/primary/v1/chat/completions", "",
 			func(_ *Proxy, r *http.Request) { captureApp(r.Context(), app) }},
 		{"llm_inference, direct", "/llm/rest/primary/v1/chat/completions", agenttrace.KindLLMInference,
-			func(_ *Proxy, r *http.Request) { captureLLM(r, llm, app, http.StatusOK, nil, chat, answer, "") }},
+			func(_ *Proxy, r *http.Request) { captureLLM(r, llm, app, http.StatusOK, nil, chat, answer, false, "") }},
 		{"llm_inference, Bedrock", "/llm/rest/primary/v1/chat/completions", agenttrace.KindLLMInference,
 			func(_ *Proxy, r *http.Request) {
 				captureBedrock(r, llm, app, "anthropic.claude", chat, nil, nil, newBedrockTrace(r, requestFilterFormatOpenAI))

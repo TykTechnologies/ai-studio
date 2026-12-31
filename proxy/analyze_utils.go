@@ -82,11 +82,11 @@ func analyzeAnswer(service services.ServiceInterface, llm *models.LLM, app *mode
 		// A call without usage to read (Anthropic count_tokens, an audio
 		// answer): log it, without a chat record or budget usage.
 		analytics.RecordExchange(ctx, l, nil)
-		captureLLM(r, llm, app, statusCode, nil, reqBody, body, "")
+		captureLLM(r, llm, app, statusCode, nil, reqBody, body, false, "")
 		return
 	}
 	record := analyzeExchange(service, llm, app, response, ctx, r, l, time.Now(), reqBody, body)
-	captureLLM(r, llm, app, statusCode, record, reqBody, body, "")
+	captureLLM(r, llm, app, statusCode, record, reqBody, body, false, "")
 }
 
 // billedWithoutTokens reports a path whose answer may have no token usage
@@ -150,11 +150,11 @@ func recordStreamExchange(service services.ServiceInterface, llm *models.LLM, ap
 		// A stream that carries no usage here (an OpenAI background
 		// response, accounted by the native reconciler): log it only.
 		analytics.RecordExchange(ctx, l, nil)
-		captureLLM(r, llm, app, statusCode, nil, reqBody, body, dialect)
+		captureLLM(r, llm, app, statusCode, nil, reqBody, body, true, dialect)
 		return
 	}
 	record := analyzeExchange(service, llm, app, response, ctx, r, l, timestamp, reqBody, body)
-	captureLLM(r, llm, app, statusCode, record, reqBody, body, dialect)
+	captureLLM(r, llm, app, statusCode, record, reqBody, body, true, dialect)
 }
 
 // analyzeExchange records a request's proxy log and chat record in one call

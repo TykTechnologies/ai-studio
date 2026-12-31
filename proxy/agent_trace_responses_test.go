@@ -1,13 +1,16 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,22 +75,32 @@ func TestStreamedResponsesUsageDialect(t *testing.T) {
 				resp, body := h.post("/llm/"+mode+"/primary/v1/"+path,
 					`{"model":"gpt-4o","stream":true,"background":true,"input":"hello there","messages":[{"role":"user","content":"hello there"}]}`)
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-				waitForLogs(t, h, 1)
-				tokens := func() (n int) {
-					var recs []models.LLMChatRecord
-					h.db.Where("app_id = ?", h.app.ID).Find(&recs)
-					for _, r := range recs {
-						n += r.PromptTokens + r.ResponseTokens
-					}
-					return n
+				records, logs := h.usage()
+				require.Len(t, logs, 1)
+				tokens := 0
+				for _, r := range records {
+					tokens += r.PromptTokens + r.ResponseTokens
 				}
 				if estimated {
-					require.Eventually(t, func() bool { return tokens() > 0 }, 5*time.Second, 20*time.Millisecond)
-					return
+					assert.Positive(t, tokens)
+				} else {
+					assert.Zero(t, tokens, "left to the reconciler")
 				}
-				time.Sleep(200 * time.Millisecond)
-				assert.Zero(t, tokens(), "left to the reconciler")
 			})
 		}
 	}
+}
+
+// A stream whose caller names no dialect is still read as a stream.
+func TestCaptureLLM_StreamWithoutDialect(t *testing.T) {
+	withCapture(t)
+	ctx, rec := agenttrace.Begin(context.Background())
+	r := httptest.NewRequest(http.MethodPost, "/llm/stream/primary/v1/responses", nil).WithContext(ctx)
+	captureLLM(r, &models.LLM{Vendor: models.OPENAI}, &models.App{ID: 1}, http.StatusOK, nil,
+		[]byte(`{"input":[{"type":"function_call_output","call_id":"call_0","output":"ok"}]}`),
+		[]byte("data: {\"type\":\"response.completed\",\"response\":"+responsesAnswer+"}\n\n"), true, "")
+	rec.Update(func(ev *agenttrace.Event) {
+		assert.Equal(t, "resp_1", ev.Extracts.ResponseID)
+		assert.Len(t, ev.Extracts.ToolResults, 1)
+	})
 }

@@ -70,8 +70,8 @@ func setRequestID(ev *agenttrace.Event, id string) {
 // because what may be kept is the content pipeline's decision. A streamed
 // response comes with the dialect it was relayed in, which names the request's
 // format too: r may be the upstream request, whose path does not tell it.
-// dialect is "" for a response that was not streamed.
-func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, record *models.LLMChatRecord, reqBody, respBody []byte, dialect streamDialect) {
+// Without a dialect the format is taken from r, which must then be the client's.
+func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, record *models.LLMChatRecord, reqBody, respBody []byte, streamed bool, dialect streamDialect) {
 	rec := agenttrace.From(r.Context())
 	if rec == nil || llm == nil {
 		return
@@ -79,15 +79,15 @@ func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, r
 	reqBody = captureRequestBody(r.Context(), reqBody)
 	fp := agenttrace.CurrentFingerprinter()
 	format := string(dialect)
-	if dialect == "" {
+	if format == "" {
 		format = requestFilterFormatFor(r, llm)
 	}
 	var x agenttrace.Extracts
 	var serverTools int
 	var streamModel string
-	if dialect != "" {
+	if streamed {
 		ct, _ := r.Context().Value(upstreamContentTypeKey{}).(string)
-		res := captureStreamedResponse(ct, dialect, respBody, 0, fp)
+		res := captureStreamedResponse(ct, streamDialect(format), respBody, 0, fp)
 		x, serverTools, streamModel = res.Extracts, len(res.ServerToolCalls), res.Model
 	} else if resp, err := extract.ParseResponse(format, respBody, fp); err == nil {
 		resp.Apply(&x)
