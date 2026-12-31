@@ -18,7 +18,7 @@ Each has its own period. Nothing else is deleted by it: chats and their messages
 
 ### What stays
 
-**Daily totals of chat records stay, without an end date.** Before AI Studio deletes the chat records of a day, it adds them up by user, App, model, project, team and more. Usage and cost reports read these totals, so they show the same figures as before.
+**Daily totals of chat records stay, without an end date.** Before AI Studio deletes the chat records of a day, it adds them up by user, App, model, project, team and more. Usage and cost reports read these totals, so they show the same figures as before. The Compliance overview is the exception (see below).
 
 > **Deleting chat records doesn't erase a user's data.** The daily totals keep the user ID, so a user's usage and cost per day stay and can still be linked to that user. Don't rely on a retention period to answer a request for erasure.
 
@@ -26,16 +26,17 @@ Each has its own period. Nothing else is deleted by it: chats and their messages
 
 | For deleted days | What happens |
 |---|---|
-| Usage and cost charts, team and project costs, budgets | Stay the same |
+| Usage and cost charts, team and project costs, budgets | Stay the same, except on the Compliance overview |
 | Log lists of an App or a model provider, log exports | The deleted logs are missing |
 | Project exports of single records | The deleted records are missing |
 | Coding sessions | Calls are missing, so a session's figures can be too low |
 | The chart of a single chat | The deleted records are missing |
-| Compliance overview, reports on guardrail blocks | Deleted events and logs are missing. The trends compare with the period before the one shown, so they need that one too |
+| Compliance overview | Deleted events and logs are missing. **Its spend and budget alerts are too low** when chat records were deleted, as it doesn't read the daily totals. Apps that were close to their budget can be missing. The budgets themselves are not affected. The trends compare with the period before the one shown, so they need that one too |
+| Reports on guardrail blocks | The deleted events are missing |
 | When an agent was last seen (looks back 90 days) | Only covers the days that are kept |
 | What-if runs of the [context ledger](./context-ledger.md) (up to 90 days) | Only cover the days that are kept |
 
-A page that reaches back to deleted records says so, for example "Chat records from before 2026-10-01 (UTC) were removed by retention." These pages do: the details of an App, a model provider and a chat, the coding sessions, and the Compliance overview. An empty list without this notice means that there was nothing.
+A page that reaches back to deleted records says so, for example "Chat records from before 2026-10-01 (UTC) were removed by retention." These pages do: the details of an App, a model provider and a chat, the coding sessions, and the Compliance overview.
 
 Some details:
 
@@ -129,16 +130,17 @@ A run ends in one of these ways:
 
 | `outcome` | Meaning |
 |---|---|
-| `done` | Everything that had expired is gone |
-| `stopped` | The time was up, or another replica took over. The next pass goes on |
-| `interrupted` | AI Studio stopped during the run. The number of deleted records is right |
+| `running` | It is still working |
+| `done` | It got through everything that had expired. Records [without a usable time](#messages-in-the-log) stay |
+| `stopped` | The time was up, AI Studio was shut down, another replica took over, or an older replica appeared. A later pass goes on |
+| `interrupted` | AI Studio crashed or lost the database during the run. The number of deleted records is right |
 | `failed` | See [When a run fails](#when-a-run-fails) |
 
 A pass that finds nothing to do leaves no run.
 
 In Enterprise Edition, each run that deleted something or failed is also in the [audit trail](./audit-trail.md), by the user "Retention". A failure that repeats is recorded once.
 
-**To be warned,** set an alert on `aistudio_retention_failures_total`. See [Retention metrics](./observability.md#retention-metrics).
+**To be warned,** set an alert on `aistudio_retention_failures_total`. See [Retention metrics](./observability.md#retention-metrics). It doesn't count a wait for an older replica, or passes that don't run at all. So check from time to time that `state` isn't `waiting` or `overdue`.
 
 ## When a run fails
 
@@ -175,8 +177,8 @@ These are not failures:
 
 | Message | Meaning |
 |---|---|
-| `… rows of llm_chat_records are never deleted, as they have no usable time_stamp or created_at` | These records have no time, or were stored later than the daily total that contains them. The usual reason is a server whose clock was wrong. Reports include them. Check that all servers are synchronized |
-| `it wasn't checked whether all expired chat records were deleted, as that took longer than 30s` | Only an extra check after the run was left out. It is made again the next day |
+| `… rows of llm_chat_records are never deleted, as they have no usable time_stamp or created_at` | Also for `proxy_logs` and `compliance_events`. These records have no time, or, for chat records, seem to have been stored after the daily total that contains them. The usual reason for that is a server whose clock was wrong, so check that all are synchronized. Usage reports include such chat records, but not those without a `time_stamp` |
+| `it wasn't checked whether all expired chat records were deleted, as that took longer than 30s` | Only an extra check after the run was left out. It is made again the next day, after a restart, or when the period changes |
 | `nothing is deleted, as the clock may be wrong` | See [The clock](#the-clock) |
 | `nothing is deleted, as older replicas would leave the removed days out of their reports` | See [Replicas and upgrades](#replicas-and-upgrades) |
 
@@ -210,6 +212,8 @@ Only the leader deletes. If it stops, another replica takes over and goes on.
 
 **There is no way back to 2.3 with the same database.** 2.3 doesn't start on a database that 2.4 has upgraded. To go back, you need the backup from before the upgrade.
 
+**Never start 2.2 or a 2.3 release candidate on that database.** They don't check it, so they do start.
+
 ## Disk space
 
 **Deleting records doesn't make the database smaller on disk.** The space is used again for new records, so the database stops growing after a while. In a test with 25 million chat records, the table and its indexes still took 30 GB after the clean-up.
@@ -242,7 +246,9 @@ While it deleted, a cost report over 7 days took about 20% longer.
 - **A backup keeps what was deleted.** If records must be gone after a certain time, your backups need to expire too.
 - **Restore the whole database, not single tables.** Records, daily totals and settings belong together. If you restore only `llm_chat_records`, AI Studio may stop deleting chat records until it is [repaired](#when-a-run-fails).
 - **Expired records from a backup are deleted again.** For proxy logs and compliance events, that can take until the next day or a restart of AI Studio.
-- **After you restore an old backup,** the newest record can be more than 7 days old. AI Studio then [waits for 24 hours](#the-clock) before it deletes anything. If you want to keep the restored records, use that time to remove or raise the period.
+- **If you want to keep the restored records,** remove or raise the period before AI Studio deletes them:
+    - **The newest record in the backup is less than 7 days old:** AI Studio can start to delete as soon as it runs. Change the period in the restored database before you start it.
+    - **It is older:** AI Studio [waits for 24 hours](#the-clock) first. Change the period during that time.
 
 ## See also
 
