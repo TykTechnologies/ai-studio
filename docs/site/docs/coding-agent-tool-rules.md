@@ -63,7 +63,7 @@ Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask
 | `shell:git push*` | `git push`, `git push origin main`, `sudo git push` | `git status` |
 | `shell:git push *` | `git push origin main` | `git push` alone, because of the space |
 | `shell:git push *--force*` | `cd app && git push origin main --force` | `git push origin main` |
-| `read:**/.env` | The agent's file tool reading `.env` in any folder | `cat .env` in a shell |
+| `read:**/.env` | The agent's file tool reading `.env` in any folder | `cat .env` in a shell. Codex [reads files that way](./coding-agent-tool-rules-machines.md#codex), so there the rule covers hardly anything |
 | `mcp:jira/delete_*` | The tool `delete_issue` of the server `jira` | The same tool of another server |
 
 - **A deny or ask rule applies if any part of a command line matches.** Commands joined with `&&`, `;` or a pipe are looked at one by one.
@@ -135,7 +135,7 @@ Some decisions also appear on the [Compliance](./compliance-events.md) page:
 | `tool_rule.would_deny` | A log-only rule would have denied a call |
 | `tool_rule.gap` | A problem on the machine, for example nobody has signed in with `tyk-ai`, its rules have expired, or the check failed. With missing rules, the calls are still checked against the starting rules on the machine. Calls that can't be checked by their nature are only in the decision log |
 | `tool_rule.upload_limited` | A user's machines sent more decisions than AI Studio accepts, and have to send them again later. At most once a day for each user |
-| `tool_rule.decisions_lost` | A machine had no more room and dropped decisions. The number comes from the machine. At most one event a day for each user and agent |
+| `tool_rule.decisions_lost` | A machine had no more room and dropped decisions. The number comes from the machine. At most one event a day for each user, agent, App and project |
 
 **These numbers are lower than the number of calls.** If the same rule has the same outcome several times within 10 minutes, for one user with one agent, App and project, that is usually one event with a count. A new version of the policy starts a new event. A user gets at most 50 such events in that time. The rest are only counted, without the rule. The decision log has every call.
 

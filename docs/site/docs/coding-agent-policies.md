@@ -354,7 +354,7 @@ This is also so if all settings are on the machine. AI Studio doesn't remove tho
 **1. With the policy's rules still on the machine,** if you have the fallback pack. 2.3 has no **Policy status** and no decision log, so AI Studio shows nothing about them, and it takes no decisions from the machines:
 
 1. Install it over the files that are there. Users don't have to sign out of the agent.
-2. If the policy has [tool rules](./coding-agent-tool-rules.md), each user who signed in with `tyk-ai` runs `tyk-ai logout` for the agent. If it says that the sign-in was not revoked in AI Studio, ignore that. From then on, the tool rules of the fallback pack apply, and they don't expire. **Without this step, most tool rules stop applying after up to 7 days:** the rules that `tyk-ai` fetched run out, 2.3 can't renew them, and only rules with **Block when a check fails** stay in force.
+2. If the policy has [tool rules](./coding-agent-tool-rules.md), each user who signed in with `tyk-ai` runs `tyk-ai logout` for the agent. If it says that the sign-in was not revoked in AI Studio, ignore that. From then on, the tool rules of the fallback pack apply, and they don't expire. Each session then starts with a message to run `tyk-ai login`. Users can ignore it, because that doesn't work with 2.3. **Without this step, most tool rules stop applying after up to 7 days:** the rules that `tyk-ai` fetched run out, 2.3 can't renew them, and only rules with **Block when a check fails** stay in force.
 3. Each user sets a variable to the key of their App: `ANTHROPIC_AUTH_TOKEN` for Claude Code, `TYK_API_KEY` for Codex and OpenCode.
 
 [No policy can lock the gateway's address or the credential on OpenCode](#opencode), so this pack can't either.

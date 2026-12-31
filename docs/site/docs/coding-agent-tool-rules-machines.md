@@ -21,7 +21,7 @@ The [setup in the Portal](./coding-agent-setup.md) doesn't install the hook. Dev
 
 1. **Install `tyk-ai` as an administrator,** from the version of AI Studio that you run or a later one, at the [path for the system](./tyk-ai-install.md#install). Only administrators may be able to change it and its folder.
 2. **Make the files.** On the policy's **Versions** tab, select **Files for managed machines** for the agent and the platform. Do this for each agent.
-3. **Run the install script** on each machine, as root or an administrator. On macOS, and for Claude Code on Windows, it installs only the starting rules.
+3. **Run the install script** on each machine, as root or an administrator. It installs the starting rules. The settings are included on Linux, and for Codex on Windows.
 4. **Apply the settings,** where the script doesn't do that: the configuration profile on macOS, and for Claude Code on Windows the `.reg` file or the Group Policy. The `README.txt` in the files has the exact steps.
 5. **Have each developer sign in,** once per machine and agent:
 
@@ -63,7 +63,7 @@ To remove the hook, remove the profile, registry value or policy with the settin
 | The machine | Rules that apply |
 |---|---|
 | Nobody has signed in with `tyk-ai` yet, or the user ran `tyk-ai logout` | All starting rules, however old they are |
-| Signed in | Those of the policy that applies to the user |
+| Signed in | Those of the policy that applies to the user. If none applies, there are no rules, and the starting rules don't apply either |
 | Signed in, but AI Studio can't be reached | The last ones it fetched, for up to 7 days |
 | No valid copy: it has expired, or was changed | Only the starting rules with **Block when a check fails** |
 | The copy is older than the starting rules | The starting rules, until it has fetched new ones |
@@ -79,7 +79,7 @@ If the policy has tool rules, the hook also checks its lists of MCP servers. In 
 
 - **An allow rule in Claude Code** lets the call run without a question. We could not confirm whether Codex then still asks.
 - **An ask rule in Claude Code** makes it ask, as it does for its own rules.
-- **A denied call** shows the rule's reason and its ID.
+- **A denied call** shows the rule's reason and its ID. If it was blocked because it couldn't be checked, it shows only a general reason.
 - **An ask rule in Codex denies the call.** A Codex hook can't ask the user. Say in the rule's reason what to do instead.
 - **Without a sign-in,** the start of each session shows a message with the login command.
 
@@ -135,6 +135,7 @@ The rules still count as far as they could be checked: a call that is not fully 
 
 When a policy locks the Codex sandbox, the agent can't change most of the shell start-up files that Codex loads before our checks. With bash, some of these files stay unprotected if Codex may write to the developer's whole home folder, so let Codex work in project folders only. Our installer also stops a developer's own zsh settings from skipping the checks. These protections don't stop a developer who deliberately sets out to avoid the checks, for example by changing their login shell. If a policy has tool rules for Codex but doesn't lock the sandbox, Studio warns you before you publish.
 
+- **`read:` rules cover hardly anything in Codex.** It reads files with shell commands, so of its tools only the one that opens images is checked by them. To protect files, deny reading them in the policy's [`permissions`](./coding-agent-policies.md#what-each-agent-enforces), and add `shell:` rules.
 - **Lock the section `tool_rules` too,** so that only hooks of an administrator run.
 - **Developers have no interactive terminal sessions in Codex** while the policy has tool rules.
 - **On Linux, Codex doesn't start** if a start-up file of the shell, such as `~/.profile`, is a link and the home folder is in its workspace.
