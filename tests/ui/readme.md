@@ -78,6 +78,8 @@ TEST_BASE_URL=http://localhost:8080 TEST_PROXY_URL=http://localhost:9090 \
 
 Without `TEST_PROXY_URL` (the embedded gateway, `PROXY_PORT`), the live capture case is skipped. It waits out the assembler's 30-second settle window. When Studio runs in a container, set `TEST_MOCK_UPSTREAM_HOST=host.docker.internal` so it can reach the test's mock LLM upstream (CI does).
 
+`tests/coding-session-trace-links.spec.ts` also needs `TEST_PROXY_URL`. With `TEST_EDGE_URL`, the address of a Microgateway connected to the same Studio and running with `AGENT_TRACING_ENABLED=true`, it sends its calls through that as well. CI has no Microgateway, so there it only tests the embedded gateway.
+
 `tests/agent-tracing-ce.spec.ts` checks that the Community Edition hides the feature. Run it against a CE build with `TEST_EDITION=ce`; global setup then accepts the CE backend, and the Enterprise specs skip.
 
 ## Framework Structure
