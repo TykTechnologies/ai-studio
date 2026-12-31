@@ -256,6 +256,9 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 					if c := contentOf(l.Path); c != "" || strings.HasSuffix(l.Path, "/refusal") || inToolOrThinking(doc, l.Path, hidden) {
 						continue
 					}
+					if strings.Contains(l.Path, "/guardContent/") && !strings.HasSuffix(l.Path, "/guardContent/text/text") {
+						continue // Converse: a qualifier, or an image's format and data
+					}
 					extra[u.Message] = append(extra[u.Message], scriptMessage{role: roleOfUnit(u.Role), text: l.Text, leaves: []segments.Segment{l}})
 				}
 			}
