@@ -121,8 +121,9 @@ type chatContent struct {
 	role llms.ChatMessageType
 }
 
-// inputText are the strings of a request with an input that is a text or texts.
-var inputText = regexp.MustCompile(`^/(instructions|system_instruction|input(/\d+)?)$`)
+// inputText are the strings of a request with an input that is a text or
+// texts. Ollama's /api/generate ignores an input, and reads its prompt.
+var inputText = regexp.MustCompile(`^/(instructions|system_instruction|system|suffix|(input|prompt)(/\d+)?)$`)
 
 // readPrompt reads a prompt, or a body of a shape nobody knows: every string
 // but the settings'. Beside an input there are tool definitions and ids too.
@@ -415,16 +416,59 @@ func promptFields(format, shape string, doc *segments.Doc) map[string]json.RawMe
 		case "format": // Ollama's: "json", or a schema
 			return !isObject
 		case "parameters": // Hugging Face's: numbers, or labels
+			if !isObject && v != nil {
+				return false
+			}
 			for _, e := range object {
 				switch e.(type) {
 				case string, []any, map[string]any:
 					return false
 				}
 			}
+		case "response_format": // a type, or what the answer must match
+			for k, e := range object {
+				if k != "type" && e != nil {
+					return false
+				}
+			}
+		case "context_management":
+			return knownContextManagement(v)
 		}
 		return !hasSchema(v)
 	})
 	return fields
+}
+
+// contextManagementValue are the texts of an Anthropic context_management that
+// are no text for the model.
+var contextManagementValue = regexp.MustCompile(`^((clear_thinking|clear_tool_uses|compact)_\d{8}|input_tokens|tool_uses|thinking_turns|all)$`)
+
+// knownContextManagement reports that v, an Anthropic context_management or a
+// part of one, holds only the fields and values known here. A compaction's
+// instructions are a prompt.
+func knownContextManagement(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return contextManagementValue.MatchString(v)
+	case []any:
+		return !slices.ContainsFunc(v, func(e any) bool { return !knownContextManagement(e) })
+	case map[string]any:
+		for k, e := range v {
+			switch k {
+			case "edits", "type", "trigger", "keep", "value", "clear_at_least", "clear_tool_inputs", "pause_after_compaction":
+				if !knownContextManagement(e) {
+					return false
+				}
+			case "instructions":
+				if e != nil && e != "" {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // hasSchema reports a member of v, at any depth, that is a schema by its name,
@@ -503,6 +547,9 @@ func readsWhole(format, shape string, doc *segments.Doc, read func(path string) 
 	}
 	names := slices.SortedFunc(maps.Keys(fields), func(a, b string) int { return len(fields[a]) - len(fields[b]) })
 	for _, name := range names { // the messages, which take the longest, last
+		if isSetting(format, shape, name) {
+			return false // one that holds text for the model
+		}
 		var v any
 		if json.Unmarshal(fields[name], &v) != nil {
 			return false
