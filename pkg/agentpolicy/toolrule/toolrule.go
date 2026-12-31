@@ -137,7 +137,7 @@ type Decision struct {
 	Outcome Outcome
 	// RuleID and Reason are those of the rule that decided.
 	RuleID, Reason string
-	// WouldBe is what the log-only rules alone say, nil for nothing. Its Gap
+	// WouldBe is what the log-only rules alone say, nil for nothing and next to a deny. Its Gap
 	// is never in the Gap below, and it can be all that it has.
 	WouldBe *Decision
 	// Gap is why the decision may be incomplete, "" for no reason: WorkLimit,
@@ -379,6 +379,9 @@ func (s *Set) Evaluate(c Call) Decision {
 		return Decision{}
 	}
 	d := decide(s.enforced, c.Kind, v, &left)
+	if d.Outcome == Deny {
+		return d // now, since the time for a decision is short
+	}
 	if would := decide(s.logged, c.Kind, v, &left); would != (Decision{}) {
 		d.WouldBe = &would
 	}

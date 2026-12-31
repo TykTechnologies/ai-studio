@@ -182,8 +182,11 @@ func (p *progress) check(o Options) Result {
 		return fail(err)
 	}
 	p.set(func() { p.rules, p.loaded = r, true })
-	// Only now: a path can take until the deadline, and then these rules count.
-	e.follow(o.machine)
+	// Only now, and only if no rule denies the path as written: to look up where it leads
+	// can take until the deadline.
+	if !slices.ContainsFunc(e.Calls, func(c toolrule.Call) bool { return c.Path != "" && o.evaluate(r.set, c).Outcome == toolrule.Deny }) {
+		e.follow(o.machine)
+	}
 	if e.Kind == permission.Shell && o.machine.os != "windows" {
 		for i := range e.Calls {
 			if e.Calls[i].Shell == "" && !o.powerShell() {

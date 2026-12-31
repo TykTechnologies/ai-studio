@@ -570,6 +570,10 @@ func TestDeadline_Files(t *testing.T) {
 
 	hang(func(o *Options) { o.machine.resolve = func(string) string { <-stop; return "" } })
 	r = w.check(event)
+	assert.Equal(t, toolrule.Deny, r.Outcome, "a rule for the path as written needs no look at the files")
+	assert.Equal(t, []string{"r", GapMissing}, []string{r.Decision.RuleID, r.Decision.Gap}, "only the rules of the seed are there")
+	w.seed(deny("r", "read:**/other"))
+	r = w.check(event)
 	assert.Empty(t, r.Outcome)
 	assert.Equal(t, []string{"read", GapDeadline}, []string{r.Decision.ToolKind, r.Decision.Gap}, "the kind of the call is known")
 

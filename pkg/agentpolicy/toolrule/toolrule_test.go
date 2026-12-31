@@ -64,7 +64,7 @@ func TestEvaluate_Precedence(t *testing.T) {
 		"log only": {[]string{"log " + deny}, shell("git push --force"),
 			Decision{WouldBe: &Decision{Outcome: Deny, RuleID: "0"}}},
 		"log only does not weaken": {[]string{"log " + allow, deny}, shell("git push --force"),
-			Decision{Outcome: Deny, RuleID: "1", WouldBe: &Decision{Outcome: Allow, RuleID: "0"}}},
+			Decision{Outcome: Deny, RuleID: "1"}},
 		"log only does not block": {[]string{allow, "log " + deny}, shell("git push --force"),
 			Decision{Outcome: Allow, RuleID: "0", WouldBe: &Decision{Outcome: Deny, RuleID: "1"}}},
 	} {
@@ -591,8 +591,8 @@ func TestEvaluate_LogOnlyGap(t *testing.T) {
 		enforced, log string
 		want          Decision
 	}{
-		{"read:**/a", "read:**/a", Decision{Outcome: Deny, RuleID: "rule", WouldBe: &logged}},
-		{"read:**/a", "read:/x/**", Decision{Outcome: Deny, RuleID: "rule", WouldBe: &gap}},
+		{"read:**/a", "read:**/a", Decision{Outcome: Deny, RuleID: "rule"}},
+		{"read:**/a", "read:/x/**", Decision{Outcome: Deny, RuleID: "rule"}},
 		{"read:/x/**", "read:**/a", Decision{Gap: NotEvaluable, WouldBe: &logged}},
 		{"read:/x/**", "read:/x/**", Decision{Gap: NotEvaluable, WouldBe: &gap}},
 		{"", "read:/x/**", Decision{WouldBe: &gap}},
