@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
@@ -38,6 +39,20 @@ type openAIInputSlot struct {
 	set  func(string)
 }
 
+// checkLetterCase refuses an object that spells one of keys in another letter
+// case: a server that reads any spelling would read text no filter saw (see
+// refusedKey).
+func checkLetterCase(obj map[string]any, keys ...string) error {
+	for k := range obj {
+		for _, key := range keys {
+			if k != key && strings.EqualFold(k, key) {
+				return errLetterCase
+			}
+		}
+	}
+	return nil
+}
+
 // openAIInputSlots decodes body and lists its prompt texts.
 func openAIInputSlots(body []byte) (map[string]any, []openAIInputSlot, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -45,6 +60,9 @@ func openAIInputSlots(body []byte) (map[string]any, []openAIInputSlot, error) {
 	var obj map[string]any
 	if err := dec.Decode(&obj); err != nil || obj == nil {
 		return nil, nil, errors.New("not a JSON object")
+	}
+	if err := checkLetterCase(obj, openAIInputFields...); err != nil {
+		return nil, nil, err
 	}
 	var slots []openAIInputSlot
 	for _, field := range openAIInputFields {
@@ -60,6 +78,9 @@ func openAIInputSlots(body []byte) (map[string]any, []openAIInputSlot, error) {
 				case map[string]any:
 					// A moderation's multimodal input: text parts are read,
 					// image parts are not text.
+					if err := checkLetterCase(e, "type", "text"); err != nil {
+						return nil, nil, fmt.Errorf("%s[%d]: %w", field, i, err)
+					}
 					switch e["type"] {
 					case "text":
 						t, ok := e["text"].(string)

@@ -2,6 +2,7 @@ package segments
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -57,6 +58,26 @@ func (d *Doc) Raw(ptr string) []byte {
 	return d.body[n.start:n.end]
 }
 
+// PathBytes is the total length of the JSON Pointers of all the body's values,
+// lists and objects included: what a reader that builds each value's path
+// while it walks the body writes.
+func (d *Doc) PathBytes() int { return d.root.pathBytes(0) }
+
+func (n *node) pathBytes(path int) (sum int) {
+	sum = path
+	switch n.kind {
+	case nodeObject:
+		for i, k := range n.keys {
+			sum += n.vals[i].pathBytes(path + 1 + len(k))
+		}
+	case nodeArray:
+		for i, v := range n.vals {
+			sum += v.pathBytes(path + 1 + len(strconv.Itoa(i)))
+		}
+	}
+	return sum
+}
+
 // Units is ExtractUnitsWith on the Doc's body.
 func (d *Doc) Units(opts Options) ([]Unit, error) {
 	x, err := extractTree(d.format, d.body, d.root, opts)
@@ -64,6 +85,16 @@ func (d *Doc) Units(opts Options) ([]Unit, error) {
 		return nil, err
 	}
 	return x.result(), nil
+}
+
+// Generic is Generic on the Doc's body, whatever its format, with opts.
+// LeavesOnly is the one option that applies.
+func (d *Doc) Generic(opts Options) []Unit {
+	x := newExtraction(d.body)
+	x.opts = opts
+	x.generic(d.root)
+	x.finish()
+	return x.result()
 }
 
 // NativeContextManagement is NativeContextManagement on the Doc's body.

@@ -248,3 +248,14 @@ func TestDecisionExtractors_FreeFormKeysMayUseAnyLetterCase(t *testing.T) {
 	_, texts = messageTexts(msgs)
 	assert.Equal(t, []string{"?", "hi\n\nthere"}, texts)
 }
+
+// Text a filter adds where the request has no state or instructions is
+// written there.
+func TestSystemOneReconstructor_MissingMembers(t *testing.T) {
+	msgs := []map[string]interface{}{{"role": "system", "content": "i"}, {"role": "user", "content": "s"}}
+	out, err := (&SystemOneMessageReconstructor{}).Reconstruct(msgs, []byte(`{"model":"m","questions":{"q":{"type":"noul"}}}`))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"model":"m","state":"s","questions":{"q":{"type":"noul","instructions":"i"}}}`, string(out))
+	_, err = (&SystemOneMessageReconstructor{}).Reconstruct(msgs, []byte(`{"model":"m","questions":{"q":null}}`))
+	assert.Error(t, err)
+}

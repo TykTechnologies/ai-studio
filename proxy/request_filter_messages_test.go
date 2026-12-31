@@ -5,12 +5,14 @@ package proxy
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
@@ -89,7 +91,8 @@ func TestScriptFilters_OtherLetterCaseIsRefused(t *testing.T) {
 	assert.Empty(t, h.primaryVendor.calls())
 }
 
-// Requests without messages reach a script with an empty list and pass.
+// Requests without messages pass. A script gets no messages for them, apart
+// from the text of an embeddings request.
 func TestScriptFilters_NotChatPasses(t *testing.T) {
 	t.Parallel()
 	p := New(nil, nil, &Config{})
@@ -100,6 +103,9 @@ func TestScriptFilters_NotChatPasses(t *testing.T) {
 				scriptFilter("count", `output := {block: len(input.messages) != 0, message: "messages"}`),
 				redactSecretInMessages(),
 			}}
+			if strings.HasPrefix(tc.name, "embeddings") {
+				llm.Filters = llm.Filters[1:]
+			}
 			out, err := p.runRequestFilters(llm, r, []byte(tc.body), tc.format, "m")
 			require.NoError(t, err)
 			assert.Equal(t, tc.body, string(out))
@@ -202,10 +208,9 @@ func TestScriptFilters_DecisionOtherLetterCaseIsRefused(t *testing.T) {
 	}
 }
 
-// Today's behaviour, not a goal (midsommar-clean-6t0rn): a script reading
-// input.messages does not see the text in a content part whose type is not
-// "text", so the request passes. input.raw_input holds it.
-func TestScriptFilters_OtherPartTypesAreNotInMessages(t *testing.T) {
+// A script reading input.messages sees the text in a content part whose type
+// is not "text" (midsommar-clean-6t0rn), and can redact it.
+func TestScriptFilters_OtherPartTypesAreInMessages(t *testing.T) {
 	t.Parallel()
 	p := New(nil, nil, &Config{})
 	for _, tc := range []struct{ name, format, part string }{
@@ -221,13 +226,122 @@ func TestScriptFilters_OtherPartTypesAreNotInMessages(t *testing.T) {
 				out, err := p.runRequestFilters(&models.LLM{Vendor: models.Vendor(tc.format), Filters: []*models.Filter{f}}, r, []byte(body), tc.format, "m")
 				return string(out), err
 			}
-			out, err := run(blockSecretInMessages())
-			require.NoError(t, err)
-			assert.Equal(t, body, out)
-			_, err = run(scriptFilter("raw", `
-text := import("text")
-output := {block: text.contains(input.raw_input, "SECRET"), message: "secret found"}`))
+			_, err := run(blockSecretInMessages())
 			require.ErrorContains(t, err, "secret found")
+			out, err := run(redactSecretInMessages())
+			require.NoError(t, err)
+			assert.Equal(t, strings.ReplaceAll(body, "SECRET", "[REDACTED]"), out)
 		})
+	}
+}
+
+// Over HTTP, on routes where input.messages was empty: a script blocks, and
+// one that returns messages redacts the body in place.
+func TestScriptFilters_RoutesWithoutAnExtractor(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, path, body string
+		vendor           models.Vendor
+	}{
+		{"ollama generate", "/api/generate", `{"model":"m","prompt":"my SECRET","stream":false}`, models.OLLAMA},
+		{"google system_instruction", "/v1beta/models/g:generateContent", `{"system_instruction":{"parts":[{"text":"SECRET"}]},"contents":[{"parts":[{"text":"hi"}]}]}`, models.GOOGLEAI},
+		{"google openai path", "/v1beta/openai/chat/completions", `{"model":"g","messages":[{"role":"user","content":"SECRET"}]}`, models.GOOGLEAI},
+		{"converse", "/model/m/converse", `{"messages":[{"role":"user","content":[{"text":"SECRET"}]}]}`, models.BEDROCK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newFailoverHarness(t, serveStatus(http.StatusOK), serveStatus(500), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+			})
+			h.setFilters(blockSecretInMessages())
+			resp, out := h.post("/llm/call/primary"+tc.path, tc.body)
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+			assert.Contains(t, string(out), "secret found")
+			assert.Empty(t, h.primaryVendor.calls())
+			if tc.vendor == models.BEDROCK {
+				return // the harness has no AWS credentials to sign with
+			}
+			h.setFilters(redactSecretInMessages())
+			h.post("/llm/call/primary"+tc.path, tc.body)
+			calls := h.primaryVendor.calls()
+			require.Len(t, calls, 1)
+			assert.Equal(t, strings.ReplaceAll(tc.body, "SECRET", "[REDACTED]"), string(calls[0].Body))
+		})
+	}
+}
+
+// Guardrails keep their own reading of a decision request: a rewrite still
+// goes through the reconstructor, and choices are not among their messages.
+func TestScriptFilters_GuardrailsKeepTheirMessages(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	body := `{"model":"m","input":"mail SECRET-123","questions":[{"type":"choice","name":"q","instructions":"i","choices":[{"value":"SECRET-123"},{"value":"b"}]}]}`
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/v1/decisions", strings.NewReader(body))
+	out, err := p.runRequestFilters(&models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{
+		scriptFilter("same", `output := {block: false, messages: input.messages}`),
+		redactGuardrail(guardrails.ScopeAllMessages),
+	}}, r, []byte(body), requestFilterFormatOpenAIDecisions, "m")
+	require.NoError(t, err)
+	assert.Contains(t, string(out), `"value":"SECRET-123"`)
+	assert.NotContains(t, string(out), "mail SECRET-123")
+}
+
+// The shipped message-modifier example, which prefixes every system message,
+// changes a decision request's instructions and evidence only.
+func TestScriptFilters_MessageModifierOnDecisions(t *testing.T) {
+	t.Parallel()
+	script, err := os.ReadFile("../examples/filter-scripts/message-modifier.tengo")
+	require.NoError(t, err)
+	p := New(nil, nil, &Config{})
+	for _, tc := range []struct{ format, path, body, want string }{
+		{requestFilterFormatOpenAIDecisions, "/llm/rest/primary/v1/decisions",
+			`{"model":"m","input":"a@b","questions":[{"type":"choice","name":"q","instructions":"i","choices":[{"value":"yes","description":"d"}]},{"type":"score","name":"r","instructions":"j","levels":[{"label":"low"}]}]}`,
+			`{"model":"m","input":"a[AT]b","questions":[{"type":"choice","name":"q","instructions":"[SAFETY MODE ENABLED] i","choices":[{"value":"yes","description":"d"}]},{"type":"score","name":"r","instructions":"[SAFETY MODE ENABLED] j","levels":[{"label":"low"}]}]}`},
+		{requestFilterFormatSystemOne, "/llm/rest/primary/v1/systemone",
+			`{"model":"m","state":"a@b","questions":{"q":{"type":"choice","instructions":"i","criteria":{"yes":"d"}}}}`,
+			`{"model":"m","state":"a[AT]b","questions":{"q":{"type":"choice","instructions":"[SAFETY MODE ENABLED] i","criteria":{"yes":"d"}}}}`},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		out, err := p.runRequestFilters(&models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{scriptFilter("modifier", string(script))}}, r, []byte(tc.body), tc.format, "m")
+		require.NoError(t, err)
+		assert.JSONEq(t, tc.want, string(out))
+	}
+}
+
+// A script that returns messages and a payload: a payload that was used
+// because input.messages were empty is still used now that they are not, and
+// also when the messages change nothing.
+func TestScriptFilters_MessagesAndPayload(t *testing.T) {
+	t.Parallel()
+	p := New(nil, nil, &Config{})
+	redacted := `text.replace(input.raw_input, "SECRET", "[P]", -1)`
+	same := scriptFilter("same", `text := import("text")
+output := {block: false, messages: input.messages, payload: `+redacted+`}`)
+	changed := scriptFilter("changed", `text := import("text")
+msgs := []
+for m in input.messages { msgs = append(msgs, {role: m.role, content: text.replace(m.content, "SECRET", "[M]", -1)}) }
+output := {block: false, messages: msgs, payload: `+redacted+`}`)
+	noChange := scriptFilter("no change", `output := {block: false, messages: input.messages, payload: input.raw_input}`)
+	for _, tc := range []struct {
+		name, format, body string
+		changed            string // what a script that changes both gets
+	}{
+		{"converse", "bedrock", `{"messages":[{"role":"user","content":[{"text":"SECRET"}]},{"role":"assistant","content":[{"toolUse":{"toolUseId":"c","name":"f","input":{"a":"SECRET"}}}]}]}`, "[P]"},
+		{"huggingface", "huggingface", `{"inputs":"SECRET"}`, "[P]"},
+		{"ollama generate", "ollama", `{"prompt":"SECRET"}`, "[P]"},
+		{"openai", "openai", `{"messages":[{"role":"user","content":"SECRET"}]}`, "[M]"},
+		{"anthropic", "anthropic", `{"messages":[{"role":"user","content":"SECRET"}]}`, "[M]"},
+		{"google", "google_ai", `{"contents":[{"role":"user","parts":[{"text":"SECRET"}]}]}`, "[M]"},
+		{"responses", requestFilterFormatOpenAIResponses, `{"input":"SECRET"}`, "[M]"},
+	} {
+		run := func(f *models.Filter) string {
+			r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/x", strings.NewReader(tc.body))
+			out, err := p.runRequestFilters(&models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{f}}, r, []byte(tc.body), tc.format, "m")
+			require.NoError(t, err, tc.name)
+			return string(out)
+		}
+		assert.JSONEq(t, strings.ReplaceAll(tc.body, "SECRET", "[P]"), run(same), tc.name)
+		assert.JSONEq(t, strings.ReplaceAll(tc.body, "SECRET", tc.changed), run(changed), tc.name)
+		assert.Equal(t, tc.body, run(noChange), tc.name)
 	}
 }
