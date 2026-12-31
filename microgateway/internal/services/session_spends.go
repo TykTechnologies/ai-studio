@@ -75,6 +75,10 @@ type sessionSpend struct {
 	// parent is the session that started this one, "" for none that is known.
 	// agentType is its own. Both are the first that it spent with.
 	parent, agentType string
+	// autonomy is how the agent said it runs with the session's latest request. It
+	// is not stored: after a restart, the caps for a class count again for a session
+	// above another once it sends a request itself.
+	autonomy string
 
 	spent    float64 // of the sessions below it too, and pending included
 	pending  float64 // not stored yet
@@ -117,8 +121,8 @@ func (s *SessionSpends) chain(of budget.Session) []sessionKey {
 }
 
 // Reached reports whether the session or one above it has spent a cap of its own.
-// Each counts with its own agent type; the project is that of their App. All of them
-// are in use then.
+// Each counts with its own agent type and autonomy class; the project is that of
+// their App. All of them are in use then.
 func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -135,7 +139,9 @@ func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
 		types := []string{e.agentType}
 		if i == 0 {
 			types = append(types, of.AgentType)
+			e.autonomy = of.Autonomy
 		}
+		of.Autonomy = e.autonomy
 		for _, of.AgentType = range types {
 			limit, ok := caps.lowest(of)
 			reached = reached || ok && e.spent >= limit
@@ -164,6 +170,7 @@ func (s *SessionSpends) Record(of budget.Session, amount float64) {
 		}
 		if i == 0 {
 			e.agentType = cmp.Or(e.agentType, models.DiscoveredAgentTypeID(of.AgentType))
+			e.autonomy = cmp.Or(e.autonomy, of.Autonomy)
 			if len(chain) > 1 {
 				e.parent = cmp.Or(e.parent, chain[1].id)
 			}
@@ -307,29 +314,38 @@ func (s *SessionSpends) cleanup(run func(func(tx *gorm.DB) error) error) error {
 // errSessionCap names neither the session nor the amount.
 var errSessionCap = errors.New("budget exceeded: session spend cap exceeded")
 
-// sessionCapKey is the project or agent type a cap is for.
-type sessionCapKey struct{ scope, id string }
+// sessionCapKey is the project or agent type a cap is for, and the autonomy class,
+// "" for every session.
+type sessionCapKey struct{ scope, id, class string }
 
 // sessionCaps are the caps by what they are for.
 type sessionCaps map[sessionCapKey]float64
 
-func newSessionCaps(list []budget.SessionCapData) sessionCaps {
-	caps := make(sessionCaps, len(list))
-	for _, c := range list {
-		caps[sessionCapKey{c.Scope, c.ScopeID}] = c.Amount
+func newSessionCaps(all, byClass []budget.SessionCapData) sessionCaps {
+	caps := make(sessionCaps, len(all)+len(byClass))
+	for _, c := range all {
+		caps[sessionCapKey{c.Scope, c.ScopeID, ""}] = c.Amount
+	}
+	for _, c := range byClass {
+		if c.AutonomyClass != "" { // never one for every session
+			caps[sessionCapKey{c.Scope, c.ScopeID, c.AutonomyClass}] = c.Amount
+		}
 	}
 	return caps
 }
 
-// lowest returns the lower one of the caps of a session's project and agent
-// type.
+// lowest returns the lowest one of the caps of a session's project and agent type,
+// for every session and for its autonomy class. The client names the class, so it only
+// ever adds caps to those for every session.
 func (c sessionCaps) lowest(of budget.Session) (amount float64, ok bool) {
 	if len(c) == 0 {
 		return 0, false
 	}
 	add := func(scope, id string) {
-		if v, has := c[sessionCapKey{scope, id}]; has && (!ok || v < amount) {
-			amount, ok = v, true
+		for _, class := range []string{"", of.Autonomy} {
+			if v, has := c[sessionCapKey{scope, id, class}]; has && (!ok || v < amount) {
+				amount, ok = v, true
+			}
 		}
 	}
 	if of.ProjectID != 0 {

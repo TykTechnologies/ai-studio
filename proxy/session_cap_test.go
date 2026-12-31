@@ -39,7 +39,7 @@ func (s *sessionCapStub) CheckSessionCap(_ context.Context, of budget.Session) e
 // The cap is checked for the request's session, user, project and agent type.
 func TestSessionCap_WhatItIsCheckedFor(t *testing.T) {
 	project := uint(7)
-	call := &agentident.Call{SessionID: "child", ParentSessionID: "parent"}
+	call := &agentident.Call{SessionID: "child", ParentSessionID: "parent", Autonomy: agentident.AutonomyAutonomous}
 	verified := &authidentity.Principal{ID: "u", Verification: authidentity.VerificationVerified}
 	for name, c := range map[string]struct {
 		app  *models.App
@@ -52,13 +52,13 @@ func TestSessionCap_WhatItIsCheckedFor(t *testing.T) {
 			app:  &models.App{ID: 3, ProjectID: &project},
 			id:   &authidentity.IdentityContext{UserID: 5, Subject: verified, SessionID: "child", AgentType: &authidentity.AgentType{ID: "opencode", Source: authidentity.AgentTypeDetected}},
 			call: call,
-			want: budget.Session{AppID: 3, UserID: 5, ID: "child", ParentID: "parent", ProjectID: 7, AgentType: "opencode"},
+			want: budget.Session{AppID: 3, UserID: 5, ID: "child", ParentID: "parent", ProjectID: 7, AgentType: "opencode", Autonomy: "autonomous"},
 		},
 		"another session id than the agent's": {
 			app:  &models.App{ID: 3},
 			id:   &authidentity.IdentityContext{UserID: 5, Subject: verified, SessionID: "own"},
 			call: call,
-			want: budget.Session{AppID: 3, UserID: 5, ID: "own"},
+			want: budget.Session{AppID: 3, UserID: 5, ID: "own", Autonomy: "autonomous"},
 		},
 		"an asserted user": {
 			app:  &models.App{ID: 3},

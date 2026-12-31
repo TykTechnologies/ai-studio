@@ -32,17 +32,22 @@ func edgeRefusals(src EdgeBudgetSource) (map[uint32]string, map[uint32]budget.Bl
 	return blocks, budgets, err
 }
 
-// sessionCaps returns every spend cap per coding session.
-func (s *BudgetSyncService) sessionCaps() ([]budget.SessionCapData, error) {
+// sessionCaps returns every spend cap per coding session: those for every session,
+// and those for a class of them.
+func (s *BudgetSyncService) sessionCaps() (caps, classCaps []budget.SessionCapData, err error) {
 	var rows []models.SessionCap
 	if err := s.db.Order("id").Find(&rows).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	caps := make([]budget.SessionCapData, len(rows))
-	for i, r := range rows {
-		caps[i] = budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount}
+	for _, r := range rows {
+		c := budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount, AutonomyClass: string(r.AutonomyClass)}
+		if c.AutonomyClass == "" {
+			caps = append(caps, c)
+		} else {
+			classCaps = append(classCaps, c)
+		}
 	}
-	return caps, nil
+	return caps, classCaps, nil
 }
 
 // SetIdentityAlerts has the leader hand every budget per signed-in user and

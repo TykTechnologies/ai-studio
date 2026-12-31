@@ -398,13 +398,14 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // records what it would have done. An Enterprise build also reports identity_budgets_v1: it
 // enforces budgets per signed-in user and per agent type,
 // log_only_budgets_v1: it only reports what a log-only budget would refuse, session_caps_v1:
-// it enforces spend caps per coding session, and
+// it enforces spend caps per coding session, session_class_caps_v1: also those for
+// autonomous sessions, and
 // context_ledger_v1: it sends the context ledger.
 func edgeCapabilities(cfg *config.Config) string {
 	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits,
 		models.EdgeCapabilityAgentIdentity, models.EdgeCapabilityExpectedAgentTypes, models.EdgeCapabilityLogOnlyFilters}
 	if services.IdentityBudgetsEnforced {
-		caps = append(caps, models.EdgeCapabilityIdentityBudgets, models.EdgeCapabilityLogOnlyBudgets, models.EdgeCapabilitySessionCaps)
+		caps = append(caps, models.EdgeCapabilityIdentityBudgets, models.EdgeCapabilityLogOnlyBudgets, models.EdgeCapabilitySessionCaps, models.EdgeCapabilitySessionClassCaps)
 	}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)

@@ -100,6 +100,9 @@ type BudgetSyncPayload struct {
 	// Community one sends neither.
 	SessionCaps         []budget.SessionCapData `json:"session_caps,omitempty"`
 	SessionCapsIncluded bool                    `json:"session_caps_included,omitempty"`
+	// SessionClassCaps are those of the set for one class of sessions. A control
+	// plane that has none sends none.
+	SessionClassCaps []budget.SessionCapData `json:"session_class_caps,omitempty"`
 
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation on the control plane rewrote stored costs: this sync's

@@ -11,6 +11,7 @@ jest.mock("../../utils/apiClient", () => ({ __esModule: true, default: { get: je
 const answer = (caps, more = { some_edges_without_session_caps: false }) => ({ data: { data: { caps, ...more } } });
 
 const CAP = "Spend cap per coding session";
+const AUTONOMOUS = "Spend cap per autonomous session";
 let saved;
 const Form = ({ disabled }) => {
   const caps = useSessionCaps("/projects/3");
@@ -55,11 +56,31 @@ describe("SessionCaps", () => {
     await waitFor(() => expect(button()).toBeDisabled());
   });
 
-  it.each(["0", "-1", "abc", "1e999", "NaN"])("refuses %s", async (value) => {
+  it("keeps the cap for autonomous sessions apart, and saves both", async () => {
+    const own = { amount: 2, autonomy_class: "autonomous" };
+    apiClient.get.mockResolvedValue(answer([own]));
+    apiClient.put.mockResolvedValueOnce(answer([{ amount: 5 }, own])).mockResolvedValueOnce(answer([{ amount: 5 }]));
+    renderForm();
+    expect(await screen.findByLabelText(CAP)).toHaveValue("");
+    expect(screen.getByLabelText(AUTONOMOUS)).toHaveValue("2");
+    expect(screen.getByTestId("session-caps")).toHaveTextContent("use a separate App or agent identity with a budget");
+
+    type(CAP, "5");
+    fireEvent.click(button());
+    await waitFor(() => expect(saved).toBeNull());
+    expect(apiClient.put).toHaveBeenCalledWith("/projects/3/session-caps", { caps: [{ amount: 5 }, own] });
+
+    type(AUTONOMOUS, "");
+    fireEvent.click(button());
+    await waitFor(() => expect(apiClient.put).toHaveBeenLastCalledWith("/projects/3/session-caps", { caps: [{ amount: 5 }] }));
+    await waitFor(() => expect(button()).toBeDisabled());
+  });
+
+  it.each(["0", "-1", "abc", "1e999", "NaN"].flatMap((v) => [[v, CAP], [v, AUTONOMOUS]]))("refuses %s as %s", async (value, label) => {
     apiClient.get.mockResolvedValue(answer([]));
     renderForm();
-    await screen.findByLabelText(CAP);
-    type(CAP, value);
+    await screen.findByLabelText(label);
+    type(label, value);
     expect(screen.getByText("Enter an amount above 0, or nothing.")).toBeInTheDocument();
     expect(button()).toBeDisabled();
   });
@@ -89,5 +110,6 @@ describe("SessionCaps", () => {
     apiClient.get.mockResolvedValue(answer([]));
     renderForm({ disabled: true });
     expect(await screen.findByLabelText(CAP)).toBeDisabled();
+    expect(screen.getByLabelText(AUTONOMOUS)).toBeDisabled();
   });
 });

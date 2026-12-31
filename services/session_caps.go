@@ -17,14 +17,15 @@ import (
 var ErrSessionCapTarget = errors.New("no such project or agent type")
 
 // SessionCaps returns the spend caps per coding session of one project or agent
-// type (models.SessionCapProject and so on): one, or none.
+// type (models.SessionCapProject and so on): the one for every session first, then
+// that for autonomous ones, if there are any.
 func (s *Service) SessionCaps(ctx context.Context, scope, scopeID string) ([]models.SessionCap, error) {
 	return sessionCaps(s.DB.WithContext(ctx), scope, scopeID)
 }
 
 func sessionCaps(db *gorm.DB, scope, scopeID string) ([]models.SessionCap, error) {
 	caps := []models.SessionCap{}
-	err := db.Where("scope = ? AND scope_id = ?", scope, scopeID).Find(&caps).Error
+	err := db.Where("scope = ? AND scope_id = ?", scope, scopeID).Order("autonomy_class").Find(&caps).Error
 	return caps, err
 }
 
@@ -60,11 +61,13 @@ func (s *Service) SessionCapFor(ctx context.Context, projectID uint, agentType s
 // the earlier ones and those there are now. Edges have them with the next
 // budget sync.
 func (s *Service) SetSessionCaps(ctx context.Context, scope, scopeID string, caps []models.SessionCap) (before, after []models.SessionCap, err error) {
-	if len(caps) > 1 {
-		return nil, nil, fmt.Errorf("%w: there can be only one", models.ErrSessionCap)
-	}
 	rows := make([]models.SessionCap, len(caps))
+	classes := map[models.Autonomy]bool{}
 	for i, c := range caps {
+		if classes[c.AutonomyClass] {
+			return nil, nil, fmt.Errorf("%w: there can be only one for every session, and only one for autonomous ones", models.ErrSessionCap)
+		}
+		classes[c.AutonomyClass] = true
 		rows[i] = models.SessionCap{Scope: scope, ScopeID: scopeID, AutonomyClass: c.AutonomyClass, Amount: c.Amount,
 			BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}
 		if err := rows[i].Validate(); err != nil {

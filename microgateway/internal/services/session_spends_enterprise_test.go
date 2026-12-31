@@ -71,6 +71,18 @@ func (x *sessionTest) caps(list ...budget.SessionCapData) {
 	x.sync(BudgetSyncPayload{SessionCaps: list, SessionCapsIncluded: true})
 }
 
+// classCaps sets a project cap for every session, 0 for none, and one for autonomous ones.
+func (x *sessionTest) classCaps(all, autonomous float64) {
+	x.t.Helper()
+	p := BudgetSyncPayload{SessionCapsIncluded: true, SessionClassCaps: []budget.SessionCapData{
+		{Scope: models.SessionCapProject, ScopeID: "7", Amount: autonomous, AutonomyClass: "autonomous"}}}
+	if all != 0 {
+		p.SessionCaps = []budget.SessionCapData{projectCap(all)}
+	}
+	x.seq = uint64(time.Now().UnixNano())
+	x.sync(p)
+}
+
 // spend is a priced request of the session, through the analytics handler.
 func (x *sessionTest) spend(of budget.Session, dollars float64) {
 	r := &models.LLMChatRecord{AppID: of.AppID, LLMID: 1, Cost: dollars * 10000, TimeStamp: x.now}
@@ -79,7 +91,7 @@ func (x *sessionTest) spend(of budget.Session, dollars float64) {
 		r.IdentityUserID = &of.UserID
 	}
 	r.ParentSessionID, r.SessionBinding = of.ParentID, models.WorkUnitInferred
-	r.AgentTypeID = of.AgentType
+	r.AgentTypeID, r.Autonomy = of.AgentType, models.Autonomy(of.Autonomy)
 	x.a.recordBudgetUsage(r)
 }
 
@@ -126,6 +138,9 @@ func TestSessionCaps_Lowest(t *testing.T) {
 	caps := newSessionCaps([]budget.SessionCapData{
 		{Scope: "project", ScopeID: "7", Amount: 5}, {Scope: "project", ScopeID: "9", Amount: 2},
 		{Scope: "agent_type", ScopeID: "codex", Amount: 3}, {Scope: "agent_type", ScopeID: "7", Amount: 1},
+	}, []budget.SessionCapData{
+		{Scope: "project", ScopeID: "7", Amount: 1, AutonomyClass: "autonomous"}, {Scope: "agent_type", ScopeID: "codex", Amount: 4, AutonomyClass: "autonomous"},
+		{Scope: "project", ScopeID: "6", Amount: 2, AutonomyClass: "autonomous"}, {Scope: "project", ScopeID: "5", Amount: 2},
 	})
 	for name, c := range map[string]struct {
 		of   budget.Session
@@ -137,6 +152,15 @@ func TestSessionCaps_Lowest(t *testing.T) {
 		"declared as it calls itself":   {budget.Session{AgentType: "Codex"}, 3},
 		"neither":                       {budget.Session{ProjectID: 8, AgentType: "goose"}, 0},
 		"a type is not a project's cap": {budget.Session{ProjectID: 1}, 0},
+
+		"autonomous":                            {budget.Session{ProjectID: 7, Autonomy: "autonomous"}, 1},
+		"autonomous, and its own cap is higher": {budget.Session{AgentType: "codex", Autonomy: "autonomous"}, 3},
+		"interactive":                           {budget.Session{ProjectID: 7, Autonomy: "interactive"}, 5},
+		"supervised":                            {budget.Session{ProjectID: 7, Autonomy: "supervised"}, 5},
+		"unknown":                               {budget.Session{ProjectID: 7, Autonomy: "unknown"}, 5},
+		"autonomous, with only a cap for those": {budget.Session{ProjectID: 6, Autonomy: "autonomous"}, 2},
+		"interactive, with only a cap for autonomous": {budget.Session{ProjectID: 6, Autonomy: "interactive"}, 0},
+		"a class cap that names no class is left out": {budget.Session{ProjectID: 5}, 0},
 	} {
 		got, ok := caps.lowest(c.of)
 		assert.Equal(t, c.want, got, name)
@@ -244,6 +268,70 @@ func TestSessionCaps_ChildOfAnotherType(t *testing.T) {
 		assert.True(t, x.refused(grandchild), "the session above it is at its cap")
 		assert.False(t, x.refused(root), "what is below it stops, not the root")
 	})
+}
+
+// An autonomous session has a cap of its own beside the one for every session; the
+// others only have that one. A session above another counts with its own class.
+func TestSessionCaps_AutonomyClass(t *testing.T) {
+	as := func(id, parent, autonomy string) budget.Session {
+		s := inProject(1, 5, id)
+		s.ParentID, s.Autonomy = parent, autonomy
+		return s
+	}
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		x := newSessionTest(t, db)
+		x.classCaps(1, 0.5)
+		for _, class := range []string{"autonomous", "interactive", "supervised", "unknown", ""} {
+			s := as("own-"+class, "", class)
+			x.spend(s, 0.6)
+			assert.Equal(t, class == "autonomous", x.refused(s), "%q at 0.6", class)
+			x.spend(s, 0.6)
+			assert.True(t, x.refused(s), "%q over the cap for every session", class)
+		}
+
+		person, started := as("person", "", "interactive"), as("started", "person", "autonomous")
+		x.spend(person, 0.6)
+		assert.False(t, x.refused(started), "the session of a person above it has no cap for autonomous ones")
+		job, below := as("job", "", "autonomous"), as("below", "job", "unknown")
+		x.spend(job, 0.6)
+		assert.True(t, x.refused(below), "the autonomous session above it is at its cap")
+
+		// The caps are there after a restart; the class comes with the session's next request.
+		x.store()
+		x.restart()
+		assert.False(t, x.refused(below))
+		assert.True(t, x.refused(job))
+		assert.True(t, x.refused(below))
+
+		x.classCaps(0, 0.5)
+		assert.True(t, x.refused(job), "without a cap for every session")
+		assert.False(t, x.refused(as("own-interactive", "", "interactive")))
+		x.caps(projectCap(1))
+		assert.False(t, x.refused(job), "a control plane that sends no class caps has removed them")
+	})
+}
+
+// Whatever classes a client names, it never gets more than with only the cap for every
+// session.
+func TestSessionCaps_ClassNeverRaisesTheCap(t *testing.T) {
+	for range 40 {
+		general, both := newSessionTest(t, setupEdgeSyncTestDB(t)), newSessionTest(t, setupEdgeSyncTestDB(t))
+		general.caps(projectCap(1))
+		both.classCaps(1, []float64{0.2, 0.9, 1, 5}[rand.IntN(4)])
+		for range 60 {
+			s := inProject(1, 5, strconv.Itoa(rand.IntN(3)))
+			s.ParentID = []string{"", "0", "1"}[rand.IntN(3)]
+			named := s
+			named.Autonomy = []string{"", "interactive", "supervised", "autonomous", "unknown", "made-up"}[rand.IntN(6)]
+			if amount := rand.Float64() / 10; rand.IntN(3) > 0 {
+				general.spend(s, amount)
+				both.spend(named, amount)
+			}
+			if general.refused(s) {
+				require.True(t, both.refused(named), "class %q", named.Autonomy)
+			}
+		}
+	}
 }
 
 // Without a session or a verified user there is no cap, and nothing counts.
