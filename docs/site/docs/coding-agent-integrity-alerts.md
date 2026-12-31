@@ -57,7 +57,8 @@ Some tools have a different description in each project. Select **Stop watching*
 
 - Changes open no alert any more. Hidden text still does.
 - All versions are still recorded, and the list says who stopped watching and when.
-- Codex's own tool `functions/exec` isn't watched from the start, because Codex describes it differently to its sub-agents.
+
+**Codex's own tool `functions/exec` has more than one normal version.** After you approve one, expect an alert for each of the others the first time it is used. Approve each once, or stop watching the tool if its text keeps changing.
 
 ### Changes during a session
 

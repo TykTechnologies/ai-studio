@@ -36,7 +36,7 @@ It runs on the [context ledger](ContextLedger.md): what the ledger doesn't recor
 
 ## When an alert opens
 
-- **Tool definition:** it has a flag, or the tool has another approved version and is watched (`integrity_tool_watches`, else `WatchedByDefault`).
+- **Tool definition:** it has a flag, or the tool has another approved version and is watched. Every tool is, until an administrator stops watching it (`integrity_tool_watches`). Codex's `functions/exec` has more than one normal version: each opens an alert the first time, once another is approved.
 - **Instruction file:** it hides something, the session had another version of it, or `ledger_settings.require_approved_files` is on. A text that may be pasted (`confidence` low) counts only for what it hides (`seenFile.alarming`).
 - **A change in a session therefore opens an alert only where the place in the request is certain:** for Claude Code, files added after a tool result and its notice of a change on disk; for Codex, the files after a compaction. Claude Code's root `CLAUDE.md` is certain only in the first block of a request, so the copy after a resume or a compaction isn't, nor is Codex's on a resume. The edge compares with its own memory of the thread (`capture/state.go`).
 - **A closed alert opens again** only for a file whose path hides something.
