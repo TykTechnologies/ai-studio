@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -348,6 +349,12 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	// Refuse new proxy requests while overloaded rather than run out of memory.
 	overloadManager, stopOverload := newOverloadManager(cfg)
 
+	clientAddress, err := clientip.Parse(cfg.Server.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+	log.Info().Str("TRUSTED_PROXIES", clientAddress.String()).Msg("Trusted proxies")
+
 	// Setup API router with mounted gateway
 	routerConfig := &api.RouterConfig{
 		AuthProvider:                serviceContainer.AuthProvider,
@@ -363,6 +370,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		MetricsPath:                 cfg.Observability.MetricsPath,
 		MetricsAuthToken:            cfg.Observability.MetricsAuthToken,
 		MetricsAllowUnauthenticated: cfg.Observability.MetricsAllowUnauthenticated,
+		ClientAddress:               clientAddress,
 		PluginEndpointMaxBodySize:   cfg.Gateway.PluginEndpointMaxBodySize,
 		PluginEndpointStreamTimeout: cfg.Gateway.PluginEndpointStreamTimeout,
 		Version:                     version,

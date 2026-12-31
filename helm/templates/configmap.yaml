@@ -45,6 +45,9 @@ data:
   {{ $env }}: {{ toString $v | quote }}
   {{- end }}
   {{- end }}
+  {{- with .Values.config.trustedProxies }}
+  TRUSTED_PROXIES: {{ . | quote }}
+  {{- end }}
   {{- with .Values.config.clusterNodeLabel }}
   CLUSTER_NODE_LABEL: {{ . | quote }}
   {{- end }}

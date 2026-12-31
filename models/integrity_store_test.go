@@ -3,7 +3,6 @@ package models_test
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -445,7 +444,7 @@ func TestIntegrityVersionsGetNamespaces_OtherSchema_Postgres(t *testing.T) {
 		require.NoError(t, setup.Exec(`CREATE UNIQUE INDEX `+index+` ON "`+later+`".`+table+` (key_id)`).Error)
 	}
 
-	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
+	cfg, err := pgx.ParseConfig(pgtest.URL(t, setup))
 	require.NoError(t, err)
 	cfg.RuntimeParams["search_path"] = `"` + first + `", "` + later + `"`
 	pool := stdlib.OpenDB(*cfg)

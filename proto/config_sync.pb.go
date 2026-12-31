@@ -3399,6 +3399,9 @@ type AnalyticsEvent struct {
 	VcsType       string `protobuf:"bytes,77,opt,name=vcs_type,json=vcsType,proto3" json:"vcs_type,omitempty"`
 	VcsRepository string `protobuf:"bytes,78,opt,name=vcs_repository,json=vcsRepository,proto3" json:"vcs_repository,omitempty"`
 	VcsRevision   string `protobuf:"bytes,79,opt,name=vcs_revision,json=vcsRevision,proto3" json:"vcs_revision,omitempty"`
+	// The agent trace (32 hex) of trace_span_id, when the client declared it.
+	// Empty otherwise, and from older edges. Lands in proxy_logs.trace_id.
+	TraceId       string `protobuf:"bytes,80,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3982,6 +3985,13 @@ func (x *AnalyticsEvent) GetVcsRepository() string {
 func (x *AnalyticsEvent) GetVcsRevision() string {
 	if x != nil {
 		return x.VcsRevision
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetTraceId() string {
+	if x != nil {
+		return x.TraceId
 	}
 	return ""
 }
@@ -6242,11 +6252,14 @@ type CaptureDeclaredContextProto struct {
 	ClientInfo      string                 `protobuf:"bytes,18,opt,name=client_info,json=clientInfo,proto3" json:"client_info,omitempty"`
 	Baggage         map[string]string      `protobuf:"bytes,19,rep,name=baggage,proto3" json:"baggage,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Coding-harness declarations (bead jyx.52): the turn id a harness
-	// declares (Codex CLI), its sub-agent instance id (Claude Code) and the
-	// harness name (claude_code, codex_cli, opencode).
-	TurnId        string `protobuf:"bytes,20,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
-	SubAgentId    string `protobuf:"bytes,21,opt,name=sub_agent_id,json=subAgentId,proto3" json:"sub_agent_id,omitempty"`
-	Harness       string `protobuf:"bytes,22,opt,name=harness,proto3" json:"harness,omitempty"`
+	// declares (Codex CLI, Claude Code), its sub-agent instance id (Claude Code)
+	// and the harness name (claude_code, codex_cli, opencode).
+	TurnId     string `protobuf:"bytes,20,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	SubAgentId string `protobuf:"bytes,21,opt,name=sub_agent_id,json=subAgentId,proto3" json:"sub_agent_id,omitempty"`
+	Harness    string `protobuf:"bytes,22,opt,name=harness,proto3" json:"harness,omitempty"`
+	// What the harness says the request is for (Claude Code): main, subagent,
+	// compaction or auxiliary. The hub ignores any other value.
+	RequestClass  string `protobuf:"bytes,23,opt,name=request_class,json=requestClass,proto3" json:"request_class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6431,6 +6444,13 @@ func (x *CaptureDeclaredContextProto) GetSubAgentId() string {
 func (x *CaptureDeclaredContextProto) GetHarness() string {
 	if x != nil {
 		return x.Harness
+	}
+	return ""
+}
+
+func (x *CaptureDeclaredContextProto) GetRequestClass() string {
+	if x != nil {
+		return x.RequestClass
 	}
 	return ""
 }
@@ -7947,7 +7967,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xb0\x1a\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xcb\x1a\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -8041,7 +8061,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\fagent_client\x18L \x01(\tR\vagentClient\x12\x19\n" +
 	"\bvcs_type\x18M \x01(\tR\avcsType\x12%\n" +
 	"\x0evcs_repository\x18N \x01(\tR\rvcsRepository\x12!\n" +
-	"\fvcs_revision\x18O \x01(\tR\vvcsRevisionB\x13\n" +
+	"\fvcs_revision\x18O \x01(\tR\vvcsRevision\x12\x19\n" +
+	"\btrace_id\x18P \x01(\tR\atraceIdB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
 	"\b_blockedB\f\n" +
@@ -8332,7 +8353,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x10reasoning_tokens\x18\x05 \x01(\x03R\x0freasoningTokens\x12\x1f\n" +
 	"\vcost_micros\x18\x06 \x01(\x03R\n" +
 	"costMicros\x12\x1a\n" +
-	"\bcurrency\x18\a \x01(\tR\bcurrency\"\xe6\x06\n" +
+	"\bcurrency\x18\a \x01(\tR\bcurrency\"\x8b\a\n" +
 	"\x1bCaptureDeclaredContextProto\x12\x19\n" +
 	"\btrace_id\x18\x01 \x01(\fR\atraceId\x12$\n" +
 	"\x0eparent_span_id\x18\x02 \x01(\fR\fparentSpanId\x12\x1f\n" +
@@ -8362,7 +8383,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\aturn_id\x18\x14 \x01(\tR\x06turnId\x12 \n" +
 	"\fsub_agent_id\x18\x15 \x01(\tR\n" +
 	"subAgentId\x12\x18\n" +
-	"\aharness\x18\x16 \x01(\tR\aharness\x1a:\n" +
+	"\aharness\x18\x16 \x01(\tR\aharness\x12#\n" +
+	"\rrequest_class\x18\x17 \x01(\tR\frequestClass\x1a:\n" +
 	"\fBaggageEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"~\n" +

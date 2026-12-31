@@ -139,8 +139,9 @@ func TestAgentTraceGuardrail_BlockIsNamedOnce(t *testing.T) {
 	assert.Equal(t, resp.Header.Get(requestid.Header), ev.Attributes[agenttrace.AttrRequestID])
 }
 
-// tkg.2: the request id is the one the guardrail's compliance events carry,
-// never a fresh one, and nothing is noted without a valid id.
+// tkg.2: the request id is the request's, else the one the guardrail's
+// compliance events carry, never a fresh one, and nothing is noted without a
+// valid id.
 func TestNoteRequestID(t *testing.T) {
 	const id = "tyai_0123456789abcdef0123456789abcdef"
 	out := &scripting.ScriptOutput{ComplianceEvents: []scripting.ComplianceEventOutput{
@@ -160,8 +161,8 @@ func TestNoteRequestID(t *testing.T) {
 
 	other := "tyai_ffffffffffffffffffffffffffffffff"
 	ctx := requestid.WithID(context.Background(), other, "")
-	assert.Equal(t, id, note(ctx, out)[agenttrace.AttrRequestID], "the events' id wins")
-	assert.Equal(t, other, note(ctx, &scripting.ScriptOutput{})[agenttrace.AttrRequestID], "else the request's")
+	assert.Equal(t, other, note(ctx, out)[agenttrace.AttrRequestID], "the request's id wins: it is on the proxy log")
+	assert.Equal(t, other, note(ctx, &scripting.ScriptOutput{})[agenttrace.AttrRequestID])
 	assert.Empty(t, note(context.Background(), &scripting.ScriptOutput{})[agenttrace.AttrRequestID], "never minted")
 }
 

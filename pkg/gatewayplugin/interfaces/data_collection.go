@@ -91,6 +91,7 @@ type AnalyticsData struct {
 	// section 3); nil when nothing authenticated the request.
 	Identity *authidentity.IdentityContext `json:"identity,omitempty"`
 	TraceSpanID            string    `json:"trace_span_id,omitempty"` // agent tracing gateway span id (16 hex); empty while tracing is off
+	TraceID                string    `json:"trace_id,omitempty"`      // agent trace id (32 hex) the client declared; empty when it did not
 	// InteractionType is where the usage came from: "" or "proxy" for App
 	// traffic, "guardrail_judge" for a guardrail's call to its judge LLM
 	// and "context_classifier" for the context ledger's to its classifier LLM

@@ -12,11 +12,19 @@ const agentTracingService = {
   getSession: (sessionId) => apiClient.get(`${BASE}/sessions/${sessionId}`).then((r) => r.data),
   listSpans: (sessionId, params = {}) =>
     apiClient.get(`${BASE}/sessions/${sessionId}/spans`, { params }).then((r) => r.data),
+  // The coding sessions with calls of the session, latest first, and the usage
+  // records of a model call, oldest first (TAS-156). Both need analytics:read.
+  codingSessions: (sessionId) => apiClient.get(`${BASE}/sessions/${sessionId}/coding-sessions`).then((r) => r.data),
+  spanCalls: (spanId, appId) =>
+    apiClient.get(`${BASE}/spans/${spanId}/coding-calls`, { params: { app_id: appId } }).then((r) => r.data),
   // Trace and span ids are unique only within an App, so both need it.
   getTrace: (traceId, appId, params = {}) =>
     apiClient.get(`${BASE}/traces/${traceId}`, { params: { ...params, app_id: appId } }).then((r) => r.data),
   getSpan: (spanId, appId) =>
     apiClient.get(`${BASE}/spans/${spanId}`, { params: { app_id: appId } }).then((r) => r.data),
+  // What a tool step's result cost in the context of its coding session.
+  getSpanContextCost: (spanId, appId, signal) =>
+    apiClient.get(`${BASE}/spans/${spanId}/context-cost`, { params: { app_id: appId }, signal }).then((r) => r.data),
   // Captured content of one part (audited server-side, jyx.26).
   getPayload: (spanId, appId, part, maxBytes) =>
     apiClient

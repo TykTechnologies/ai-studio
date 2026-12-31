@@ -188,6 +188,7 @@ TABLE apps
   column `agent_type_mismatch_action` text NOT NULL DEFAULT ""
   column `agent` numeric NOT NULL DEFAULT false
   column `kind` text NOT NULL DEFAULT ""
+  column `current_guardrail_capability` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
   index CREATE INDEX `idx_apps_is_active` ON `apps`(`is_active`)
@@ -595,6 +596,8 @@ TABLE session_spends
   column `app_id` integer
   column `user_id` integer
   column `session_id` text
+  column `parent_id` text NOT NULL DEFAULT ""
+  column `agent_type` text NOT NULL DEFAULT ""
   column `spent` real NOT NULL
   column `updated_at` datetime
   constraint PRIMARY KEY (`app_id`,`user_id`,`session_id`)

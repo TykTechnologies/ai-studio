@@ -57,7 +57,7 @@ func BenchmarkAgentTraceCapturePerRequest(b *testing.B) {
 				r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/v1/chat/completions", nil)
 				r.Header.Set("Traceparent", clientTraceparent)
 				r, rec := beginRequestCapture(r)
-				captureLLM(r, llm, app, http.StatusOK, nil, reqBody, respBody, false)
+				captureLLM(r, llm, app, http.StatusOK, nil, reqBody, respBody, false, "")
 				rec.Finish()
 			}
 		})

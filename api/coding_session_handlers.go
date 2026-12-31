@@ -11,6 +11,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -85,9 +87,68 @@ type CodingSessionList struct {
 	Meta CodingSessionPageMeta `json:"meta"`
 }
 
+// maxSessionGovernanceNames is the most policies, and repositories, of a session
+// that are listed: clients name them.
+const maxSessionGovernanceNames = 5
+
+// CodingSessionPolicy is a managed policy that calls of a session named.
+type CodingSessionPolicy struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	// Verification is "verified" when a token issued by the gateway named the
+	// policy; with any other value it is the client's word.
+	Verification string `json:"verification"`
+	Calls        int64  `json:"calls"`
+}
+
+// CodingSessionGovernance is the rules a session ran under, from what its calls
+// recorded. Except for AgentTypeSources it includes the sessions it started.
+type CodingSessionGovernance struct {
+	// AgentTypeSources is how the agent type of its own calls was established:
+	// registry, token, declared or detected. Only the first two are verified.
+	AgentTypeSources []string `json:"agent_type_sources"`
+	// VersionFlags has below_min or blocked when a call's agent version was not
+	// accepted by the catalog.
+	VersionFlags []models.AgentVersionFlag `json:"version_flags" swaggertype:"array,string"`
+	// AgentTypeMismatches has unexpected or unknown when the project expects
+	// other agent types than a call's.
+	AgentTypeMismatches []models.AgentTypeMismatch `json:"agent_type_mismatches" swaggertype:"array,string"`
+	// Policies are at most 5, most used first; MorePolicies says there are others.
+	Policies           []CodingSessionPolicy `json:"policies"`
+	MorePolicies       bool                  `json:"more_policies"`
+	CallsWithoutPolicy int64                 `json:"calls_without_policy"`
+	// Repositories are the addresses the client gave, without credentials: at
+	// most 5, last used first. MoreRepositories says there are others.
+	Repositories     []string `json:"repositories"`
+	MoreRepositories bool     `json:"more_repositories"`
+	// SessionCap is the spend cap set now for such a session (Enterprise). It is
+	// not there when there is none, for a session without a known user, which is
+	// not capped, and when SessionCapNeeds has something. What was used of it is
+	// the session's usage; Microgateways enforce it by their own count, which can
+	// be lower. autonomy_class says that it is the cap for autonomous sessions: it
+	// can only be there if the latest call that says how the agent runs says so.
+	// Microgateways also refuse a session once one above it has spent its own cap;
+	// that is not shown here.
+	SessionCap *SessionCap `json:"session_cap,omitempty"`
+	// SessionCapNeeds is the permissions the caller lacks to see whether the
+	// session has a cap: projects:read for a session in a project, unless they
+	// hold it in the project's Workspace or are a Lead or Coordinator of the
+	// project, and agent-types:read for one with an agent type. It says nothing about whether
+	// there is a cap.
+	SessionCapNeeds []string `json:"session_cap_needs,omitempty"`
+}
+
+// CodingSessionDetail is one session with the rules it ran under.
+type CodingSessionDetail struct {
+	CodingSession
+	// UsageGaps is about Usage.
+	UsageGaps
+	Governance CodingSessionGovernance `json:"governance"`
+}
+
 // CodingSessionResponse is one session.
 type CodingSessionResponse struct {
-	Data CodingSession `json:"data"`
+	Data CodingSessionDetail `json:"data"`
 }
 
 // CodingSessionCall is one call of a session, without its content.
@@ -123,6 +184,12 @@ type CodingSessionCall struct {
 	// RequestID finds the call in the proxy logs. Only with permission to read
 	// those.
 	RequestID string `json:"request_id,omitempty"`
+	// TraceSessionID and TraceSpanID are the call's step in agent tracing, or
+	// TraceMissingReason says why there is none. Only while tracing is on, and
+	// with permission to read traces.
+	TraceSessionID     string                          `json:"trace_session_id,omitempty"`
+	TraceSpanID        string                          `json:"trace_span_id,omitempty"`
+	TraceMissingReason agenttracing.TraceMissingReason `json:"trace_missing_reason,omitempty" swaggertype:"string" enums:"not_traced,expired,unavailable"`
 }
 
 // CodingSessionCallList is a page of calls.
@@ -196,7 +263,7 @@ func (a *API) listCodingSessions(c *gin.Context) {
 }
 
 // @Summary Get a coding-agent session
-// @Description One session with its usage, which includes the sessions it started. session_id is only there with permission to read the proxy logs.
+// @Description One session with its usage, which includes the sessions it started, and the rules it ran under (governance). incomplete says that calls that could belong to it are deleted by now. session_id is only there with permission to read the proxy logs, and governance.session_cap only with permission to read the settings it can come from; governance.session_cap_needs names what is missing.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -217,11 +284,93 @@ func (a *API) getCodingSession(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the session's usage")
 		return
 	}
-	c.JSON(http.StatusOK, CodingSessionResponse{Data: sessions[0]})
+	governance, err := a.codingSessionGovernance(c, unit)
+	if c.IsAborted() {
+		return // answered
+	}
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the rules the session ran under")
+		return
+	}
+	gaps, err := sessionUsageGaps(a.service.DB.WithContext(c.Request.Context()), []uint{unit.ID})
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read which calls are deleted")
+		return
+	}
+	c.JSON(http.StatusOK, CodingSessionResponse{Data: CodingSessionDetail{CodingSession: sessions[0], UsageGaps: gaps, Governance: governance}})
+}
+
+func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (CodingSessionGovernance, error) {
+	db := a.service.DB.WithContext(c.Request.Context())
+	g, err := models.SessionGovernanceOf(db, unit.ID, maxSessionGovernanceNames)
+	if err != nil {
+		return CodingSessionGovernance{}, err
+	}
+	out := CodingSessionGovernance{
+		AgentTypeSources: append([]string{}, g.AgentTypeSources...), VersionFlags: append([]models.AgentVersionFlag{}, g.VersionFlags...),
+		AgentTypeMismatches: append([]models.AgentTypeMismatch{}, g.TypeMismatches...),
+		Policies:            make([]CodingSessionPolicy, len(g.Policies)), MorePolicies: g.MorePolicies, CallsWithoutPolicy: g.CallsWithoutPolicy,
+		Repositories: append([]string{}, g.Repositories...), MoreRepositories: g.MoreRepositories,
+	}
+	for i, p := range g.Policies {
+		out.Policies[i] = CodingSessionPolicy(p)
+	}
+	if !budget.IsEnterpriseAvailable() || unit.UserID == 0 {
+		return out, nil // never capped
+	}
+	var project *models.Project // nil too for one that is deleted, and its cap with it
+	if unit.ProjectID != nil {
+		var found []models.Project
+		if err := db.Where("id = ?", *unit.ProjectID).Limit(1).Find(&found).Error; err != nil {
+			return out, err
+		}
+		if len(found) > 0 {
+			project = &found[0]
+		}
+	}
+	out.SessionCapNeeds = a.sessionCapNeeds(c, project, unit.AgentType)
+	if len(out.SessionCapNeeds) > 0 || c.IsAborted() {
+		return out, nil
+	}
+	var projectID uint
+	if project != nil {
+		projectID = project.ID
+	}
+	if projectID == 0 && unit.AgentType == "" {
+		return out, nil // nothing a cap could be set for
+	}
+	autonomy, err := models.SessionAutonomy(db, unit.ID)
+	if err != nil {
+		return out, err
+	}
+	limit, err := a.service.SessionCapFor(c.Request.Context(), budget.Session{ProjectID: projectID, AgentType: unit.AgentType, Autonomy: string(autonomy)})
+	if limit != nil {
+		out.SessionCap = &SessionCap{Amount: limit.Amount, AutonomyClass: limit.AutonomyClass}
+	}
+	return out, err
+}
+
+// sessionCapNeeds returns what the caller lacks to read every setting that the
+// cap of a session in the project (nil for none) and of the agent type can come
+// from, by the rules of the routes that read them. It does not depend on which of
+// them has a cap: showing only one could show the higher one, or tell that there
+// is another.
+func (a *API) sessionCapNeeds(c *gin.Context, project *models.Project, agentType string) (missing []string) {
+	if project != nil {
+		p := authz.Read("projects")
+		if _, ok := a.mayOnProject(c, project, p, projectSessionCapsRole); !ok {
+			missing = append(missing, p.String())
+		}
+	}
+	// Agent types are in no Workspace.
+	if p := authz.Read("agent-types"); agentType != "" && !authz.Can(c, p) {
+		missing = append(missing, p.String())
+	}
+	return missing
 }
 
 // @Summary List the calls of a coding-agent session
-// @Description The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those.
+// @Description The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those. With permission to read traces, and while agent tracing is on (Enterprise), each call also has trace_session_id and trace_span_id, or trace_missing_reason.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -268,17 +417,23 @@ func (a *API) listCodingSessionCalls(c *gin.Context) {
 			out[i].RequestID = r.RequestID
 		}
 	}
+	a.addCallTraces(c, out)
 	c.JSON(http.StatusOK, CodingSessionCallList{Data: out, Meta: CodingSessionPageMeta{TotalCount: total, Page: page, PageSize: size}})
 }
 
 // codingSessionPage reads page and page_size.
 func codingSessionPage(c *gin.Context) (page, size int, ok bool) {
+	return codingSessionPageOf(c, 25)
+}
+
+// codingSessionPageOf is codingSessionPage with another default size.
+func codingSessionPageOf(c *gin.Context, defaultSize int) (page, size int, ok bool) {
 	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
 	if err != nil || page < 1 || page > 1_000_000 {
 		analyticsBadRequest(c, "Invalid page")
 		return 0, 0, false
 	}
-	size, err = strconv.Atoi(c.DefaultQuery("page_size", "25"))
+	size, err = strconv.Atoi(c.DefaultQuery("page_size", strconv.Itoa(defaultSize)))
 	if err != nil || size < 1 || size > maxCodingSessionPage {
 		analyticsBadRequest(c, "page_size must be 1 to 100")
 		return 0, 0, false

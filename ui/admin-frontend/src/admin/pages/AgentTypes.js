@@ -10,7 +10,8 @@ import { P } from "../rbac/permissions";
 import { usePermissions } from "../context/PermissionsContext";
 
 // The catalog of coding agents (TAS-83), in both editions: which there are,
-// and which versions are flagged. It blocks nothing.
+// and which versions are flagged. Only a session spend cap (Enterprise) refuses
+// anything.
 
 const STATUS = {
   builtin: { label: "Built-in", color: "default" },

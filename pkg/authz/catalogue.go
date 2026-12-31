@@ -464,7 +464,7 @@ func init() {
 	// Agent Call Tracing (Enterprise). Metadata and content are split so
 	// read can be withheld on the content alone (spec §9.1).
 	Register(Resource{Key: "traces", Label: "Agent traces", Group: "Analytics", Actions: crudx,
-		Description: "Agent sessions, traces and spans: timings, tokens, cost, tool names and gateway events. End users and external ids appear as pseudonyms. Write changes tracing settings, delete purges sessions, execute exports."})
+		Description: "Agent traces, with their sessions, turns and spans: timings, tokens, cost, tool names and gateway events. End users and external ids appear as pseudonyms. Write changes tracing settings, delete purges sessions, execute exports."})
 	Register(Resource{Key: "trace-content", Label: "Agent trace content", Group: "Analytics", Actions: readOnly, Sensitive: true,
 		Description: "Raw end-user and external ids, plus captured prompts, responses and tool data in agent traces (subject to each App's content mode). Every view is audited."})
 	// Spend anomalies (TAS-64). Global: Team and org anomalies have no
@@ -537,7 +537,7 @@ func init() {
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Alerts for changed tool definitions and instruction files of coding agents. Write approves a version, which stops its alerts."})
 	Register(Resource{Key: "vendor-usage", Label: "Vendor usage", Group: "Governance", Actions: crudx, Sensitive: true, Privileged: true, ReadByDefault: true,
-		Description: "Usage and seat costs that coding-agent vendors report per user, and bypass findings. Write manages the connectors and their vendor keys, and acknowledges findings; execute tests and runs a connector."})
+		Description: "Usage and seat costs that coding-agent vendors report per user, and bypass findings. Write manages the connectors and their vendor keys, says which Studio user a vendor's user is, and acknowledges findings; execute tests and runs a connector."})
 	Register(Resource{Key: "exports", Label: "Log exports", Group: "Governance", Sensitive: true,
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Bulk proxy log export jobs."})

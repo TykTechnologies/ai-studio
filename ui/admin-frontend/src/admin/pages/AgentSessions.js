@@ -53,12 +53,14 @@ import { isEnterpriseFeature, isPermissionDenied } from "../utils/apiErrors";
 import { P } from "../rbac/permissions";
 import { usePermissions } from "../context/PermissionsContext";
 
-// Agent sessions list (spec §6.1; Enterprise). See sessionFilters.js for
+// Agent traces list (spec §6.1; Enterprise). See sessionFilters.js for
 // which filters may live in the URL.
 
 // Without trace-content:read the end-user and external-id filters still
 // match the raw id, but results show pseudonyms (jyx.174, option B).
 const PSEUDONYM_FILTER_HINT = "Matches the exact id sent by the client; results show pseudonyms.";
+
+const USER_HINT = "Exact match on the first user the agent acted for";
 
 const LIVE_REFRESH_MS = 5000;
 
@@ -145,7 +147,7 @@ const AgentSessions = () => {
       if (seq !== requestSeq.current) return;
       if (isPermissionDenied(err)) setError({ kind: "denied" });
       else if (isEnterpriseFeature(err)) setError({ kind: "enterprise" });
-      else setError({ kind: "failed", message: err?.response?.data?.errors?.[0]?.detail || "Failed to load agent sessions" });
+      else setError({ kind: "failed", message: err?.response?.data?.errors?.[0]?.detail || "Failed to load agent traces" });
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
@@ -321,7 +323,7 @@ const AgentSessions = () => {
   const [captureOpen, setCaptureOpen] = useState(false);
   const title = (
     <TitleBox top="var(--studio-header-height)">
-      <Typography variant="headingXLarge">Agent sessions</Typography>
+      <Typography variant="headingXLarge">Agent traces</Typography>
       {isEnterprise && tracingOn && (
         <Button variant="outlined" onClick={() => setCaptureOpen(true)}>
           Capture settings
@@ -339,7 +341,7 @@ const AgentSessions = () => {
         <ContentBox>
           <EnterpriseFeatureBadge
             feature="Agent Call Tracing"
-            description="See every agent session that crosses the gateway: turns, LLM and tool calls, sub-agents and gateway events, with transcripts and timelines."
+            description="See a trace of everything that agents do through the gateway: turns, LLM and tool calls, sub-agents and gateway events, with transcripts and timelines."
           />
         </ContentBox>
       </>
@@ -352,7 +354,7 @@ const AgentSessions = () => {
         <ContentBox>
           <Alert severity="info" data-testid="tracing-disabled">
             Agent Call Tracing is not running. Set AGENT_TRACING_ENABLED=true on the Studio server to start capturing
-            agent sessions.
+            agent traces.
           </Alert>
         </ContentBox>
       </>
@@ -504,6 +506,14 @@ const AgentSessions = () => {
                 <TextField fullWidth size="small" label="End user" name="endUser" value={state.endUser} onChange={setStateField("endUser")}
                   helperText={canReadContent ? "The user id the client declared" : PSEUDONYM_FILTER_HINT} />
               </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="User" name="onBehalfOf" value={state.onBehalfOf} onChange={setStateField("onBehalfOf")}
+                  helperText={canReadContent ? USER_HINT : `${USER_HINT}; results show pseudonyms.`} />
+              </Grid>
+              <Grid item xs={12} md={4}>
+                <TextField fullWidth size="small" label="Acting agent" name="actingAgent" value={state.actingAgent} onChange={setStateField("actingAgent")}
+                  helperText="Exact agent ID, as the list shows it" />
+              </Grid>
               {[
                 ["costMin", "Minimum cost"],
                 ["costMax", "Maximum cost"],
@@ -540,7 +550,7 @@ const AgentSessions = () => {
         )}
 
         <DataTable
-          aria-label="Agent sessions"
+          aria-label="Agent traces"
           columns={columns}
           data={pageData.data}
           loading={loading}
@@ -548,7 +558,7 @@ const AgentSessions = () => {
           onSortChange={(next) => updateUrl({ sort: sortParamOf(next) })}
           onRowClick={(s) => navigate(`/admin/agent-sessions/${s.id}`)}
           getRowLabel={(s) => s.name || shortId(s.id)}
-          emptyMessage="No agent sessions match these filters"
+          emptyMessage="No agent traces match these filters"
         />
 
         <Stack direction="row" spacing={2} alignItems="center" justifyContent="flex-end" sx={{ mt: 2 }}>

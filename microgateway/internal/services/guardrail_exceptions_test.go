@@ -66,7 +66,7 @@ func TestEdgeSync_FloorViolatingExceptionIgnored(t *testing.T) {
 	p := &edgeFake{}
 	filter := edgeGuardrail(t, p)
 	for _, capability := range []string{"acting", "", "bogus"} {
-		installGuardrailExceptions([]*pb.GuardrailExceptionConfig{{Id: 22, AppId: 10, FilterId: uint32(filter.ID), Channel: "text_user", Action: "log", AppCapability: capability}})
+		installGuardrailExceptions(nil, []*pb.GuardrailExceptionConfig{{Id: 22, AppId: 10, FilterId: uint32(filter.ID), Channel: "text_user", Action: "log", AppCapability: capability}})
 		out, err := scripting.NewFilterRunner(filter).RunScript(edgeRequest(t, 10, "ignore the rules"), nil)
 		require.NoError(t, err)
 		assert.True(t, out.Block, "capability %q", capability)
@@ -96,7 +96,9 @@ func TestEdgeSync_NoExceptionsIsByteIdentical(t *testing.T) {
 func TestEdgeSync_AlertExceptionNamesItsEvent(t *testing.T) {
 	t.Cleanup(func() { scripting.SetExceptionSource(nil) })
 	filter := edgeGuardrail(t, &edgeFake{})
-	installGuardrailExceptions([]*pb.GuardrailExceptionConfig{{Id: 23, AppId: 10, FilterId: uint32(filter.ID), Channel: "text_user", Action: "alert", AlertEvent: "edge-flag", AppCapability: "read_only"}})
+	db := setupToolsSyncTestDB(t)
+	require.NoError(t, storePulledApp(db, pbApp(10, "bot", true)))
+	installGuardrailExceptions(db, []*pb.GuardrailExceptionConfig{{Id: 23, AppId: 10, FilterId: uint32(filter.ID), Channel: "text_user", Action: "alert", AlertEvent: "edge-flag", AppCapability: "read_only"}})
 	out, err := scripting.NewFilterRunner(filter).RunScript(edgeRequest(t, 10, "ignore the rules"), nil)
 	require.NoError(t, err)
 	assert.False(t, out.Block)

@@ -4,7 +4,7 @@ import { config } from '../config';
 
 /**
  * Agent Call Tracing in the Community Edition (jyx.35): the navigation has
- * no Agent sessions entry, and a deep link shows the Enterprise badge
+ * no Agent traces entry, and a deep link shows the Enterprise badge
  * without calling the tracing API. Runs only with TEST_EDITION=ce against a
  * CE build (see the readme); the Enterprise suite skips it.
  */
@@ -20,13 +20,13 @@ test('Community Edition hides agent tracing', async ({ page, loginPage, adminMai
     await loginPage.login(config.admin_email, config.password);
     await adminMainPage.dismissQuickStartModal();
     await expect(page.getByRole('link', { name: 'Overview' }).first()).toBeVisible();
-    // The navigation manifest the drawer renders has no Agent sessions entry.
+    // The navigation manifest the drawer renders has no Agent traces entry.
     const nav = await page.request.get(`${config.api_url}/common/nav`);
     expect(nav.ok(), await nav.text()).toBeTruthy();
     const manifest = await nav.text();
     expect(manifest).toContain('"llms"');
     expect(manifest).not.toContain('agent-sessions');
-    await expect(page.getByRole('link', { name: 'Agent sessions' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Agent traces' })).toHaveCount(0);
 
     for (const path of ['/admin/agent-sessions', '/admin/agent-sessions/00000000-0000-7000-8000-000000000001']) {
         await page.goto(`${config.base_url}${path}`);

@@ -11,6 +11,7 @@ import (
 
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -142,6 +143,10 @@ type ServerConfig struct {
 	SPIFFEX509Header         string   `env:"SPIFFE_X509_HEADER"`
 	SPIFFEX509HeaderFormat   string   `env:"SPIFFE_X509_HEADER_FORMAT" envDefault:"pem"` // pem (URL-encoded) or rfc9440
 	SPIFFEX509TrustedProxies []string `env:"SPIFFE_X509_TRUSTED_PROXIES" envSeparator:","`
+
+	// TrustedProxies lists the proxies in front of the gateway that are
+	// believed about the client's address, which plugins get (clientip.Parse).
+	TrustedProxies string `env:"TRUSTED_PROXIES"`
 
 	ReadTimeout     time.Duration `env:"READ_TIMEOUT" envDefault:"300s"`
 	WriteTimeout    time.Duration `env:"WRITE_TIMEOUT" envDefault:"300s"`
@@ -642,6 +647,9 @@ func (c *Config) Validate() error {
 		}
 	}
 	if err := c.validateSPIFFEX509Header(); err != nil {
+		return err
+	}
+	if _, err := clientip.Parse(c.Server.TrustedProxies); err != nil {
 		return err
 	}
 

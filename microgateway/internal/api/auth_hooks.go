@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pluginlimits"
@@ -169,7 +170,7 @@ func createPreAuthHook(serviceContainer *services.ServiceContainer, pluginManage
 			Path:       r.URL.Path,
 			Headers:    headers,
 			Body:       bodyBytes,
-			RemoteAddr: r.RemoteAddr,
+			RemoteAddr: clientip.FromRequest(r),
 			Context:    pluginCtx,
 		}
 
@@ -312,7 +313,7 @@ func (a *pluginAuthenticator) authenticate(r *http.Request, target proxy.AuthTar
 			Path:       r.URL.Path,
 			Headers:    headers,
 			Body:       bodyBytes,
-			RemoteAddr: r.RemoteAddr,
+			RemoteAddr: clientip.FromRequest(r),
 			Context:    pluginCtx,
 		},
 	}
@@ -523,7 +524,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				Path:       r.URL.Path,
 				Headers:    headers,
 				Body:       bodyBytes,
-				RemoteAddr: r.RemoteAddr,
+				RemoteAddr: clientip.FromRequest(r),
 				Context:    pluginCtx,
 			},
 			UserID:        subject,

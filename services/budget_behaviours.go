@@ -155,6 +155,7 @@ func (s *Service) GetBudgetBehaviour(ctx context.Context, scope models.BudgetSco
 // object exists.
 func (s *Service) UpdateBudgetBehaviour(ctx context.Context, scope models.BudgetScope, scopeID uint, change func(*models.BudgetBehaviour)) (models.BudgetBehaviour, error) {
 	var b models.BudgetBehaviour
+	var before string
 	if err := checkBudgetScope(scope, scopeID); err != nil {
 		return b, err
 	}
@@ -168,6 +169,7 @@ func (s *Service) UpdateBudgetBehaviour(ctx context.Context, scope models.Budget
 			return err
 		}
 		id, createdAt := b.ID, b.CreatedAt
+		before = b.Mode
 		change(&b)
 		b.ID, b.Scope, b.ScopeID, b.CreatedAt = id, scope, scopeID, createdAt
 		if err := checkBudgetBehaviour(&b); err != nil {
@@ -179,6 +181,9 @@ func (s *Service) UpdateBudgetBehaviour(ctx context.Context, scope models.Budget
 		return models.BudgetBehaviour{}, err
 	}
 	s.budgetsChanged()
+	if (b.Mode == models.BudgetModeLogOnly) != (before == models.BudgetModeLogOnly) {
+		s.budgetModeChanged(ctx, scope, scopeID)
+	}
 	return b, nil
 }
 

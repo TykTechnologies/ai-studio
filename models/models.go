@@ -215,6 +215,7 @@ func InitModels(db *gorm.DB) error {
 		// (TAS-108, retention.go)
 		&RetentionSetting{},
 		&RetentionRun{},
+		&RetentionStatus{},
 		&UsageDaily{},
 		&UsageDailyState{},
 		// Projects (Enterprise; tables exist in CE, unused; project.go)

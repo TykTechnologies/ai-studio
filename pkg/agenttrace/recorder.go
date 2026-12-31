@@ -63,6 +63,8 @@ type Recorder struct {
 	// installed is dropped (DroppedNoSink), as it was when finished with
 	// none; hosts install the Sink before they serve requests.
 	sink *sinkHolder
+
+	declaredTrace TraceID // SetDeclaredTraceID
 }
 
 func noRelease() {}
@@ -235,6 +237,29 @@ func (r *Recorder) TraceID() TraceID {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.span.TraceID
+}
+
+// SetDeclaredTraceID sets the trace id the client declared for the logical
+// call this request belongs to.
+func (r *Recorder) SetDeclaredTraceID(t TraceID) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.declaredTrace = t
+}
+
+// DeclaredTraceID is the trace id the client declared, zero when it declared
+// none: TraceID is then one the gateway minted, and the call's trace is not
+// known yet.
+func (r *Recorder) DeclaredTraceID() TraceID {
+	if r == nil {
+		return TraceID{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.declaredTrace
 }
 
 // DropContent makes the primary span one without content, whatever content

@@ -3,6 +3,7 @@ package agenttrace
 import (
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -173,6 +174,10 @@ func FromProto(p *pb.CaptureEventProto) *Event {
 			TurnID:          d.TurnId,
 			SubAgentID:      d.SubAgentId,
 		}
+		// An edge's class is checked again here, as the capture checks its own.
+		if agentident.KnownClass(d.RequestClass) {
+			e.Declared.RequestClass = d.RequestClass
+		}
 	}
 	if x := p.Extracts; x != nil {
 		e.Extracts = Extracts{
@@ -250,6 +255,7 @@ func declaredToProto(d *DeclaredContext) *pb.CaptureDeclaredContextProto {
 		Harness:         d.Harness,
 		TurnId:          d.TurnID,
 		SubAgentId:      d.SubAgentID,
+		RequestClass:    d.RequestClass,
 	}
 }
 

@@ -1,9 +1,11 @@
 Subject: {{.Title}}
 
 The {{.Who}} {{.Name}} has {{if eq .Threshold 100}}used up{{else}}reached {{.Threshold}}% of{{end}} their {{.Period}} budget.
-{{if eq .Threshold 100}}
+{{if eq .Threshold 100}}{{if .LogOnly}}
+The budget is in log-only mode: their requests go on, and AI Studio counts those that the budget would have refused.
+{{else}}
 Microgateways now refuse their requests until the next budget period, or until the budget is raised.
-{{end}}
+{{end}}{{end}}
 Current usage: {{printf "%.2f" .CurrentUsage}}
 Budget limit: {{printf "%.2f" .Budget}}
 Budget period: {{.StartDate | formatDate}} to {{.EndDate | formatDate}}

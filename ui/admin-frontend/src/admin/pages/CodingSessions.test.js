@@ -6,7 +6,9 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import testTheme from "../utils/testTheme";
 import CodingSessions from "./CodingSessions";
 import CodingSessionDetail from "./CodingSessionDetail";
+import { GOVERNED_FACTS, factsIn, governedSession } from "../components/coding-agents/governanceTestFixture";
 import apiClient from "../utils/apiClient";
+import { expectNoRemovedNotice, mockRemoved } from "../utils/retentionTestHelpers";
 
 jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
 let mockGranted = () => true;
@@ -130,18 +132,24 @@ describe("Cost by repository", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(13);
     expect(screen.getByText(/Only the most expensive repositories/)).toBeInTheDocument();
 
-    // Another period starts with a few again.
+    // Another period starts with a few again, and until then without the old ones.
+    let answer;
+    repositories = () => new Promise((resolve) => (answer = resolve));
     fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2026-12-02" } });
-    expect(await screen.findByRole("button", { name: "Show all 12" })).toBeInTheDocument();
+    await waitFor(() => expect(lastRequest("/analytics/repository-usage").start_date).toBe("2026-12-02"));
+    expect(screen.queryByRole("table", { name: "Cost by repository" })).not.toBeInTheDocument();
+    answer({ data: { rows: Array.from({ length: 11 }, (_, i) => row({ repository: `https://github.com/acme/s${i}` })) } });
+    expect(await screen.findByRole("button", { name: "Show all 11" })).toBeInTheDocument();
   });
 
   it("tells none from an error", async () => {
-    renderAt("/admin/coding-sessions");
+    const { unmount } = renderAt("/admin/coding-sessions");
     expect(await screen.findByText("No client named a repository in this period.")).toBeInTheDocument();
+    unmount();
     repositories = () => Promise.reject(Object.assign(new Error("x"), { response: { status: 500 } }));
     renderAt("/admin/coding-sessions?start=2026-12-01");
     expect(await screen.findByText("Could not load the cost by repository.")).toBeInTheDocument();
-    expect(screen.getAllByText("No client named a repository in this period.")).toHaveLength(1);
+    expect(screen.queryByText("No client named a repository in this period.")).not.toBeInTheDocument();
   });
 });
 
@@ -300,9 +308,111 @@ describe("CodingSessionDetail", () => {
     expect(screen.queryByText("claude-sonnet-5-6")).not.toBeInTheDocument();
   });
 
+  it("shows the rules the session ran under, as the trace header does", async () => {
+    const answer = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) => (url === `${LIST}/5` ? Promise.resolve({ data: { data: governedSession() } }) : answer(url)));
+    renderAt("/admin/coding-sessions/5");
+    await screen.findAllByText("Claude Code 2.1.0");
+    expect(factsIn(document.body)).toEqual(expect.objectContaining(GOVERNED_FACTS));
+  });
+
   it("shows not found for a session that is not there", async () => {
     renderAt("/admin/coding-sessions/404");
     expect(await screen.findByTestId("admin-not-found")).toBeInTheDocument();
+  });
+});
+
+describe("CodingSessionDetail with agent traces", () => {
+  const TRACE = "0192a4c8-7f00-7000-8000-000000000001";
+  const SPAN = "00f067aa0ba902b7";
+  const trace = (over = {}) => ({ trace_session_id: TRACE, app_id: 7, started_at: "2026-12-22T10:00:00Z", calls: 3, first_span_id: SPAN, ...over });
+  const linked = (over = {}) => call({ trace_session_id: TRACE, trace_span_id: SPAN, ...over });
+  let traces;
+
+  beforeEach(() => {
+    mockEnterprise = true;
+    traces = () => Promise.resolve({ data: { data: [trace()], meta: { total_count: 1 } } });
+    const answer = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) => (url === `${LIST}/5/traces` ? traces() : answer(url)));
+  });
+
+  it("links the session to its only trace", async () => {
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByRole("link", { name: "Open trace" })).toHaveAttribute("href", `/admin/agent-sessions/${TRACE}?span=${SPAN}`);
+  });
+
+  it("lists several traces with their start and calls", async () => {
+    const other = trace({ trace_session_id: "0192a4c8-7f00-7000-8000-000000000002", first_span_id: "00f067aa0ba902b8", started_at: "2026-12-22T09:00:00Z", calls: 1 });
+    traces = () => Promise.resolve({ data: { data: [trace(), other], meta: { total_count: 120 } } });
+    renderAt("/admin/coding-sessions/5");
+    fireEvent.click(await screen.findByRole("button", { name: "Open trace (120)" }));
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringMatching(/ · 3 calls$/), expect.stringMatching(/ · 1 call$/)]);
+    expect(screen.getByText("Only the latest 2 are listed.")).toBeInTheDocument();
+    fireEvent.click(items[1]);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/admin/agent-sessions/${other.trace_session_id}?span=${other.first_span_id}`);
+  });
+
+  it.each([
+    ["tracing_off", /^Agent tracing is off/],
+    ["not_traced", /^This session was not traced/],
+    ["expired", /older than traces are kept/],
+    ["unavailable", /^No trace found for this session\. A recent call can take a minute/],
+    ["a_newer_reason", /^No trace found for this session/],
+  ])("says why the session has no trace: %s", async (reason, text) => {
+    traces = () => Promise.resolve({ data: { data: [], meta: { total_count: 0 }, missing_reason: reason } });
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it("keeps the rest of the page when the trace cannot be looked up", async () => {
+    traces = () => Promise.reject(new Error("down"));
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText("Could not look up the trace.")).toBeInTheDocument();
+    expect(await screen.findByText("claude-sonnet-5-6")).toBeInTheDocument();
+  });
+
+  it("opens the trace at a call's step", async () => {
+    calls = [linked(), linked({ id: 2, trace_span_id: "00f067aa0ba902b9" })];
+    renderAt("/admin/coding-sessions/5");
+    const table = await screen.findByRole("table", { name: "Calls" });
+    const links = await within(table).findAllByRole("link", { name: "Open trace" });
+    expect(within(table).getAllByRole("link", { name: "View log" })).toHaveLength(2);
+    fireEvent.click(links[1]);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/admin/agent-sessions/${TRACE}?span=00f067aa0ba902b9`);
+  });
+
+  it("says why calls have no trace, each reason once", async () => {
+    calls = ["not_traced", "expired", "unavailable", "unavailable"].map((r, i) => call({ id: i + 1, trace_missing_reason: r }));
+    renderAt("/admin/coding-sessions/5");
+    const table = await screen.findByRole("table", { name: "Calls" });
+    expect(await within(table).findAllByText("Not found")).toHaveLength(2);
+    expect(within(table).getByText("Not traced")).toBeInTheDocument();
+    expect(within(table).getByText("No longer kept")).toBeInTheDocument();
+    expect(screen.getByText(/^Not traced: /)).toBeInTheDocument();
+    expect(screen.getByText(/^No longer kept: /)).toBeInTheDocument();
+    expect(screen.getByText(/^Not found: .* A recent call can take a minute to appear\.$/)).toBeInTheDocument();
+  });
+
+  it("has no trace column while tracing is off", async () => {
+    traces = () => Promise.resolve({ data: { data: [], meta: { total_count: 0 }, missing_reason: "tracing_off" } });
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText("claude-sonnet-5-6")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Trace" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["without the right to read traces", true, (p) => p !== "traces:read"],
+    ["in the Community Edition", false, () => true],
+  ])("shows nothing about traces %s", async (_, enterprise, granted) => {
+    mockEnterprise = enterprise;
+    mockGranted = granted;
+    mockGrantedAnywhere = () => true;
+    calls = [linked()];
+    renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText("claude-sonnet-5-6")).toBeInTheDocument();
+    expect(screen.queryByText(/trace/i)).not.toBeInTheDocument();
+    expect(requests(`${LIST}/5/traces`)).toHaveLength(0);
   });
 });
 
@@ -742,5 +852,37 @@ describe("CodingSessionDetail with the context ledger", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
       expect(await within(dialog).findByRole("table", { name: "Context of the call" })).toBeInTheDocument();
     });
+  });
+});
+
+describe("Chat records removed by retention", () => {
+  const removed = (day) => mockRemoved(apiClient, { llm_chat_records: `${day}T00:00:00Z`, proxy_logs: "2026-12-30T00:00:00Z", compliance_events: null });
+
+  it("is said above the list when the period reaches back to them", async () => {
+    removed("2026-12-02");
+    renderAt("/admin/coding-sessions?start=2026-12-01&end=2026-12-20");
+    expect(await screen.findByText(/^Chat records from before 2026-12-02 \(UTC\) were removed by retention. They are missing from/)).toBeInTheDocument();
+    expect(screen.queryByText(/Proxy logs/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2026-12-02" } });
+    await waitFor(() => expect(screen.queryByText(/removed by retention/)).not.toBeInTheDocument());
+  });
+
+  // The session began on 22 December at 10:00.
+  it("is said for a session that began before, and only then", async () => {
+    removed("2026-12-23");
+    const { unmount } = renderAt("/admin/coding-sessions/5");
+    expect(await screen.findByText(/^Chat records from before 2026-12-23 .* This session began before that/)).toBeInTheDocument();
+    unmount();
+    apiClient.get.mockClear();
+    removed("2026-12-22");
+    renderAt("/admin/coding-sessions/5");
+    await screen.findByText("Overview");
+    await expectNoRemovedNotice(apiClient);
+  });
+
+  it("leaves the list as it is when it can't be read", async () => {
+    renderAt("/admin/coding-sessions?start=2026-12-01&end=2026-12-20"); // answers 404
+    expect(await screen.findByRole("table", { name: "Coding sessions" })).toBeInTheDocument();
+    await expectNoRemovedNotice(apiClient);
   });
 });

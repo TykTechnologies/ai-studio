@@ -3,7 +3,6 @@ package grpc
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
@@ -41,27 +41,16 @@ func forEachClusterDB(t *testing.T, body func(t *testing.T, db *gorm.DB)) {
 		return
 	}
 	t.Run("postgres", func(t *testing.T) {
-		admin, err := gorm.Open(postgres.Open(base), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		dsn, err := pgtest.CopyDSN(t, base)
 		require.NoError(t, err)
-		schema := fmt.Sprintf("push_cluster_%d", time.Now().UnixNano())
-		require.NoError(t, admin.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
-		u, err := url.Parse(base)
-		require.NoError(t, err)
-		q := u.Query()
-		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
-		db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			if s, err := db.DB(); err == nil {
 				s.Close()
 			}
-			admin.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
-			if s, err := admin.DB(); err == nil {
-				s.Close()
-			}
 		})
-		require.NoError(t, models.InitModels(db))
+		require.NoError(t, models.RegisterJoinModels(db))
 		body(t, db)
 	})
 }

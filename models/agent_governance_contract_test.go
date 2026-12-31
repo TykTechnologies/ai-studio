@@ -408,7 +408,7 @@ func TestAgentGovernanceUniqueKeys_Postgres(t *testing.T) {
 		"session cap": func(o bool) any {
 			c := &models.SessionCap{Scope: models.SessionCapAgentType, ScopeID: "codex", Amount: 1}
 			if o {
-				c.AutonomyClass = models.AutonomyAutonomous
+				c.ScopeID = "claude-code"
 			}
 			return c
 		},

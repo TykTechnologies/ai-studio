@@ -4,7 +4,6 @@ package studio
 
 import (
 	"context"
-	"net/url"
 	"sync"
 	"testing"
 	"time"
@@ -141,18 +140,11 @@ func TestConcurrentIndexBuilds_StopWhileWaiting(t *testing.T) {
 	assert.False(t, windowIndexExists(t, db))
 }
 
-// replicaPool opens another pool on db's schema, as another Studio replica
+// replicaPool opens another pool on db's database, as another Studio replica
 // sharing the database would.
 func replicaPool(t *testing.T, db *gorm.DB) *gorm.DB {
 	t.Helper()
-	var schema string
-	require.NoError(t, db.Raw("SELECT current_schema()").Scan(&schema).Error)
-	u, err := url.Parse(pgtest.DSN(t))
-	require.NoError(t, err)
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	other, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	other, err := gorm.Open(postgres.Open(pgtest.URL(t, db)), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	sqlDB, err := other.DB()
 	require.NoError(t, err)

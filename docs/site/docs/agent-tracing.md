@@ -793,7 +793,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.openai.previous_response_id` | string | OpenAI Responses previous_response_id the request chained to. |
 | `tyk.plane` | string | Resource: plane of the exporting node: control (AI Studio) or edge (microgateway). |
 | `tyk.policy.id` | string | Policy of a policy event. |
-| `tyk.request.id` | string | The gateway's request id (X-Tyk-AI-Request-ID) on an LLM span where a guardrail or filter acted: the id its compliance events record as metadata.request_id. |
+| `tyk.request.id` | string | The gateway's request id (X-Tyk-AI-Request-ID), on every LLM span: request_id on the call's proxy log and usage record, and metadata.request_id on its compliance events. |
 | `tyk.rollup.cost_micros` | int | Cost under an agent span, in micro-units. |
 | `tyk.rollup.errors` | int | Errors under an agent span. |
 | `tyk.rollup.llm_calls` | int | LLM calls under an agent span. |

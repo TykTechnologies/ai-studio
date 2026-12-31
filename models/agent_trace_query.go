@@ -40,6 +40,8 @@ type AgentTraceSessionFilter struct {
 	UserID           uint
 	EndUser          string
 	ExternalID       string
+	OnBehalfOf       string
+	ActingAgent      string
 	SessionID        string
 	Agent            string
 	Model            string
@@ -134,6 +136,7 @@ func listSessionsQuery(db *gorm.DB, f AgentTraceSessionFilter, sort string, desc
 	}
 	for column, v := range map[string]string{
 		"end_user": f.EndUser, "external_id": f.ExternalID, "id": f.SessionID, "status": f.Status, "source": f.Source,
+		"on_behalf_of": f.OnBehalfOf, "acting_agent": f.ActingAgent,
 	} {
 		if v != "" {
 			q = q.Where(column+" = ?", v)

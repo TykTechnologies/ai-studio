@@ -20,10 +20,7 @@ import (
 // metadata.user_id device_id and account_uuid, and Codex's installation_id,
 // are stable per-machine identifiers.
 
-var (
-	uuidRe    = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	agentIDRe = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
-)
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // maxTurnMetadata bounds the Codex turn-metadata header we parse.
 const maxTurnMetadata = 4096
@@ -49,13 +46,9 @@ func (x *Extractor) harnesses(h http.Header, c *collector) {
 	}
 	switch name {
 	case HarnessClaudeCode:
-		if a, ok := single(h, "X-Claude-Code-Agent-Id", c); ok {
-			if agentIDRe.MatchString(a) {
-				r.Harness.SubAgentID = a
-			} else {
-				c.invalid("x-claude-code-agent-id", "format")
-			}
-		}
+		// The turn and the class need Claude Code's gateway hint headers.
+		call := agentident.ClaudeCodeCall(h, c.invalid)
+		r.Harness.TurnID, r.Harness.SubAgentID, r.Harness.RequestClass = call.TurnID, call.SubagentID, call.RequestClass
 
 	case HarnessCodexCLI:
 		if raw, ok := single(h, "X-Codex-Turn-Metadata", c); ok {

@@ -955,8 +955,22 @@ type AppConfig struct {
 	// ("flag" or "refuse"). Both empty when the project expects none.
 	ExpectedAgentTypes      []string `protobuf:"bytes,34,rep,name=expected_agent_types,json=expectedAgentTypes,proto3" json:"expected_agent_types,omitempty"`
 	AgentTypeMismatchAction string   `protobuf:"bytes,35,opt,name=agent_type_mismatch_action,json=agentTypeMismatchAction,proto3" json:"agent_type_mismatch_action,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The App's guardrail capability at the moment its grants were read, as
+	// the floors apply it: read_only, read_tools or acting (unattested is
+	// acting), never empty. Apps reach edges without a push, the pushed
+	// capabilities (AppGuardrailCapabilityConfig) do not: an edge applies the
+	// stricter of the two, so a capability cleared with a change of the App's
+	// tools takes effect with them. An older control plane leaves it empty:
+	// not known.
+	CurrentGuardrailCapability string `protobuf:"bytes,36,opt,name=current_guardrail_capability,json=currentGuardrailCapability,proto3" json:"current_guardrail_capability,omitempty"`
+	// settings_complete: tracing and plugin_resources are the App's, empty
+	// included. Set where the control plane sends one App on demand, so an edge
+	// replaces what it holds. An older control plane never sets it, and the edge
+	// keeps the values of the last snapshot. Unset in the snapshot, which always
+	// has both.
+	SettingsComplete bool `protobuf:"varint,37,opt,name=settings_complete,json=settingsComplete,proto3" json:"settings_complete,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AppConfig) Reset() {
@@ -1232,6 +1246,20 @@ func (x *AppConfig) GetAgentTypeMismatchAction() string {
 		return x.AgentTypeMismatchAction
 	}
 	return ""
+}
+
+func (x *AppConfig) GetCurrentGuardrailCapability() string {
+	if x != nil {
+		return x.CurrentGuardrailCapability
+	}
+	return ""
+}
+
+func (x *AppConfig) GetSettingsComplete() bool {
+	if x != nil {
+		return x.SettingsComplete
+	}
+	return false
 }
 
 // TokenConfig represents an API token configuration
@@ -5522,8 +5550,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xdf\n" +
-	"\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xce\v\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -5565,7 +5592,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\x12\x12\n" +
 	"\x04kind\x18! \x01(\tR\x04kind\x120\n" +
 	"\x14expected_agent_types\x18\" \x03(\tR\x12expectedAgentTypes\x12;\n" +
-	"\x1aagent_type_mismatch_action\x18# \x01(\tR\x17agentTypeMismatchAction\"\xe8\x02\n" +
+	"\x1aagent_type_mismatch_action\x18# \x01(\tR\x17agentTypeMismatchAction\x12@\n" +
+	"\x1ccurrent_guardrail_capability\x18$ \x01(\tR\x1acurrentGuardrailCapability\x12+\n" +
+	"\x11settings_complete\x18% \x01(\bR\x10settingsComplete\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +

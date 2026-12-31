@@ -7,7 +7,7 @@ import ProjectBudgetTab, { budgetChanges } from './ProjectBudgetTab';
 import { getProjectBudget, resetProjectBudget, updateProject } from '../../services/projectsService';
 import apiClient from '../../utils/apiClient';
 
-jest.mock('../../utils/apiClient', () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn() } }));
+jest.mock('../../utils/apiClient', () => ({ __esModule: true, default: { get: jest.fn(), patch: jest.fn(), put: jest.fn() } }));
 jest.mock('../../services/projectsService', () => ({
   ...jest.requireActual('../../services/projectsService'),
   getProjectBudget: jest.fn(),
@@ -172,5 +172,35 @@ describe('ProjectBudgetTab alert thresholds', () => {
     apiClient.patch.mockRejectedValue({ response: { data: { errors: [{ detail: 'refused' }] } } });
     fireEvent.click(screen.getByTestId('budget-save'));
     expect(await screen.findByTestId('project-budget-message')).toHaveTextContent('The alert thresholds were not saved: refused');
+  });
+});
+
+describe('session spend cap', () => {
+  const caps = (list) => ({ data: { data: { caps: list, some_edges_without_session_caps: false } } });
+  const CAP = 'Spend cap per coding session';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    getProjectBudget.mockResolvedValue(blocking);
+    apiClient.get.mockImplementation(async (path) => (path === '/projects/5/session-caps' ? caps([{ amount: 5 }]) : { data: {} }));
+  });
+
+  it('saves only the cap when only it changed, and says when it is refused', async () => {
+    renderTab({ canEditBudget: true, canAllocate: true });
+    fireEvent.change(await screen.findByLabelText(CAP), { target: { value: '0' } });
+    expect(screen.getByTestId('budget-save')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(CAP), { target: { value: '7' } });
+    apiClient.put.mockRejectedValueOnce({ response: { data: { errors: [{ detail: 'refused' }] } } }).mockResolvedValueOnce(caps([{ amount: 7 }]));
+    fireEvent.click(screen.getByTestId('budget-save'));
+    expect(await screen.findByTestId('project-budget-message')).toHaveTextContent('The session spend cap was not saved: refused');
+    fireEvent.click(screen.getByTestId('budget-save'));
+    await waitFor(() => expect(screen.getByTestId('project-budget-message')).toHaveTextContent('Budget saved'));
+    expect(apiClient.put).toHaveBeenLastCalledWith('/projects/5/session-caps', { caps: [{ amount: 7 }] });
+    expect(updateProject).not.toHaveBeenCalled();
+  });
+
+  it('is read-only for a Lead', async () => {
+    renderTab({ canEditBudget: false, canAllocate: true });
+    expect(await screen.findByLabelText(CAP)).toBeDisabled();
   });
 });

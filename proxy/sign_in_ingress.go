@@ -134,7 +134,7 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 // signInLookup is what signInIngress read to route a request, in the
 // request's context, so that authentication does not read it again. It saves
 // the reads only: CredentialValidator makes every check on the token and the
-// App. Only signInIngress sets it.
+// App. signInIngress sets it, and accessTokenInAPIKey.
 type signInLookup struct {
 	bearer string
 	token  *models.AccessToken

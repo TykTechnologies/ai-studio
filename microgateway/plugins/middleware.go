@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/auth"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -169,7 +170,7 @@ func executePreAuthPlugins(manager *PluginManager, llmID uint, c *gin.Context, p
 		Path:       c.Request.URL.Path,
 		Headers:    headers,
 		Body:       bodyBytes,
-		RemoteAddr: c.ClientIP(),
+		RemoteAddr: clientip.FromRequest(c.Request),
 		Context:    pluginCtx,
 	}
 

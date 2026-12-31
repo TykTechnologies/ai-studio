@@ -27,17 +27,38 @@ var (
 	ErrNotConfirmed = fmt.Errorf("%w: removing compliance events has to be confirmed (confirm: true)", ErrInvalid)
 )
 
-// Service reads and saves the settings, and seals days (seal.go).
+// Service reads and saves the settings, seals days (seal.go) and deletes what
+// has expired (purge.go).
 type Service struct {
 	db   *gorm.DB
 	conf config.PerformanceConfig
 	wait func(context.Context, time.Duration) error // sleep, except in tests
+	// now is the time that decides what has expired; in a pass, see pass.
+	now   func() time.Time
+	clock func() reading // readClock, except in tests
+	watch *clockWatch
+	// lateAfter is how long after a seal AddLate moves nothing: reportTime,
+	// except in tests.
+	lateAfter time.Duration
+	every     time.Duration // purgeInterval, except in tests
+	checkFor  time.Duration // checkTime, except in tests
+	node      string        // SetNode
+	// previewTime is how long Preview searches: previewTime, except in tests.
+	previewTime  time.Duration
+	previewCount int64 // and that of records it counts
 }
 
-// New returns the service. conf says how long performance rollups are kept.
+// New returns the service. conf says how long performance rollups are kept. Create
+// the one that purges before this process stores any chat record, proxy log or
+// compliance event (lookForNewest).
 func New(db *gorm.DB, conf config.PerformanceConfig) *Service {
-	return &Service{db: db, conf: conf, wait: sleep}
+	s := &Service{db: db, conf: conf, wait: sleep, clock: readClock, watch: newClockWatch(readClock()), lateAfter: reportTime, every: purgeInterval, checkFor: checkTime, previewTime: previewTime, previewCount: previewCount}
+	s.now = func() time.Time { return s.clock().wall }
+	return s
 }
+
+// SetNode names this replica in retention_status. Call it before Start.
+func (s *Service) SetNode(id string) { s.node = id }
 
 // Settings returns the setting of every data set, in the order of
 // models.RetentionDatasets. One that was never saved keeps everything.
@@ -76,15 +97,8 @@ func (s *Service) Save(ctx context.Context, c Change) (models.RetentionSetting, 
 	}
 	row := models.RetentionSetting{Dataset: c.Dataset, RetentionDays: c.Days, UpdatedBy: c.By}
 	if c.Days != nil {
-		limits, err := s.Limits(ctx, c.Dataset)
-		if err != nil {
+		if _, err := s.allowed(ctx, c.Dataset, *c.Days); err != nil {
 			return models.RetentionSetting{}, err
-		}
-		if *c.Days < limits.Minimum {
-			return models.RetentionSetting{}, fmt.Errorf("%w: %s must be kept for at least %d days%s", ErrInvalid, c.Dataset, limits.Minimum, limits.because())
-		}
-		if *c.Days > maxDays {
-			return models.RetentionSetting{}, fmt.Errorf("%w: retention_days must be at most %d", ErrInvalid, maxDays)
 		}
 		if c.Dataset == models.RetentionComplianceEvents && !c.Confirm {
 			return models.RetentionSetting{}, ErrNotConfirmed
@@ -96,4 +110,29 @@ func (s *Service) Save(ctx context.Context, c Change) (models.RetentionSetting, 
 	}
 	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 	return row, err
+}
+
+// allowed returns the limits of a data set, and ErrInvalid for a period that can't
+// be set.
+func (s *Service) allowed(ctx context.Context, dataset models.RetentionDataset, days int) (Limits, error) {
+	limits, err := s.Limits(ctx, dataset)
+	if err != nil {
+		return Limits{}, err
+	}
+	if days < limits.Minimum {
+		return Limits{}, fmt.Errorf("%w: %s must be kept for at least %d days%s", ErrInvalid, dataset, limits.Minimum, limits.because())
+	}
+	if days > maxDays {
+		return Limits{}, fmt.Errorf("%w: retention_days must be at most %d", ErrInvalid, maxDays)
+	}
+	return limits, nil
+}
+
+// daysInEffect is how long a data set is kept by its setting and its minimum; ok
+// is false when everything is kept.
+func daysInEffect(setting models.RetentionSetting, minimum int) (days int, ok bool) {
+	if setting.RetentionDays == nil || *setting.RetentionDays <= 0 || setting.Dataset == models.RetentionComplianceEvents && setting.ConfirmedAt == nil {
+		return 0, false
+	}
+	return max(*setting.RetentionDays, minimum), true
 }

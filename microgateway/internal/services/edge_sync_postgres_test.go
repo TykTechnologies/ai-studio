@@ -1,46 +1,43 @@
 package services
 
 import (
-	"fmt"
-	"net/url"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtemplate"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// openPostgresSchema connects to MGW_TEST_POSTGRES_DSN in a schema of its own,
-// dropped when the test ends, and migrates it.
+// edgeSchema is what database.Migrate makes of an empty database, migrated
+// once per test binary.
+var edgeSchema = pgtemplate.New(func(dsn string) error {
+	db, err := database.Connect(database.DatabaseConfig{Type: "postgres", DSN: dsn, MaxOpenConns: 2, MaxIdleConns: 2, LogLevel: "silent"})
+	if err != nil {
+		return err
+	}
+	defer database.Close(db)
+	return database.Migrate(db)
+})
+
+// openPostgresSchema opens a migrated edge database of the test's own on the
+// server of MGW_TEST_POSTGRES_DSN, dropped when the test ends.
 func openPostgresSchema(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := os.Getenv("MGW_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("MGW_TEST_POSTGRES_DSN not set")
 	}
-	schema := fmt.Sprintf("edge_sync_%d", time.Now().UnixNano())
-	admin, err := database.Connect(database.DatabaseConfig{Type: "postgres", DSN: dsn, MaxOpenConns: 2, MaxIdleConns: 2, LogLevel: "silent"})
+	dsn, err := edgeSchema.Copy(t, dsn)
 	require.NoError(t, err)
-	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
-	t.Cleanup(func() {
-		admin.Exec("DROP SCHEMA " + schema + " CASCADE")
-		database.Close(admin)
-	})
-
-	u, err := url.Parse(dsn)
-	require.NoError(t, err)
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	db, err := database.Connect(database.DatabaseConfig{Type: "postgres", DSN: u.String(), MaxOpenConns: 4, MaxIdleConns: 4, LogLevel: "silent"})
+	db, err := database.Connect(database.DatabaseConfig{Type: "postgres", DSN: dsn, MaxOpenConns: 4, MaxIdleConns: 4, LogLevel: "silent"})
 	require.NoError(t, err)
 	db.Logger = logger.Default.LogMode(logger.Silent)
 	t.Cleanup(func() { database.Close(db) })
-	require.NoError(t, database.Migrate(db))
 	return db
 }
 

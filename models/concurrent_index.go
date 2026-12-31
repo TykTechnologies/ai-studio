@@ -68,6 +68,9 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// The calls for a repository, or for one of its revisions; only rows that
 	// have one.
 	{Name: ChatRecordVCSIndex, On: "ON llm_chat_records (vcs_repository_id, vcs_revision) WHERE vcs_repository_id IS NOT NULL"},
+	// The calls of an agent trace step; only rows that have one, so a query must
+	// repeat the condition (trace_span_id <> '').
+	{Name: ChatRecordTraceSpanIndex, On: "ON llm_chat_records (trace_span_id) WHERE trace_span_id <> ''"},
 	// The audit trail by kind of actor and by subject (TAS-119). The subject
 	// is stored as sent and looked up ignoring case, so its index is on
 	// lower(on_behalf_of), and a query must compare that expression:
@@ -106,7 +109,7 @@ const (
 )
 
 // The ChatRecord indexes are on the identity columns of llm_chat_records
-// (AnalyticsIdentity).
+// (AnalyticsIdentity) and others.
 const (
 	ChatRecordAgentIndex               = "idx_llm_chat_records_agent_time"
 	ChatRecordIdentityUserIndex        = "idx_llm_chat_records_identity_user_time"
@@ -114,6 +117,7 @@ const (
 	ChatRecordAgentTypeIndex           = "idx_llm_chat_records_agent_type_time"
 	ChatRecordUnexpectedAgentTypeIndex = "idx_llm_chat_records_unexpected_agent_type"
 	ChatRecordVCSIndex                 = "idx_llm_chat_records_vcs"
+	ChatRecordTraceSpanIndex           = "idx_llm_chat_records_trace_span"
 )
 
 // UnexpectedAgentTypeSQL is the condition for chat records marked

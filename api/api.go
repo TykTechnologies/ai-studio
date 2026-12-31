@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/pkg/clientip"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
@@ -190,6 +191,16 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	// Use gin.New() instead of gin.Default() to have control over middleware
 	// gin.Default() adds Logger and Recovery middleware automatically
 	router := gin.New()
+
+	// First of all, so that everything after it sees the client's address.
+	proxies, err := clientip.Parse(appconfig.Get("").TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+	if err := proxies.Install(router); err != nil {
+		return nil, err
+	}
+	logger.Infof("%s: %s", clientip.Setting, proxies)
 
 	// Always add recovery middleware (handles panics)
 	router.Use(middleware.Recovery())
@@ -554,6 +565,7 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/tool-rules/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleToolRulesBundle)
 		signIn.POST("/tool-rules/decisions", a.handleToolDecisions) // with its own limits
+		signIn.POST("/vcs-report", a.handleVCSReport)               // with its own limits
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -857,6 +869,7 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
 	a.registerIdentityBudgetRoutes(v1)
 	a.registerBudgetSettingsRoutes(v1)
+	a.registerSessionCapRoutes(v1)
 	// Projects (Enterprise; CE answers 402)
 	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)
@@ -1256,6 +1269,16 @@ func (a *API) setupRoutes() error {
 	v1.POST("/vendor-connectors/:id/resume", authz.Write("vendor-usage"), a.resumeVendorConnector)
 	v1.POST("/vendor-connectors/:id/test", authz.Execute("vendor-usage"), a.testVendorConnector)
 	v1.POST("/vendor-connectors/:id/run", authz.Execute("vendor-usage"), a.runVendorConnector)
+	v1.GET("/vendor-identities/:vendor", authz.Read("vendor-usage"), a.listVendorIdentities)
+	v1.POST("/vendor-identities/:vendor/import", authz.Write("vendor-usage"), a.importVendorIdentities)
+	v1.PUT("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.setVendorIdentity)
+	v1.DELETE("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.deleteVendorIdentity)
+
+	// Retention (TAS-108). The runs' error texts hold SQL for a repair.
+	v1.GET("/retention-settings", authz.FullAdmin, a.getRetentionSettings)
+	v1.GET("/retention-settings/preview", authz.FullAdmin, a.previewRetention)
+	v1.GET("/retention-runs", authz.FullAdmin, a.listRetentionRuns)
+	v1.GET("/retention-removed", authz.AnyAdmin, a.getRetentionRemoved)
 
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
@@ -1521,8 +1544,9 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/repository-usage", authz.Read("analytics"), a.getRepositoryUsage)
 	v1.GET("/analytics/session-usage", authz.Read("analytics"), a.getSessionUsage)
 	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
-	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
-	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)
+	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), noStore, a.getCodingSession)
+	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), noStore, a.listCodingSessionCalls)
+	v1.GET("/analytics/coding-sessions/:id/traces", authz.Read("analytics"), noStore, a.listCodingSessionTraces)
 	// From the context ledger (Enterprise; CE answers 402).
 	v1.GET("/analytics/coding-sessions/:id/breakdown", authz.Read("analytics"), a.getCodingSessionBreakdown)
 	v1.GET("/analytics/coding-sessions/:id/turns", authz.Read("analytics"), a.listCodingSessionTurns)

@@ -22,7 +22,13 @@ var agentTokensTotal otelmetric.Int64Counter
 var agentTypesNotListedTotal otelmetric.Int64Counter
 var agentTypeCallsDroppedTotal otelmetric.Int64Counter
 
+// Requests a session spend cap was for, but could not be applied to.
+var sessionCapSkippedTotal otelmetric.Int64Counter
+
 func initAgentIdent(meter failSoftMeter) {
+	sessionCapSkippedTotal, _ = meter.Int64Counter("aistudio_session_cap_skipped_total",
+		otelmetric.WithDescription("Requests of a project or agent type with a session spend cap that the cap was not applied to, by reason: no_session (the request names no coding session) or no_user (it has no verified user)"),
+	)
 	agentHeadersInvalidTotal, _ = meter.Int64Counter("aistudio_agent_headers_invalid_total",
 		otelmetric.WithDescription("Session and repository headers that were malformed and ignored, by agent type (none: not a recognised coding agent) and header"),
 	)
@@ -38,6 +44,15 @@ func initAgentIdent(meter failSoftMeter) {
 	agentTypeCallsDroppedTotal, _ = meter.Int64Counter("aistudio_agent_type_calls_dropped_total",
 		otelmetric.WithDescription("Calls left out of the agent type catalog because too many different agent types were seen between two writes; their usage is recorded"),
 	)
+}
+
+// RecordSessionCapSkipped counts one request that a session spend cap was not
+// applied to: reason is no_session or no_user.
+func RecordSessionCapSkipped(ctx context.Context, reason string) {
+	if !initialized.Load() {
+		return
+	}
+	sessionCapSkippedTotal.Add(ctx, 1, otelmetric.WithAttributes(attribute.String("reason", reason)))
 }
 
 // RecordAgentHeaderInvalid counts one malformed session or repository header. Both labels

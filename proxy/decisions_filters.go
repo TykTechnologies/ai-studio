@@ -11,9 +11,11 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
@@ -67,6 +69,50 @@ func decisionMessages(req *decisions.Request) ([]llms.MessageContent, error) {
 	return out, nil
 }
 
+type (
+	// openAIDecisionKeys and systemOneKeys are the keys the extractors read
+	// text from, for checkDecisionKeys. A System One state and instructions
+	// may be any JSON, so nothing inside them is named.
+	openAIDecisionKeys struct {
+		OtherInput refusedKey `json:"INPUT"`
+		Input      []struct {
+			OtherRole    refusedKey `json:"ROLE"`
+			Role         any        `json:"role"`
+			OtherContent refusedKey `json:"CONTENT"`
+			Content      []struct {
+				OtherType refusedKey `json:"TYPE"`
+				Type      any        `json:"type"`
+				OtherText refusedKey `json:"TEXT"`
+				Text      any        `json:"text"`
+			} `json:"content"`
+		} `json:"input"`
+		OtherQuestions refusedKey             `json:"QUESTIONS"`
+		Questions      []decisionQuestionKeys `json:"questions"`
+	}
+	systemOneKeys struct {
+		OtherState     refusedKey                      `json:"STATE"`
+		State          json.RawMessage                 `json:"state"`
+		OtherQuestions refusedKey                      `json:"QUESTIONS"`
+		Questions      map[string]decisionQuestionKeys `json:"questions"`
+	}
+	decisionQuestionKeys struct {
+		OtherInstructions refusedKey      `json:"INSTRUCTIONS"`
+		Instructions      json.RawMessage `json:"instructions"`
+	}
+)
+
+// checkDecisionKeys refuses a decision request that spells one of T's keys in
+// another letter case (see refusedKey). Anything else wrong with the body is
+// left to decisions.ParseRequest: a value of another type, such as an input
+// that is a string, does not stop encoding/json from decoding the rest.
+func checkDecisionKeys[T any](body []byte) error {
+	var keys T
+	if err := json.Unmarshal(body, &keys); errors.Is(err, errUnreadableMessages) {
+		return fmt.Errorf("invalid decision request: %w", err)
+	}
+	return nil
+}
+
 // OpenAIDecisionsMessageExtractor reads OpenAI Decisions requests.
 type OpenAIDecisionsMessageExtractor struct{}
 
@@ -75,6 +121,9 @@ func (e *OpenAIDecisionsMessageExtractor) VendorName() string {
 }
 
 func (e *OpenAIDecisionsMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
+	if err := checkDecisionKeys[openAIDecisionKeys](body); err != nil {
+		return nil, err
+	}
 	req, err := decisions.ParseRequest(body, decisions.FormatOpenAI)
 	if err != nil {
 		return nil, fmt.Errorf("invalid decision request: %w", err)
@@ -90,6 +139,9 @@ func (e *SystemOneMessageExtractor) VendorName() string {
 }
 
 func (e *SystemOneMessageExtractor) ExtractMessages(r *http.Request, body []byte) ([]llms.MessageContent, error) {
+	if err := checkDecisionKeys[systemOneKeys](body); err != nil {
+		return nil, err
+	}
 	req, err := decisions.ParseRequest(body, decisions.FormatSystemOne)
 	if err != nil {
 		return nil, fmt.Errorf("invalid decision request: %w", err)
@@ -209,7 +261,8 @@ func rewriteInputText(input json.RawMessage, text string) (json.RawMessage, erro
 
 // SystemOneMessageReconstructor writes filter edits back into a System One
 // request. Edited state is written as a string: a redacted object or array
-// cannot keep its structure.
+// cannot keep its structure. Everything else keeps the client's bytes, so it
+// reads as before (writeScriptMessages).
 type SystemOneMessageReconstructor struct{}
 
 func (r *SystemOneMessageReconstructor) VendorName() string {
@@ -221,35 +274,54 @@ func (r *SystemOneMessageReconstructor) Reconstruct(messages []map[string]interf
 	if err := json.Unmarshal(originalBody, &so); err != nil {
 		return nil, fmt.Errorf("failed to parse original request: %w", err)
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(originalBody, &fields); err != nil {
+	doc, err := segments.Parse(segments.FormatOpenAI, originalBody) // the format does not matter to Raw
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse original request: %w", err)
 	}
-	instructions, evidence, ok := splitDecisionMessages(messages)
-	if ok && evidence != decisions.StateText(so.State) {
-		so.State, _ = json.Marshal(evidence)
+	var edits []segments.Edit
+	// set writes text as the member key of the object at path.
+	set := func(path, key, text string) error {
+		value, err := json.Marshal(text)
+		if err != nil {
+			return err
+		}
+		if doc.Raw(path+"/"+key) != nil {
+			edits = append(edits, segments.Edit{Path: path + "/" + key, Value: value})
+			return nil
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(doc.Raw(path), &obj); err != nil || obj == nil {
+			return fmt.Errorf("a System One request has no object to write %q into", key)
+		}
+		obj[key] = value
+		whole, _ := encodeBody(obj) // of members that were just decoded
+		edits = append(edits, segments.Edit{Path: path, Value: whole})
+		return nil
 	}
+	instructions, evidence, ok := splitDecisionMessages(messages)
 	if len(instructions) == len(so.Questions) {
-		for i := range so.Questions {
+		for i, q := range so.Questions {
 			// Untouched instructions keep their original JSON shape.
-			if instructions[i] != decisions.StateText(so.Questions[i].Question.Instructions) {
-				so.Questions[i].Question.Instructions, _ = json.Marshal(instructions[i])
+			if instructions[i] != decisions.StateText(q.Question.Instructions) {
+				if err := set("/questions/"+pointerEscapes.Replace(q.Name), "instructions", instructions[i]); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
-	rebuilt, err := json.Marshal(so)
-	if err != nil {
+	if doc, err = doc.Apply(edits); err != nil {
 		return nil, err
 	}
-	// Keep any top-level fields the System One type does not model.
-	var out map[string]json.RawMessage
-	if err := json.Unmarshal(rebuilt, &out); err != nil {
+	if !ok || evidence == decisions.StateText(so.State) {
+		return doc.Body(), nil
+	}
+	// The state on its own: a request without one is written as a whole.
+	edits = nil
+	if err := set("", "state", evidence); err != nil {
 		return nil, err
 	}
-	for k, v := range fields {
-		if _, known := out[k]; !known {
-			out[k] = v
-		}
+	if doc, err = doc.Apply(edits); err != nil {
+		return nil, err
 	}
-	return json.Marshal(out)
+	return doc.Body(), nil
 }

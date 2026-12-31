@@ -370,7 +370,7 @@ func TestAgentAdminHold_StaleAppSaveKeepsIt(t *testing.T) {
 	require.NoError(t, err)
 
 	stale.Name = "renamed"
-	require.NoError(t, s.updateAppKeepingFlags(stale))
+	require.NoError(t, updateAppKeepingFlags(s.DB, stale))
 	stored, err := s.GetAppByID(agent.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "renamed", stored.Name)

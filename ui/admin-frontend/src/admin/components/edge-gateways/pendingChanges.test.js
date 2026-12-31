@@ -24,8 +24,9 @@ describe('pendingChanges helpers', () => {
     expect(changeLink({ type: 'llm', id: 3, change: 'updated' })).toBe('/admin/llms/3');
     expect(changeLink({ type: 'model_router', id: 'r1', change: 'created' })).toBe('/admin/model-routers/r1');
     expect(changeLink({ type: 'semantic_router', id: 5, change: 'updated' })).toBe('/admin/semantic-routers/5');
+    expect(changeLink({ type: 'app_guardrails', id: 6, change: 'updated' })).toBe('/admin/apps/6');
     expect(changeLink({ type: 'something_new', id: 9, change: 'created' })).toBeNull();
-    expect(changeLink({ type: 'app', id: 4, change: 'deleted' })).toBeNull();
+    expect(changeLink({ type: 'tool', id: 4, change: 'deleted' })).toBeNull();
   });
 
   it('groups by type in display order', () => {

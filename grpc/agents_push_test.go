@@ -215,7 +215,7 @@ func TestAppSentOnDemandCarriesItsAgentEntry(t *testing.T) {
 	assert.EqualValues(t, app.ID, got.AppId)
 	assert.Equal(t, []string{"agent", "support", "jwt", models.AgentStatusActive}, []string{got.Name, got.AgentType, got.MinAssurance, got.Status})
 
-	assert.Nil(t, server.convertAppToProto(&models.App{Name: "ordinary"}).Agent)
+	assert.Nil(t, appProto(t, server, &models.App{Name: "ordinary"}).Agent)
 }
 
 // .318: a namespace that loses its license slot while its edge is connected

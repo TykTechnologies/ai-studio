@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link as RouterLink, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Box, CircularProgress, Grid, Link, Tab, Tabs, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
+import RemovedByRetention from "../components/common/RemovedByRetention";
 import Section from "../components/common/Section";
 import CallBreakdownDialog from "../components/coding-agents/CallBreakdownDialog";
 import SessionBreakdown from "../components/coding-agents/SessionBreakdown";
 import SessionInsights from "../components/coding-agents/SessionInsights";
 import SessionScreeningHits from "../components/coding-agents/SessionScreeningHits";
 import SessionToolCalls from "../components/coding-agents/SessionToolCalls";
+import SessionTraces from "../components/coding-agents/SessionTraces";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import {
@@ -21,12 +23,15 @@ import {
   usageCost,
   usageSum,
 } from "../components/coding-agents/format";
+import { governanceFacts } from "../components/coding-agents/governanceFacts";
+import { callReason, tracePath } from "../components/coding-agents/traceLinks";
 import { formatDuration, formatTokens } from "../components/agent-tracing/sessionFilters";
 import { codingSessionService } from "../services/codingSessionService";
 import { ContentBox, TitleBox } from "../styles/sharedStyles";
 import { P } from "../rbac/permissions";
 import { useIsEnterprise } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
+import { requestLogPath } from "../utils/requestLogLink";
 import NotFound from "./NotFound";
 
 // One coding session (TAS-83): its totals, and its calls in order. A call's
@@ -49,25 +54,13 @@ const Fact = ({ label, children }) => (
 
 const TABS = { calls: "Calls", context: "Context cost", tools: "Tool calls", hits: "Screening hits", insights: "Insights" };
 
-const HOUR = 60 * 60 * 1000;
-
-// The App page shows the last 30 days unless the link says otherwise.
-const logLink = (appId, call) => {
-  const at = new Date(call.time).getTime();
-  const params = new URLSearchParams({
-    log_search: call.request_id,
-    logs_from: new Date(at - HOUR).toISOString(),
-    logs_to: new Date(at + HOUR).toISOString(),
-  });
-  return `/admin/apps/${appId}?${params}`;
-};
-
 const CodingSessionDetail = () => {
   const { id } = useParams();
   const { can, canAnywhere = can } = usePermissions();
   // The log is a dialog on the App's page, which a role in a Workspace opens too.
   const canOpenLogs = can(P.PROXY_LOGS_READ) && canAnywhere(P.APPS_READ);
   const isEnterprise = useIsEnterprise();
+  const canOpenTraces = isEnterprise && can(P.TRACES_READ);
   const [chosenTab, setTab] = useState("calls");
   const tab = isEnterprise ? chosenTab : "calls";
   const tabs = Object.entries(TABS).filter(([value]) => value !== "hits" || can(P.COMPLIANCE_READ));
@@ -222,7 +215,7 @@ const CodingSessionDetail = () => {
       headerName: "Log",
       renderCell: (c) =>
         c.request_id ? (
-          <Link component={RouterLink} to={logLink(session.app_id, c)}>
+          <Link component={RouterLink} to={requestLogPath(session.app_id, c.request_id, c.time)}>
             View log
           </Link>
         ) : (
@@ -230,6 +223,25 @@ const CodingSessionDetail = () => {
         ),
     });
   }
+
+  // The calls say nothing about traces while tracing is off.
+  if (canOpenTraces && calls.data.some((c) => c.trace_span_id || c.trace_missing_reason)) {
+    columns.push({
+      field: "trace",
+      headerName: "Trace",
+      renderCell: (c) =>
+        c.trace_span_id ? (
+          <Link component={RouterLink} to={tracePath(c.trace_session_id, c.trace_span_id)}>
+            Open trace
+          </Link>
+        ) : (
+          callReason(c.trace_missing_reason).label
+        ),
+    });
+  }
+  const traceNotes = canOpenTraces
+    ? [...new Set(calls.data.filter((c) => c.trace_missing_reason).map((c) => callReason(c.trace_missing_reason).text))]
+    : [];
 
   return (
     <>
@@ -249,9 +261,16 @@ const CodingSessionDetail = () => {
         </Box>
       </TitleBox>
       <ContentBox>
+        <RemovedByRetention from={{ llm_chat_records: session.started_at }} sx={{ mb: 2 }}>
+          This session began before that, so its calls and totals can be incomplete.
+        </RemovedByRetention>
         <Section title="Overview">
           <Grid container spacing={2}>
-            <Fact label="Agent">{[agentTypeName(session.agent_type, catalog), session.agent_type_version].filter(Boolean).join(" ")}</Fact>
+            {governanceFacts(session, catalog).map(([label, content]) => (
+              <Fact key={label} label={label}>
+                {content}
+              </Fact>
+            ))}
             <Fact label="User">
               <SessionUserCell session={session} />
             </Fact>
@@ -270,6 +289,11 @@ const CodingSessionDetail = () => {
                 <Link component={RouterLink} to={`/admin/coding-sessions/${session.parent_id}`}>
                   Parent session
                 </Link>
+              </Fact>
+            )}
+            {canOpenTraces && (
+              <Fact label="Agent trace">
+                <SessionTraces key={id} id={id} />
               </Fact>
             )}
           </Grid>
@@ -309,6 +333,11 @@ const CodingSessionDetail = () => {
                     {callsError}
                   </Alert>
                 )}
+                {traceNotes.map((text) => (
+                  <Typography key={text} variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    {text}
+                  </Typography>
+                ))}
                 <DataTable
                   ariaLabel="Calls"
                   columns={columns}

@@ -117,3 +117,15 @@ func TestFromProtoBoundsGatewayEvents(t *testing.T) {
 		}
 	}
 }
+
+// A request class from an edge is one of the known ones, or none, as from an
+// edge that does not send it. The turn is kept either way.
+func TestFromProtoChecksRequestClass(t *testing.T) {
+	for sent, want := range map[string]string{"auxiliary": "auxiliary", "": "", "root": "", strings.Repeat("main", 1000): ""} {
+		ev := &Event{Kind: KindLLMInference, SpanID: NewSpanID(), Declared: DeclaredContext{TurnID: "t1", RequestClass: sent}}
+		got := FromProto(ToProto(ev))
+		require.NotNil(t, got)
+		assert.Equal(t, want, got.Declared.RequestClass)
+		assert.Equal(t, "t1", got.Declared.TurnID)
+	}
+}

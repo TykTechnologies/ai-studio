@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -139,13 +138,10 @@ func TestRecordEdgeBatch_LostConnection_Postgres(t *testing.T) {
 	for _, name := range []string{"ledger_calls", "ledger_blocks"} {
 		require.NoError(t, setup.Exec("CREATE TABLE "+name+"_all PARTITION OF "+name+" DEFAULT").Error)
 	}
-	var schema string
-	require.NoError(t, setup.Raw("SELECT current_schema()").Scan(&schema).Error)
 
-	// The same schema, through connections the test can cut.
-	cfg, err := pgx.ParseConfig(os.Getenv("DATABASE_URL"))
+	// The same database, through connections the test can cut.
+	cfg, err := pgx.ParseConfig(pgtest.URL(t, setup))
 	require.NoError(t, err)
-	cfg.RuntimeParams["search_path"] = schema
 	var mu sync.Mutex
 	var open []net.Conn
 	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {

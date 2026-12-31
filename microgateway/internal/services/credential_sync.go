@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -773,12 +774,16 @@ func appFingerprint(app *pb.AppConfig) (string, error) {
 
 // appStoreFormat names the columns and grants storeApps writes. Change it
 // whenever one is added.
-const appStoreFormat = "apps+kind+grants\n"
+const appStoreFormat = "apps+kind+grants+capability+settings\n"
 
 // keepUnknownKind stores the kind the control plane sent. An older one sends
 // none, which leaves the stored kind as it is.
 var keepUnknownKind = clause.Assignment{Column: clause.Column{Name: "kind"},
 	Value: gorm.Expr("CASE WHEN excluded.kind = '' THEN apps.kind ELSE excluded.kind END")}
+
+// keepUnknownCapability is the same for the current guardrail capability.
+var keepUnknownCapability = clause.Assignment{Column: clause.Column{Name: "current_guardrail_capability"},
+	Value: gorm.Expr("CASE WHEN excluded.current_guardrail_capability = '' THEN apps.current_guardrail_capability ELSE excluded.current_guardrail_capability END")}
 
 // storeApps upserts the Apps of a page, and their grants, in tx, as
 // pull-on-miss stores an App (the same columns), with is_active written
@@ -827,6 +832,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var (
 		rows    []map[string]interface{}
+		complete []map[string]interface{} // with the App's settings too (settings_complete)
 		changed []uint32
 		llms    []database.AppLLM
 		tools   []database.AppTool
@@ -865,6 +871,8 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 
 			"expected_agent_types":       database.JSONList(app.ExpectedAgentTypes),
 			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
+
+			"current_guardrail_capability": app.CurrentGuardrailCapability,
 		}
 		if app.BudgetStartDate != "" {
 			if start, err := time.Parse(time.RFC3339, app.BudgetStartDate); err == nil {
@@ -874,7 +882,16 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 		if app.Metadata != "" {
 			row["metadata"] = database.JSON(app.Metadata)
 		}
-		rows = append(rows, row)
+		if app.SettingsComplete {
+			tracing, pluginResources, err := appSettings(app)
+			if err != nil {
+				return err
+			}
+			row["tracing"], row["plugin_resources_json"] = tracing, pluginResources
+			complete = append(complete, row)
+		} else {
+			rows = append(rows, row)
+		}
 		for _, llm := range app.LlmIds {
 			llms = append(llms, database.AppLLM{AppID: uint(app.Id), LLMID: uint(llm), IsActive: true, CreatedAt: now})
 		}
@@ -895,15 +912,24 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	if len(changed) == 0 {
 		return storeAgentFlagsOf(tx, apps)
 	}
-	for i := 0; i < len(rows); i += appBatch {
-		if err := tx.Table("apps").Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "id"}},
-			DoUpdates: append(clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
-				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata",
-				"project_id", "project_code", "project_archived", "managed_by_project",
-				"expected_agent_types", "agent_type_mismatch_action"}), keepUnknownKind),
-		}).Create(rows[i:min(i+appBatch, len(rows))]).Error; err != nil {
-			return fmt.Errorf("store apps: %w", err)
+	columns := []string{"updated_at", "deleted_at", "name", "description", "owner_email",
+		"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata",
+		"project_id", "project_code", "project_archived", "managed_by_project",
+		"expected_agent_types", "agent_type_mismatch_action"}
+	for _, g := range []struct {
+		rows    []map[string]interface{}
+		columns []string
+	}{
+		{rows, columns},
+		{complete, append(slices.Clone(columns), "tracing", "plugin_resources_json")},
+	} {
+		for i := 0; i < len(g.rows); i += appBatch {
+			if err := tx.Table("apps").Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "id"}},
+				DoUpdates: append(clause.AssignmentColumns(g.columns), keepUnknownKind, keepUnknownCapability),
+			}).Create(g.rows[i:min(i+appBatch, len(g.rows))]).Error; err != nil {
+				return fmt.Errorf("store apps: %w", err)
+			}
 		}
 	}
 	for _, g := range []struct {
@@ -953,7 +979,7 @@ func storeAgentFlagsOf(tx *gorm.DB, apps []*pb.AppConfig) error {
 	return nil
 }
 
-// appBatch is how many Apps one statement of storeApps carries (16 columns
+// appBatch is how many Apps one statement of storeApps carries (23 columns
 // each): well under SQLite's limit on bound parameters.
 const appBatch = 100
 

@@ -99,10 +99,21 @@ func scriptWouldBe(f *models.Filter, in *ScriptInput, out *ScriptOutput) *Script
 		return nil
 	}
 	action, verb := "", ""
+	rewritten := false
+	if in.Rewritten != nil && !out.Block {
+		body, refusal := in.Rewritten(out)
+		if refusal != "" {
+			events := append([]ComplianceEventOutput(nil), out.ComplianceEvents...)
+			return &ScriptOutput{Block: true, ComplianceEvents: append(events, NotAppliedEvent(f, refusal, requestIDOf(in)))}
+		}
+		rewritten = otherText(in, body)
+	} else {
+		rewritten = rewrites(in, out)
+	}
 	switch {
 	case out.Block:
 		action, verb = guardrails.ActionBlock, "blocked"
-	case rewrites(in, out):
+	case rewritten:
 		action, verb = WouldBeRewrite, "rewritten"
 	default:
 		return out
@@ -120,6 +131,21 @@ func scriptWouldBe(f *models.Filter, in *ScriptInput, out *ScriptOutput) *Script
 	})}
 }
 
+// NotAppliedEvent is the event of a script whose edit of the messages can't be
+// written into the request, which refuses it.
+func NotAppliedEvent(f *models.Filter, reason, requestID string) ComplianceEventOutput {
+	meta := map[string]interface{}{FilterIDKey: f.ID, "reason": reason, "blocked": true}
+	if requestID != "" {
+		meta["request_id"] = requestID
+	}
+	return ComplianceEventOutput{
+		EventType:   FilterErrorEvent,
+		Severity:    "warning",
+		Description: fmt.Sprintf("filter %q changed messages in a way that can't be written into the request; the gateway refuses such a request", f.Name),
+		Metadata:    meta,
+	}
+}
+
 // rewrites reports whether the call site would have changed the text: LLM
 // response filters only block, and only a proxy request takes Messages.
 func rewrites(in *ScriptInput, out *ScriptOutput) bool {
@@ -130,7 +156,12 @@ func rewrites(in *ScriptInput, out *ScriptOutput) bool {
 	if len(out.Messages) > 0 && !tool && !in.IsChat {
 		return !sameMessages(in.Messages, out.Messages)
 	}
-	return out.Payload != "" && out.Payload != in.RawInput && !sameJSON(out.Payload, in.RawInput)
+	return otherText(in, out.Payload)
+}
+
+// otherText reports whether text, "" for none, differs from the input's.
+func otherText(in *ScriptInput, text string) bool {
+	return text != "" && text != in.RawInput && !sameJSON(text, in.RawInput)
 }
 
 // sameMessages reports whether out is the messages the script was given: a

@@ -203,8 +203,17 @@ func (s *ControlServer) readyApp(appID uint32) (*pb.ProvisionTokenClientResponse
 		logger.Log.Error().Err(err).Uint32("app_id", appID).Msg("Reading a token client's App failed")
 		return nil, status.Error(codes.Internal, "reading the client's App failed")
 	}
+	if err := models.ReadAppBudgetModes(s.db, &app); err != nil {
+		logger.Log.Error().Err(err).Uint32("app_id", appID).Msg("Reading the mode of the budget of a token client's App failed")
+		return nil, status.Error(codes.Internal, "reading the client's App failed")
+	}
+	appConfig, err := s.convertAppToProto(&app)
+	if err != nil {
+		logger.Log.Error().Err(err).Uint32("app_id", appID).Msg("Converting a token client's App failed")
+		return nil, status.Error(codes.Internal, "reading the client's App failed")
+	}
 	return &pb.ProvisionTokenClientResponse{
-		Status: pb.ProvisionTokenClientResponse_READY, AppId: appID, App: s.convertAppToProto(&app),
+		Status: pb.ProvisionTokenClientResponse_READY, AppId: appID, App: appConfig,
 		Agent: app.IsAgent(),
 	}, nil
 }

@@ -38,6 +38,10 @@ type Vendor struct {
 	// repeat the key in its error.
 	CheckKey func(key string) error
 
+	// NoEmail: the vendor reports user names, so an administrator says who they
+	// are. See identities.go.
+	NoEmail bool
+
 	URL string
 	// Interval is the least time between two requests.
 	Interval time.Duration
@@ -67,7 +71,7 @@ type Field struct {
 	Pattern *regexp.Regexp `json:"-"`
 }
 
-var vendors = []Vendor{anthropic, chatGPT, grok, openAIPlatform}
+var vendors = []Vendor{anthropic, chatGPT, grok, copilot, openAIPlatform}
 
 // Vendors are the vendors that a connector can be made for.
 func Vendors() []Vendor { return slices.Clone(vendors) }

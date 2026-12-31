@@ -86,6 +86,7 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 **Sign-in tokens** (R13): an OAuth token with scope `llm` and a `SignInBinding` (agent type, project, policy pack). The policy pack is resolved each time a token is issued, a refresh included. The binding travels in `AccessTokenConfig.sign_in`, in the snapshot and in `ValidateAccessToken`, and is stored in the edge's `access_tokens.sign_in_*` columns.
 
 - `proxy.Config.SignInTokensOnLLMRoutes`, set only by the Microgateway, serves them on `/llm/`, `/ai/`, `/anthropic/` and the unified `/v1`, including its model list. Without a binding, a token with scope `llm` is refused.
+- On an Anthropic endpoint (`/llm/` with an Anthropic LLM, and `/anthropic/`) it may also come in `X-Api-Key`, if there is no `Authorization` header: GitHub Copilot CLI sends every credential that way. `accessTokenInAPIKey` turns a valid one into a bearer token after token authentication has run, so the same checks decide. Only values with the prefix of access tokens are looked up.
 - The App must be active, hold the LLM, belong to the token's user, match the binding's project, and not be an agent's (`oauthTokenAppRefusal`).
 - An endpoint with token authentication on refuses them unless it also accepts App keys, since they are not JWTs.
 - An endpoint with auth plugins refuses them (`AuthHooks.AuthPluginsAttached`); when its plugins cannot be read, the answer is 503.

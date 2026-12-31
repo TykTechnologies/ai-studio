@@ -43,6 +43,12 @@ type ScriptInput struct {
 	// (scripting); empty on other chat, tool and response inputs.
 	Format string `json:"format,omitempty"`
 
+	// MessagesComplete reports, on a proxy request, that Messages leave out no
+	// text of the prompt or conversation in this request; a stored conversation
+	// or prompt it names makes it false. False wherever nobody has checked, so
+	// a script that relies on it is safe by default.
+	MessagesComplete bool `json:"messages_complete"`
+
 	// MessageTools names, for each entry of Messages that is a tool result,
 	// the tool and the call it answers, where the format's extractor knows
 	// them: the OpenAI Responses API, whose tool outputs reach filters as
@@ -71,6 +77,11 @@ type ScriptInput struct {
 	// background evaluation finishes; with none set (the filter Test panel)
 	// a shadow guardrail runs inline. Not script-visible.
 	RecordEvents func(ctx context.Context, filterName string, out *ScriptOutput) `json:"-"`
+
+	// Rewritten, when set, returns the request that a script's output makes of
+	// this one, or the reason to refuse it. A filter in log-only mode records
+	// from it what it would have done. Not script-visible.
+	Rewritten func(out *ScriptOutput) (body, refusal string) `json:"-"`
 
 	// Checked holds, on a stream, how much of CurrentBuffer each guardrail
 	// has evaluated so far; the guardrails keep it. Not script-visible.

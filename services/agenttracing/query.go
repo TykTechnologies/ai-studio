@@ -11,6 +11,11 @@ import (
 // response bodies built from the agent-trace JSON v1 objects
 // (pkg/agenttrace/traceschema/agent-trace-v1.json), so this package does not
 // need the v1 Go types. Every query is scoped by Viewer.
+//
+// The links between traces and coding sessions are the exception: Links runs
+// them in core, as they join usage records and work units, which are core
+// tables, with the trace tables, through model functions that core has too. It
+// has the same gates and is scoped by the same Viewer.
 
 // Limits of the read API. A request over a limit is a 400, never clamped.
 const (
@@ -66,6 +71,11 @@ type SessionQuery struct {
 	Tool       string
 	Status     string // active | closed | error
 	Source     string // declared | inferred
+	// OnBehalfOf and ActingAgent are who the calls were for and the agent that
+	// made them, of the session's first call that has either. OnBehalfOf is
+	// personal data as well.
+	OnBehalfOf  string
+	ActingAgent string
 	// WeakLinks keeps sessions whose weakest link is weak.
 	WeakLinks        bool
 	HasErrors        *bool

@@ -604,6 +604,7 @@ func TestSyncTokenUser_Report(t *testing.T) {
 	})
 	t.Run("cost", func(t *testing.T) {
 		f := start(t)
+		f.server.budgetSyncService.Stop() // its first cycle reads in the background
 		reads, writes := 0, 0
 		read, write := func(*gorm.DB) { reads++ }, func(*gorm.DB) { writes++ }
 		cb := f.db.Callback()

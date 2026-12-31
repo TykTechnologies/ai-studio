@@ -142,7 +142,9 @@ func (r *Repository) ListApps(page, limit int, isActive bool) ([]App, int64, err
 
 // UpdateApp updates an existing app
 func (r *Repository) UpdateApp(app *App) error {
-	return r.db.Save(app).Error
+	// The capability belongs to the control plane, which may have changed it
+	// since app was read.
+	return r.db.Omit("CurrentGuardrailCapability").Save(app).Error
 }
 
 // DeleteApp soft deletes an app

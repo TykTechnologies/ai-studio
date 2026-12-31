@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 
@@ -108,6 +109,9 @@ type Service struct {
 	webhooksRequireDifferentApprover bool
 	// AgentTracing is Agent Call Tracing (Enterprise; set by InitAgentTracing)
 	AgentTracing agenttracing.Service
+	// AgentTraceRetention is how long trace metadata is kept (set by
+	// InitAgentTracing); 0 = not known.
+	AgentTraceRetention time.Duration
 	// agentTracingStarted is set once the start gate passed and the service
 	// started; SyncAgentTracingLicence acts only then.
 	agentTracingStarted atomic.Bool
@@ -276,6 +280,7 @@ func (s *Service) InitAgentTracing(ctx context.Context, cfg config.AgentTracingC
 	if s.LicensingService != nil {
 		licenseValid = s.LicensingService.IsValid
 	}
+	s.AgentTraceRetention = time.Duration(cfg.MetadataRetentionDays) * 24 * time.Hour
 	s.AgentTracing = agenttracing.NewService(agenttracing.Deps{
 		DB:           s.DB,
 		Config:       cfg,

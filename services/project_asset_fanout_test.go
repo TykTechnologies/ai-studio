@@ -87,6 +87,42 @@ func TestApplyMemberAppAssets(t *testing.T) {
 	assert.Empty(t, cap.GuardrailCapability)
 	require.NotNil(t, cap.GuardrailCapabilityResetBy)
 	assert.EqualValues(t, 1, *cap.GuardrailCapabilityResetBy)
+	// Of all this only the capability waits for a push, and it is listed.
+	require.NoError(t, models.MarkNamespacePushed(svc.DB, "default", before))
+	pending, err := NewSyncStatusService(svc.DB).GetPendingChanges("default")
+	require.NoError(t, err)
+	listed := map[string][]uint{}
+	for _, c := range pending.Changes {
+		listed[c.Type] = append(listed[c.Type], c.ID)
+	}
+	assert.Equal(t, []uint{appIDs[3]}, listed["app_guardrails"])
+	assert.NotContains(t, listed, "app")
+}
+
+// An App attested after the change read it is cleared too: the attestation
+// did not see the new resources.
+func TestApplyMemberAppAssets_ClearsAnAttestationMadeMeanwhile(t *testing.T) {
+	svc, _, appIDs, llm, _ := fanOutFixture(t, 2)
+	attested := false
+	require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register("test:attest_meanwhile", func(tx *gorm.DB) {
+		if !attested && tx.Statement.Table == "app_llms" {
+			attested = true
+			require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE apps SET guardrail_capability = 'read_only' WHERE id = ?", appIDs[1]).Error)
+		}
+	}))
+	t.Cleanup(func() { _ = svc.DB.Callback().Create().Remove("test:attest_meanwhile") })
+	require.NoError(t, svc.DB.Transaction(func(tx *gorm.DB) error {
+		_, err := svc.ApplyMemberAppAssets(context.Background(), tx, appIDs, []projects.Asset{assetOf(models.ProjectAssetLLM, llm.ID)}, 1)
+		return err
+	}))
+	require.True(t, attested)
+	var app models.App
+	require.NoError(t, svc.DB.First(&app, appIDs[1]).Error)
+	assert.Empty(t, app.GuardrailCapability)
+	assert.NotNil(t, app.GuardrailCapabilityResetAt)
+	var other models.App
+	require.NoError(t, svc.DB.First(&other, appIDs[0]).Error)
+	assert.Nil(t, other.GuardrailCapabilityResetAt, "it had no attestation to clear")
 }
 
 // A failure part-way leaves every App as it was.

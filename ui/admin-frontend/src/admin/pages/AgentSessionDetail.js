@@ -7,7 +7,8 @@ import EnterpriseFeatureBadge from "../components/common/EnterpriseFeatureBadge"
 import PermissionDeniedPanel from "../components/rbac/PermissionDeniedPanel";
 import { SessionDetailProvider, useSessionDetail } from "../components/agent-tracing/SessionDetailContext";
 import useSessionData from "../components/agent-tracing/useSessionData";
-import { openingWindow, turnsOf } from "../components/agent-tracing/sessionWindow";
+import { openingWindow, turnsOf, windowForStep } from "../components/agent-tracing/sessionWindow";
+import { useLinkedSpan, useSpanParam } from "../components/agent-tracing/useLinkedSpan";
 import useSessionKeyboard from "../components/agent-tracing/useSessionKeyboard";
 import { SessionHeader, SummaryStrip } from "../components/agent-tracing/SessionHeader";
 import TimelineStrip from "../components/agent-tracing/TimelineStrip";
@@ -15,11 +16,12 @@ import SpanDrawer from "../components/agent-tracing/SpanDrawer";
 import FindBar from "../components/agent-tracing/FindBar";
 import TranscriptView from "../components/agent-tracing/TranscriptView";
 import TimelineView from "../components/agent-tracing/TimelineView";
+import { ms } from "../components/agent-tracing/spanModel";
 import { useEdition } from "../context/EditionContext";
 import { isEnterpriseFeature, isPermissionDenied } from "../utils/apiErrors";
 import { P } from "../rbac/permissions";
 
-// Agent session detail (spec §6.2; Enterprise): header, summary strip,
+// Agent trace detail (spec §6.2; Enterprise): header, summary strip,
 // timeline strip, the main views (keys 1/2) and the span drawer, all on one
 // shared selection model and time range.
 
@@ -34,6 +36,7 @@ const Body = ({ loadingSpans }) => {
   const { view, dispatch } = useSessionDetail();
   const [toast, setToast] = useState(null);
   useSessionKeyboard();
+  useSpanParam();
   const current = VIEWS.find((v) => v.value === view) || VIEWS[0];
   const View = current.Component;
   return (
@@ -90,9 +93,9 @@ const AgentSessionDetail = () => {
   const title = (
     <TitleBox top="var(--studio-header-height)">
       {/* The page title never carries the session name or external id. */}
-      <Typography variant="headingXLarge">Agent session</Typography>
+      <Typography variant="headingXLarge">Agent trace</Typography>
       <SecondaryLinkButton component={RouterLink} to="/admin/agent-sessions" startIcon={<ArrowBackIcon />}>
-        Back to sessions
+        Back to agent traces
       </SecondaryLinkButton>
     </TitleBox>
   );
@@ -116,7 +119,12 @@ const Loaded = ({ sessionId, title }) => {
   const [win, setWin] = useState(null);
   const { detail, spans, resources, previews, loadingSpans, truncated, windowed, error } = useSessionData(sessionId, win);
   const turns = useMemo(() => (windowed ? turnsOf(detail) : []), [windowed, detail]);
-  const opening = useMemo(() => (windowed ? openingWindow(turns) : null), [windowed, turns]);
+  const linked = useLinkedSpan(detail);
+  const initialState = useMemo(() => {
+    const state = linked.span ? { selectedId: linked.span.span_id, drawerSpanId: linked.span.span_id } : {};
+    if (windowed) state.range = linked.span ? windowForStep(turns, ms(linked.span.start_time)) : openingWindow(turns);
+    return state;
+  }, [windowed, turns, linked.span]);
   if (error && isPermissionDenied(error)) return <PermissionDeniedPanel required={P.TRACES_READ} />;
   return (
     <>
@@ -128,8 +136,13 @@ const Loaded = ({ sessionId, title }) => {
             {error?.response?.status === 404 ? "This session does not exist or has been purged." : "Could not load this session."}
           </Alert>
         )}
-        {!detail && !error && <LinearProgress aria-label="Loading session" />}
-        {detail && (
+        {(!detail || linked.pending) && !error && <LinearProgress aria-label="Loading session" />}
+        {detail && linked.message && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            {linked.message}
+          </Alert>
+        )}
+        {detail && !linked.pending && (
           <SessionDetailProvider
             key={detail.session?.id}
             detail={detail}
@@ -139,7 +152,7 @@ const Loaded = ({ sessionId, title }) => {
             windowed={windowed}
             turns={turns}
             truncated={truncated}
-            initialState={opening ? { range: opening } : undefined}
+            initialState={initialState}
             onRangeChange={windowed ? setWin : undefined}
           >
             <Body loadingSpans={loadingSpans} />

@@ -695,7 +695,7 @@ describe("AppForm for an agent", () => {
   it("asks for the owner and goes back to the agents", async () => {
     renderForm({ kind: "agent" });
     await waitFor(() => expect(picker("model provider")).toBeTruthy());
-    expect(screen.getByRole("link", { name: "Back to agents" })).toHaveAttribute("href", "/admin/agent-identities");
+    expect(screen.getByRole("link", { name: "Back to agent identities" })).toHaveAttribute("href", "/admin/agent-identities");
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "release-bot" } });
     submit();
     expect(await screen.findByText("Owner is required")).toBeInTheDocument();

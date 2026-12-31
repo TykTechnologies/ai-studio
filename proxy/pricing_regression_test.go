@@ -23,6 +23,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtemplate"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -99,12 +100,35 @@ func newStressEnvOn(t *testing.T, db *gorm.DB, days int) *stressEnv {
 	return env
 }
 
-// forEachPricingDB runs fn on SQLite and on Postgres (a schema of its own;
+// forEachPricingDB runs fn on SQLite and on Postgres (a database of its own;
 // skipped unless DATABASE_URL is a Postgres URL).
 func forEachPricingDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 	t.Run("sqlite", func(t *testing.T) { fn(t, setupTestDB(t)) })
 	t.Run("postgres", func(t *testing.T) { fn(t, pricingPostgresDB(t)) })
 }
+
+// pricingSchema is Studio's database with the analytics tables, migrated once
+// for all tests here.
+//
+// A table has the same OID in every copy of a template, and the server lists
+// the index builds and locks of all its databases together. So a test that
+// builds an index concurrently, or reads pg_stat_progress_create_index or
+// pg_locks, must not run beside another on this template (t.Parallel).
+var pricingSchema = pgtemplate.New(func(dsn string) error {
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		return err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+	if err := models.InitModels(db); err != nil {
+		return err
+	}
+	return analytics.Migrate(db)
+})
 
 func pricingPostgresDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -112,28 +136,16 @@ func pricingPostgresDB(t *testing.T) *gorm.DB {
 	if !strings.HasPrefix(dsn, "postgres") {
 		t.Skip("DATABASE_URL is not a Postgres URL")
 	}
-	cfg := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
-	admin, err := gorm.Open(postgres.Open(dsn), cfg)
+	dsn, err := pricingSchema.Copy(t, dsn)
 	require.NoError(t, err)
-	schema := fmt.Sprintf("pricing_regression_%d", time.Now().UnixNano())
-	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	db, err := gorm.Open(postgres.Open(dsn+sep+"search_path="+schema), cfg)
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if sqlDB, err := db.DB(); err == nil {
 			sqlDB.Close()
 		}
-		admin.Exec("DROP SCHEMA " + schema + " CASCADE")
-		if sqlDB, err := admin.DB(); err == nil {
-			sqlDB.Close()
-		}
 	})
-	require.NoError(t, models.InitModels(db))
-	require.NoError(t, analytics.Migrate(db))
+	require.NoError(t, models.RegisterJoinModels(db))
 	return db
 }
 

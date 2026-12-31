@@ -81,6 +81,11 @@ const (
 // (grpc budgetUsageTracker) and usage telemetry (TokenTotals) read only the
 // rows added since their last pass, found by id, so a changed or removed row
 // would stay counted as it was.
+//
+// The one exception is retention (services/retention), when an administrator has
+// set a period: it deletes rows of days that are older than that and than every
+// reader needs, after it has summed them in UsageDaily. Readers of totals use
+// ReadUsage, which has them from there.
 type LLMChatRecord struct {
 	gorm.Model
 	ID     uint `gorm:"primaryKey"`
@@ -164,6 +169,10 @@ type LLMChatRecord struct {
 	// of the request it judged. Empty when the call had no gateway request
 	// (chat); NULL on older rows.
 	RequestID string `gorm:"size:64;index:idx_llm_chat_records_request_id"`
+	// TraceSpanID is the agent tracing gateway span id (16 hex) of the call, as
+	// on its proxy log, which can be deleted earlier (ChatRecordTraceSpanIndex).
+	// Empty when the call was not traced; NULL on older rows.
+	TraceSpanID string `gorm:"size:16"`
 	// Source is where the record was written: RecordSourceStudio (the
 	// embedded gateway, chat, guardrail judge runs) or RecordSourceEdge
 	// (ingested from a Microgateway). NULL on older rows.
@@ -413,6 +422,11 @@ type ProxyLogAttributes struct {
 	ActingAgent       string    `json:"acting_agent,omitempty"`
 	RequestID         string    `json:"request_id,omitempty"`
 	ClientRequestID   string    `json:"client_request_id,omitempty"`
+	// TraceID and TraceSpanID are the call's trace and step in agent tracing
+	// (hex); absent for a call that was not traced. The trace can be absent for
+	// some time after the call, until it is known.
+	TraceID     string `json:"trace_id,omitempty"`
+	TraceSpanID string `json:"trace_span_id,omitempty"`
 	// LatencyMS and TTFTMS are the end-to-end latency and time to first
 	// token of the attempt's chat record, on the LLM proxy logs (TAS-135);
 	// absent for an attempt without a chat record and on other endpoints.
@@ -461,6 +475,8 @@ func NewProxyLogResponse(log ProxyLog) ProxyLogResponse {
 			ActingAgent:       log.ActingAgent,
 			RequestID:         log.RequestID,
 			ClientRequestID:   log.ClientRequestID,
+			TraceID:           log.TraceID,
+			TraceSpanID:       log.TraceSpanID,
 			Identity:          log.AnalyticsIdentity.Export(log.OnBehalfOf, log.ActingAgent, log.AppID),
 		},
 	}
@@ -546,6 +562,11 @@ type ProxyLog struct {
 	// it. Empty while agent tracing is off. The span row's analytics_ref
 	// points the other way.
 	TraceSpanID string `gorm:"size:16;index:idx_proxy_logs_trace_span"`
+	// TraceID is the agent trace (32 hex) of that span. A trace the client
+	// declared is known when the row is written. Any other is decided when the
+	// calls are assembled into traces: it is empty until then, and follows a
+	// call that moves to another trace. NULL on older rows.
+	TraceID string `gorm:"size:32"`
 	// RequestID is the gateway's id for the request (pkg/requestid: the
 	// X-Tyk-AI-Request-ID it answered with, and the request_id of the
 	// request's compliance events). Every failover attempt of one request
