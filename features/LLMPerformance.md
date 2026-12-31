@@ -131,7 +131,7 @@ The roller recomputes hours from `llm_chat_records` and `proxy_logs`. A late row
 
 So the raw tables must keep every row of the hours the roller may still recompute and show: from `now.Truncate(hour) − retention` onwards. A purge cutoff of now − N days is not hour-aligned, so the minimum raw retention for `llm_chat_records` and `proxy_logs` is `PERFORMANCE_ROLLUP_RETENTION_DAYS` + 1 day (36 by default).
 
-Nothing in Studio purges these tables today. The TAS-108 retention work registers this bound with its purge guard (`config.PerformanceConfig.RetentionDays`, or `(*performance.Roller).Retention()`).
+The purge ([DataRetention.md](DataRetention.md)) has this bound as a minimum (`services/retention/limits.go`).
 
 ## API
 

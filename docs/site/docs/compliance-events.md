@@ -316,5 +316,6 @@ These keys are what the bundled filter scripts and the dashboard expect.
 - [Filters → Compliance Event Reporting](filters.md#compliance-event-reporting) — script-level syntax and examples.
 - [Analytics & Monitoring](analytics.md) — the surrounding analytics pipeline.
 - [Edge Gateways](edge-gateways.md) — hub-spoke architecture and the analytics pulse that carries edge events to control.
+- [Data Retention](data-retention.md) — how to have old compliance events deleted.
 - [Telemetry](telemetry.md) — Prometheus / OTEL metrics including `aistudio_compliance_events_total`.
 - [Plugin SDK Changes in v2.1](plugins-sdk-changes-v2.1.md) — `AnalyticsHandler` context change and related SDK updates.

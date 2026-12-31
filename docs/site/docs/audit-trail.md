@@ -60,6 +60,10 @@ The two verification fields say how far to trust the names:
 
 An empty value means that the record doesn't say.
 
+### Deleted records
+
+When AI Studio [deletes old records](./data-retention.md), each run that deleted something has a record: method `SYSTEM`, user "Retention", action **Retention removed records**. The `diff` has the kind of record, the number deleted and the time before which they were. A failed run has the action **Retention failed** and the reason in `error`. If the same failure repeats, it is recorded once.
+
 ### Refused gateway requests
 
 Requests to the gateway are not part of the audit trail, with two exceptions: the [on-behalf-of hints](#on-behalf-of-hints) below, and these refusals:

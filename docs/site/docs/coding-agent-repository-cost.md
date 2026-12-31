@@ -168,7 +168,7 @@ This only finds calls whose client named one of these commits. A client usually 
 
 ## After calls are deleted
 
-By default, AI Studio keeps all calls. If older ones are deleted, AI Studio first adds them up per repository and day:
+By default, AI Studio keeps all calls. If older ones are [deleted](./data-retention.md), AI Studio first adds them up per repository and day:
 
 - **Cost by repository** stays the same.
 - **Sessions and revisions can't be looked up** for the deleted calls. The answer then says `incomplete: true`, and `purged_before` is the day before which calls are deleted.

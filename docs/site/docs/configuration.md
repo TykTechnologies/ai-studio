@@ -335,6 +335,9 @@ Hourly performance rollups (TTFT, output speed, end-to-end latency, gateway over
 
 A setting applies to hours rolled up after the change; hours already rolled up keep their values. See [LLM Performance](./llm-performance.md) for the views these settings drive.
 
+### Data Retention
+How long chat records, proxy logs and compliance events are kept is stored in the database and has no environment variables. By default everything is kept. `PERFORMANCE_ROLLUP_RETENTION_DAYS` plus one day is the shortest period for chat records and proxy logs, 36 days by default. See [Data Retention](./data-retention.md).
+
 ### Message Queue Configuration
 *   Queue Type (`QUEUE_TYPE`): `inmemory` (default), `nats`, or `postgres`
 *   Buffer Size (`QUEUE_BUFFER_SIZE`): Default 100

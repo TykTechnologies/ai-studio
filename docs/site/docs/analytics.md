@@ -86,6 +86,14 @@ The cost of coding agents, per agent type and per session, is under **Coding age
 
 The provider and model pages have a **Performance** section. It shows time to first token, output speed, end-to-end latency, error rates and where the time goes (gateway or provider), at a percentile you choose. See [LLM Performance](./llm-performance.md).
 
+### Days are UTC days
+
+Daily charts and reports use UTC days, whatever time zone the server or the database is set to. Before 2.4, charts on PostgreSQL used the time zone of the database session.
+
+### How long records are kept
+
+By default, all records are kept. An administrator can have old ones deleted; usage and cost reports then still show the same totals. See [Data Retention](./data-retention.md).
+
 ## Integration with Other Systems
 
 *   **[Budget Control](./llm-management.md#budget-control-system):** Analytics data (specifically cost) is likely used by the Budget Control system to track spending against defined limits.
