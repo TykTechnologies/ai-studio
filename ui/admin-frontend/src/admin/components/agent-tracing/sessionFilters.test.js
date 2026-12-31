@@ -75,7 +75,7 @@ describe("query body", () => {
 
   it("converts units and carries state filters and the cursor in the body", () => {
     const url = { ...emptyUrlFilters(), range: "1h", app: "7", errors: "no", gw: "yes", weak: true, costMin: "0.25", durMax: "90", session: UUID };
-    const state = { ...emptyStateFilters(), agent: " planner ", model: "gpt-4.1", tool: "search", endUser: "alice@example.com", externalId: "conv-1" };
+    const state = { ...emptyStateFilters(), agent: " planner ", model: "gpt-4.1", tool: "search", endUser: "alice@example.com", onBehalfOf: " bob@example.com ", actingAgent: " bot-1 ", externalId: "conv-1" };
     expect(toQueryBody(url, state, { now, cursor: "abc" })).toEqual({
       sort: "-started_at",
       limit: 50,
@@ -92,6 +92,8 @@ describe("query body", () => {
       model: "gpt-4.1",
       tool: "search",
       end_user: "alice@example.com",
+      on_behalf_of: "bob@example.com",
+      acting_agent: "bot-1",
       external_id: "conv-1",
       cursor: "abc",
     });
