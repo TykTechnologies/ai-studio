@@ -1,6 +1,6 @@
 # Integrity Alerts (Enterprise)
 
-A coding agent does what its instructions say. Some of them come from others: an MCP server describes its own tools, and a repository brings its own `CLAUDE.md` or `AGENTS.md`. **Agents > Integrity alerts** tells you when such a text changes after you approved it, or hides something from people who read it.
+A coding agent does what its instructions say. Some of them come from others: an MCP server describes its own tools, and a repository brings its own `CLAUDE.md` or `AGENTS.md`. **Agents > Integrity alerts** tells you when such a text changes after you approved it, or hides something from people who read it. It can only check what an agent sends, and for the tools of MCP servers in Codex [you can't rely on it](#limits).
 
 > **An alert blocks nothing.** The agent has the text by the time you see the alert. To stop a tool, use [tool rules](./coding-agent-tool-rules.md) or remove the MCP server from the [policy](./coding-agent-policies.md).
 
@@ -58,7 +58,7 @@ Some tools have a different description in each project. Select **Stop watching*
 - Changes open no alert any more. Hidden text still does.
 - All versions are still recorded, and the list says who stopped watching and when.
 
-**Codex's own tool `functions/exec` has more than one normal version.** After you approve one, expect an alert for each of the others the first time it is used. Approve each once, or stop watching the tool if its text keeps changing.
+**Codex's own tool `functions/exec` has more than one normal version.** Codex CLI 0.180.0 has two. Which one it sends depends on the model, and sub-agents can get the other one. A new Codex version can bring others. After you approve one, expect an alert for each of the others the first time it is used. Approve each once, or stop watching the tool if its text keeps changing.
 
 ### Changes during a session
 
@@ -94,6 +94,7 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 
 - **A renamed tool counts as new.** It opens no alert, unless it hides text.
 - **All definitions are new again** after the context ledger gets a new key, and after an upgrade that changes how definitions are compared. Approve them again.
+- **The tools of MCP servers in Codex:** don't rely on an alert when one of them changes. Codex doesn't always send their definitions, and what it doesn't send isn't checked.
 - **Tools that the vendor provides or calls itself** are not checked, such as web search or an MCP server that the vendor connects to. The gateway doesn't see their definitions.
 - **Some agents don't say where the server's name ends.** Such a tool is listed under its whole name, without a server.
 

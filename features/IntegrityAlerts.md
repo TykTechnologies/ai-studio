@@ -30,7 +30,7 @@ It runs on the [context ledger](ContextLedger.md): what the ledger doesn't recor
 
 ## What a version is
 
-- **Tool definition:** namespace, agent type, wire format, server, tool, and the hash of its canonical JSON without cache markers and what only the vendor reads. Compared with the version of the same tool that was approved last.
+- **Tool definition:** namespace, agent type, wire format, server, tool, and the hash of its canonical JSON without cache markers and what only the vendor reads. Compared with the version of the same tool that was approved last. Only definitions in the request count: Codex doesn't always send those of an MCP server's tools.
 - **Instruction file:** namespace, base name and the hash of its content. The path is only a hash in the session's row.
 - **Both** also have the version of the hash rules and the key's ID. A new key or `PinVersion`/`FilesVersion` makes everything a first sighting.
 
