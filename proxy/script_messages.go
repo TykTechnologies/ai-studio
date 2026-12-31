@@ -235,9 +235,11 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 
 func chatMessage(c chatContent, texts []segments.Segment) scriptMessage {
 	m := scriptMessage{role: c.role, leaves: texts, parts: c.path}
+	var text strings.Builder
 	for _, l := range texts {
-		m.text += l.Text
+		text.WriteString(l.Text)
 	}
+	m.text = text.String()
 	return m
 }
 
@@ -396,7 +398,9 @@ const googleSettings = " generationConfig generation_config safetySettings safet
 // isSetting reports that the top-level field name is a setting of format or
 // shape. Scripts never see one as a message, whatever it holds.
 func isSetting(format, shape, name string) bool {
-	return strings.Contains(settings[""]+settings[format]+settings[shape], " "+name+" ")
+	return slices.ContainsFunc([]string{"", format, shape}, func(of string) bool {
+		return slices.Contains(strings.Fields(settings[of]), name)
+	})
 }
 
 // promptFields returns the top-level fields of the body that may hold text for
@@ -774,11 +778,19 @@ func (m scriptMessage) editLeaves(text string, doc *segments.Doc) ([]segments.Ed
 	case 1:
 		return []segments.Edit{{Path: m.leaves[0].Path, Old: m.text, New: text}}, nil
 	}
+	// How much of the start and of the end is as it was.
+	head, tail, short := 0, 0, min(len(text), len(m.text))
+	for head < short && text[head] == m.text[head] {
+		head++
+	}
+	for tail < short && text[len(text)-1-tail] == m.text[len(m.text)-1-tail] {
+		tail++
+	}
 	before := 0
-	for i, l := range m.leaves {
-		after := m.text[before+len(l.Text):]
-		if strings.HasPrefix(text, m.text[:before]) && strings.HasSuffix(text, after) && len(text) > before+len(after) {
-			return []segments.Edit{{Path: m.leaves[i].Path, Old: l.Text, New: text[before : len(text)-len(after)]}}, nil
+	for _, l := range m.leaves {
+		after := len(m.text) - before - len(l.Text)
+		if before <= head && after <= tail && len(text) > before+after {
+			return []segments.Edit{{Path: l.Path, Old: l.Text, New: text[before : len(text)-after]}}, nil
 		}
 		before += len(l.Text)
 	}
@@ -818,8 +830,12 @@ func (m scriptMessage) editLeaves(text string, doc *segments.Doc) ([]segments.Ed
 }
 
 // split cuts text where the message's parts met, which it finds by the
-// characters on both sides, or on one. nil when it can't, or a part is empty.
+// characters on both sides, or on one. nil when it can't, or a part is empty,
+// or searching so long a text for so many parts would take seconds.
 func (m scriptMessage) split(text string) []string {
+	if len(m.leaves)*len(text) > 1<<30 {
+		return nil
+	}
 	var out []string
 	for i := 1; i < len(m.leaves); i++ {
 		left, right := m.leaves[i-1].Text, m.leaves[i].Text

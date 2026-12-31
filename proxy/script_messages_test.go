@@ -150,6 +150,9 @@ var scriptViews = []struct {
 	{"keys of a call", "google_ai", "/x", `{"contents":[{"role":"user","parts":[{"text":"a"}]},{"role":"model","parts":[{"functionCall":{"args":{"KEY":""}}}]}]}`, []string{"user: a", "assistant: "}, false},
 	{"known key under an unknown one", "openai", "/x", `{"KEY":{"content":null},"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
 	{"unknown key, null", "openai", "/x", `{"KEY":null,"messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"field without a name", "openai", "/x", `{"":"x","messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"field named like two settings", "openai", "/x", `{"stop user":"x","messages":[{"role":"user","content":"a"}]}`, []string{"user: a"}, false},
+	{"prompt field without a name", "ollama", "/api/generate", `{"":"SECRET","model stream":"b","prompt":"a"}`, []string{"user: SECRET", "user: b", "user: a"}, false},
 	{"unknown role", "openai", "/x", `{"messages":[{"role":"KEY","content":"a"}]}`, []string{"user: a"}, false},
 	{"text under an image", "openai", "/x", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x/i","note":"x"}}]}]}`, []string{"user: "}, false},
 	// What clients send with a plain chat.
@@ -459,6 +462,26 @@ func FuzzScriptMessages(f *testing.F) {
 		}
 		_, _ = v.apply(other, body)
 	})
+}
+
+// A client can send a message in very many small parts: the time must grow with
+// the size of the request, not with its square.
+func BenchmarkScriptMessages_ManyParts(b *testing.B) {
+	p := New(nil, nil, &Config{})
+	for _, parts := range []int{40_000, 160_000} {
+		b.Run(strconv.Itoa(parts), func(b *testing.B) {
+			list := strings.Repeat(`{"type":"text","text":"ab"},`, parts)
+			body := []byte(`{"messages":[{"role":"user","content":[` + list[:len(list)-1] + `]}]}`)
+			b.SetBytes(int64(len(body)))
+			for b.Loop() {
+				v := p.readScriptMessages(nil, "openai", body, nil)
+				out := []map[string]interface{}{{"role": "user", "content": v.messages[0].text + "c"}}
+				if _, err := v.apply(out, body); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func BenchmarkScriptMessages(b *testing.B) {
