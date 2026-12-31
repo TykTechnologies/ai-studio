@@ -103,6 +103,13 @@ var scriptViews = []struct {
 		[]string{"system: s SECRET", "user: a SECRET", "assistant: ok"}, false},
 	{"refusal", "openai", "/v1/chat/completions", `{"messages":[{"role":"assistant","content":null,"refusal":"no"}]}`, []string{"assistant: "}, false},
 	{"a user's name", "openai", "/v1/chat/completions", `{"messages":[{"role":"user","name":"x","content":"a"}]}`, []string{"user: a"}, false},
+	// Requests with an input: only its texts, no keywords, ids or tool definitions.
+	{"bedrock responses", "bedrock", "/openai/v1/responses", `{"instructions":"s SECRET","client_metadata":{"a":"x"},"tools":[{"type":"function","name":"f","description":"x"}],"input":[{"type":"message","id":"i","role":"developer","content":[{"type":"input_text","text":"d"}]},{"role":"user","content":[{"type":"input_text","text":"a SECRET"}]},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}]}`,
+		[]string{"system: s SECRET", "system: d", "user: a SECRET"}, false},
+	{"responses text on bedrock", "bedrock", "/openai/v1/responses", `{"input":"SECRET","tools":[{"name":"x"}]}`, []string{"user: SECRET"}, false},
+	{"interactions", "google_ai", "/v1beta/interactions", `{"system_instruction":"s SECRET","tools":[{"type":"function","name":"f"}],"input":[{"type":"user_input","content":[{"type":"text","text":"a SECRET"},{"type":"image","data":"AA","mime_type":"image/png"}]},{"type":"thought","signature":"g","summary":[{"type":"text","text":"hm"}]},{"type":"function_call","id":"c","name":"f","arguments":{"a":"x"}},{"type":"function_result","call_id":"c","result":[{"type":"text","text":"r"}]},{"type":"model_output","content":[{"type":"text","text":"ok"}]},{"type":"text","text":"b SECRET"}]}`,
+		[]string{"system: s SECRET", "user: a SECRET", "assistant: ok", "user: b SECRET"}, false},
+	{"interactions text", "google_ai", "/v1beta/interactions", `{"system_instruction":"s","tools":[{"name":"f"}],"input":"SECRET"}`, []string{"system: s", "user: SECRET"}, false},
 	{"text under a tool argument's id", "anthropic", "/v1/messages", `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"c","input":{"id":"x"}}]}]}`, []string{"assistant: "}, false},
 	{"text beside an image", "anthropic", "/v1/messages", `{"messages":[{"role":"user","content":[{"type":"image","note":"x","source":{"type":"base64","media_type":"image/png","data":"AA"}}]}]}`, []string{"user: "}, false},
 	// Text a script does not see, each beside a message it does see.

@@ -114,19 +114,23 @@ type chatContent struct {
 	role llms.ChatMessageType
 }
 
+// inputText are the strings of a request with an input that is a text or texts.
+var inputText = regexp.MustCompile(`^/(instructions|system_instruction|input(/\d+)?)$`)
+
 // readPrompt reads a prompt, or a body of a shape nobody knows: every string
-// but the settings'.
+// but the settings'. Beside an input there are tool definitions and ids too.
 func (v *scriptMessages) readPrompt(format string, doc *segments.Doc, leaves []segments.Segment) {
 	if format != segments.FormatBedrock && format != "huggingface" { // which have no reconstructor: an error
 		v.shape = ""
 	}
 	fields := promptFields(format, "", doc)
+	hasInput := fields["input"] != nil && format != "huggingface"
 	for _, l := range leaves {
-		if root, _, _ := strings.Cut(l.Path[1:], "/"); fields[root] == nil {
+		if root, _, _ := strings.Cut(l.Path[1:], "/"); fields[root] == nil || hasInput && !inputText.MatchString(l.Path) {
 			continue
 		}
 		role := llms.ChatMessageTypeHuman
-		if format == segments.FormatOllama && l.Path == "/system" {
+		if (format == segments.FormatOllama && l.Path == "/system") || l.Path == "/instructions" || l.Path == "/system_instruction" {
 			role = llms.ChatMessageTypeSystem
 		}
 		v.messages = append(v.messages, scriptMessage{role: role, text: l.Text, leaves: []segments.Segment{l}})
@@ -145,9 +149,12 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 		list, parts, system = "contents", "parts", []string{"/systemInstruction/parts", "/system_instruction/parts"}
 	case doc.Raw("/messages") == nil:
 		switch input := doc.Raw("/input"); {
-		case format == segments.FormatOllama && len(input) > 0 && input[0] == '[' && doc.Raw("/input/0/role") != nil:
-			// OpenAI's Responses API on Ollama.
-			list, system, shape, v.shape = "input", []string{"/instructions"}, segments.FormatOpenAIResponses, ""
+		case format != "huggingface" && len(input) > 0 && input[0] == '[' && bytes.HasPrefix(doc.Raw("/input/0"), []byte("{")):
+			// OpenAI's Responses API on Ollama or Bedrock, Google's Interactions.
+			list, system, shape = "input", []string{"/instructions", "/system_instruction"}, segments.FormatOpenAIResponses
+			if format != segments.FormatBedrock {
+				v.shape = ""
+			}
 		default:
 			v.readPrompt(format, doc, leaves)
 			return "", true
@@ -173,7 +180,7 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 	}
 	extra := map[int][]scriptMessage{}
 	last := -1
-	if shapeDoc, err := doc.As(shape); err == nil {
+	if shapeDoc, err := doc.As(shape); err == nil && !(google && list == "input") {
 		if units, err := shapeDoc.Units(segments.Options{}); err == nil {
 			for _, u := range units {
 				// A tool result inside a message is not in the view; a tool
@@ -247,15 +254,24 @@ func chatContents(doc *segments.Doc, shape, list, parts string) []chatContent {
 			Type any `json:"type"`
 		}
 		_ = json.Unmarshal(item, &m)
-		if list == "input" && m.Type != nil && m.Type != "message" {
-			continue // a tool's call or output, reasoning
-		}
 		name, _ := m.Role.(string)
+		if list == "input" {
+			switch m.Type {
+			case nil, "message", "user_input":
+			case "model_output":
+				name = "assistant"
+			case "text":
+				out[i] = chatContent{path: path + "/text", role: llms.ChatMessageTypeHuman}
+				continue
+			default:
+				continue // a tool's call or output, reasoning
+			}
+		}
 		role := llms.ChatMessageTypeHuman
 		switch {
 		case name == "assistant" && list != "contents", name == "model" && list == "contents":
 			role = llms.ChatMessageTypeAI
-		case name == "system" && list == "input":
+		case (name == "system" || name == "developer") && list == "input":
 			role = llms.ChatMessageTypeSystem
 		case shape == segments.FormatOpenAI || shape == segments.FormatOllama:
 			switch name {
@@ -280,11 +296,17 @@ func contentOf(path string) string {
 	case "instructions":
 		n = 1
 	case "messages", "input":
+		if t[0] == "input" && len(t) == 3 && t[2] == "text" {
+			return path
+		}
 		if len(t) < 3 || t[2] != "content" {
 			return ""
 		}
 		n = 3
 	case "systemInstruction", "system_instruction", "contents":
+		if len(t) == 1 {
+			return path
+		}
 		n = slices.Index(t, "parts") + 1
 		if n == 0 || n > 3 || (n == 3 && t[0] != "contents") {
 			return ""
