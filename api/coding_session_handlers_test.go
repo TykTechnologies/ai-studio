@@ -190,6 +190,25 @@ func TestCodingSession_Governance(t *testing.T) {
 	assert.Equal(t, []string{repository.URL}, got.Repositories)
 	assert.Equal(t, &SessionCap{Amount: 5}, got.SessionCap)
 
+	// The cap for autonomous sessions counts beside it, for those that say they are.
+	autonomous := models.SessionCap{Scope: models.SessionCapProject, ScopeID: uintStr(*main.ProjectID), AutonomyClass: models.AutonomyAutonomous, Amount: 2,
+		BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}
+	require.NoError(t, f.db.Create(&autonomous).Error)
+	for _, c := range []struct {
+		autonomy models.Autonomy
+		amount   float64
+		want     SessionCap
+	}{
+		{"", 2, SessionCap{Amount: 5}}, {models.AutonomyInteractive, 2, SessionCap{Amount: 5}}, {models.AutonomyUnknown, 2, SessionCap{Amount: 5}},
+		{models.AutonomyAutonomous, 2, SessionCap{Amount: 2, AutonomyClass: "autonomous"}}, {models.AutonomyAutonomous, 8, SessionCap{Amount: 5}},
+	} {
+		require.NoError(t, f.db.Model(&models.LLMChatRecord{}).Where("session_id = ? AND identity_user_id = ?", "main", user.ID).
+			UpdateColumn("autonomy", c.autonomy).Error)
+		require.NoError(t, f.db.Model(&autonomous).UpdateColumn("amount", c.amount).Error)
+		assert.Equal(t, &c.want, get(main.ID, "projects", "agent-types").SessionCap, "%q, %v for autonomous ones", c.autonomy, c.amount)
+	}
+	require.NoError(t, f.db.Delete(&autonomous).Error)
+
 	// The cap needs both settings it can come from, whichever has one, and the
 	// answer is the same without a cap. The rest needs neither.
 	want := got

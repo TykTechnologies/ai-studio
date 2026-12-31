@@ -60,3 +60,34 @@ func TestSessionGovernanceOf_Postgres(t *testing.T) {
 		assert.EqualValues(t, 1, plain.CallsWithoutPolicy)
 	})
 }
+
+// Like a Microgateway, by the latest of the session's own calls that names a class.
+func TestSessionAutonomy_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		call := func(user uint, session, parent string, autonomy models.Autonomy, second int) *models.LLMChatRecord {
+			r := sessionCall(1, user, session, parent, second)
+			r.Autonomy = autonomy
+			return r
+		}
+		storeCalls(t, db,
+			call(2, "resumed", "", models.AutonomyInteractive, 9), call(2, "resumed", "", models.AutonomyAutonomous, 1), call(2, "resumed", "", "", 12),
+			call(3, "resumed", "", models.AutonomyAutonomous, 20), // another user's session of that name
+			call(2, "job", "", models.AutonomyAutonomous, 1), call(2, "below", "job", models.AutonomyUnknown, 2),
+			call(2, "quiet", "", "", 1), call(2, "started", "quiet", models.AutonomyAutonomous, 2))
+		for _, c := range []struct {
+			user    uint
+			session string
+			want    models.Autonomy
+		}{
+			{2, "resumed", models.AutonomyInteractive}, {3, "resumed", models.AutonomyAutonomous}, {2, "job", models.AutonomyAutonomous},
+			{2, "below", models.AutonomyUnknown}, {2, "quiet", ""}, {2, "started", models.AutonomyAutonomous},
+		} {
+			got, err := models.SessionAutonomy(db, sessionUnit(t, db, 1, c.user, c.session).ID)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got, "%s of user %d", c.session, c.user)
+		}
+		got, err := models.SessionAutonomy(db, 9999)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+}

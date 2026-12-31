@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -123,7 +122,7 @@ func (s *SessionSpends) chain(of budget.Session) []sessionKey {
 // Reached reports whether the session or one above it has spent a cap of its own.
 // Each counts with its own agent type and autonomy class; the project is that of
 // their App. All of them are in use then.
-func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
+func (s *SessionSpends) Reached(of budget.Session, caps budget.SessionCaps) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now, reached := s.now(), false
@@ -143,8 +142,8 @@ func (s *SessionSpends) Reached(of budget.Session, caps sessionCaps) bool {
 		}
 		of.Autonomy = e.autonomy
 		for _, of.AgentType = range types {
-			limit, ok := caps.lowest(of)
-			reached = reached || ok && e.spent >= limit
+			limit, ok := caps.Lowest(of)
+			reached = reached || ok && e.spent >= limit.Amount
 		}
 	}
 	return reached
@@ -313,51 +312,3 @@ func (s *SessionSpends) cleanup(run func(func(tx *gorm.DB) error) error) error {
 
 // errSessionCap names neither the session nor the amount.
 var errSessionCap = errors.New("budget exceeded: session spend cap exceeded")
-
-// sessionCapKey is the project or agent type a cap is for, and the autonomy class,
-// "" for every session.
-type sessionCapKey struct{ scope, id, class string }
-
-// sessionCaps are the caps by what they are for.
-type sessionCaps map[sessionCapKey]float64
-
-func newSessionCaps(all, byClass []budget.SessionCapData) sessionCaps {
-	caps := make(sessionCaps, len(all)+len(byClass))
-	for _, c := range all {
-		caps[sessionCapKey{c.Scope, c.ScopeID, c.AutonomyClass}] = c.Amount
-	}
-	for _, c := range byClass {
-		if c.AutonomyClass != "" { // never one for every session
-			caps[sessionCapKey{c.Scope, c.ScopeID, c.AutonomyClass}] = c.Amount
-		}
-	}
-	return caps
-}
-
-// lowest returns the lowest one of the caps of a session's project and agent type,
-// for every session and for its autonomy class. The client names the class, so it only
-// ever adds caps to those for every session.
-func (c sessionCaps) lowest(of budget.Session) (amount float64, ok bool) {
-	if len(c) == 0 {
-		return 0, false
-	}
-	classes := []string{"", of.Autonomy}
-	if of.Autonomy == "" {
-		classes = classes[:1]
-	}
-	add := func(scope, id string) {
-		for _, class := range classes {
-			if v, has := c[sessionCapKey{scope, id, class}]; has && (!ok || v < amount) {
-				amount, ok = v, true
-			}
-		}
-	}
-	if of.ProjectID != 0 {
-		add(models.SessionCapProject, strconv.FormatUint(uint64(of.ProjectID), 10))
-	}
-	if of.AgentType != "" {
-		// A client may declare acme-bot for the catalog's acme_bot.
-		add(models.SessionCapAgentType, models.DiscoveredAgentTypeID(of.AgentType))
-	}
-	return amount, ok
-}

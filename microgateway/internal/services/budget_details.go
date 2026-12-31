@@ -27,7 +27,7 @@ type budgetDetails struct {
 	SessionCaps      []budget.SessionCapData `json:"session_caps,omitempty"`
 	SessionClassCaps []budget.SessionCapData `json:"session_class_caps,omitempty"`
 
-	sessionCaps sessionCaps                               // SessionCaps and SessionClassCaps
+	sessionCaps budget.SessionCaps                               // SessionCaps and SessionClassCaps
 	settings    map[budgetOwner]budget.EdgeBudgetSettings // Budgets
 }
 
@@ -56,7 +56,7 @@ func (b *BudgetDetails) store(d budgetDetails) {
 	for _, s := range d.Budgets {
 		d.settings[budgetOwner{s.Scope, s.ScopeID}] = s
 	}
-	d.sessionCaps = newSessionCaps(d.SessionCaps, d.SessionClassCaps)
+	d.sessionCaps = budget.NewSessionCaps(d.SessionCaps, d.SessionClassCaps)
 	b.p.Store(&d)
 }
 

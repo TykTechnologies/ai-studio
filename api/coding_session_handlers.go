@@ -125,7 +125,10 @@ type CodingSessionGovernance struct {
 	// not there when there is none, for a session without a known user, which is
 	// not capped, and when SessionCapNeeds has something. What was used of it is
 	// the session's usage; Microgateways enforce it by their own count, which can
-	// be lower.
+	// be lower. autonomy_class says that it is the cap for autonomous sessions: it
+	// can only be there if the latest call that says how the agent runs says so.
+	// Microgateways also refuse a session once one above it has spent its own cap;
+	// that is not shown here.
 	SessionCap *SessionCap `json:"session_cap,omitempty"`
 	// SessionCapNeeds is the permissions the caller lacks to see whether the
 	// session has a cap: projects:read for a session in a project, unless they
@@ -333,9 +336,13 @@ func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (Co
 	if project != nil {
 		projectID = project.ID
 	}
-	limit, err := a.service.SessionCapFor(c.Request.Context(), projectID, unit.AgentType)
+	autonomy, err := models.SessionAutonomy(db, unit.ID)
+	if err != nil {
+		return out, err
+	}
+	limit, err := a.service.SessionCapFor(c.Request.Context(), budget.Session{ProjectID: projectID, AgentType: unit.AgentType, Autonomy: string(autonomy)})
 	if limit != nil {
-		out.SessionCap = &SessionCap{Amount: limit.Amount}
+		out.SessionCap = &SessionCap{Amount: limit.Amount, AutonomyClass: limit.AutonomyClass}
 	}
 	return out, err
 }

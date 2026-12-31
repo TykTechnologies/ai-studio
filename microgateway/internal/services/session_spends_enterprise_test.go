@@ -135,7 +135,7 @@ func TestSessionCaps_StopOnlyTheSession(t *testing.T) {
 
 // The lower one of the project's and the agent type's cap counts.
 func TestSessionCaps_Lowest(t *testing.T) {
-	caps := newSessionCaps([]budget.SessionCapData{
+	caps := budget.NewSessionCaps([]budget.SessionCapData{
 		{Scope: "project", ScopeID: "7", Amount: 5}, {Scope: "project", ScopeID: "9", Amount: 2},
 		{Scope: "agent_type", ScopeID: "codex", Amount: 3}, {Scope: "agent_type", ScopeID: "7", Amount: 1},
 		{Scope: "project", ScopeID: "4", Amount: 2, AutonomyClass: "autonomous"},
@@ -165,8 +165,8 @@ func TestSessionCaps_Lowest(t *testing.T) {
 		"a class cap among the caps for every session": {budget.Session{ProjectID: 4}, 0},
 		"which counts for its class":                   {budget.Session{ProjectID: 4, Autonomy: "autonomous"}, 2},
 	} {
-		got, ok := caps.lowest(c.of)
-		assert.Equal(t, c.want, got, name)
+		got, ok := caps.Lowest(c.of)
+		assert.Equal(t, c.want, got.Amount, name)
 		assert.Equal(t, c.want != 0, ok, name)
 	}
 }
