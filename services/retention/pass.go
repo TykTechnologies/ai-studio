@@ -47,10 +47,11 @@ type Run struct {
 // nothing is sealed or deleted then, but late records are still added. With
 // ErrOlderReplica, nothing is sealed, moved or deleted.
 func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
-	if !leads() {
-		return nil, nil
-	}
 	u := s.unheld()
+	unread := u.lookAtStart(ctx) // also when nothing can be deleted yet
+	if !leads() {
+		return nil, unread
+	}
 	runs, err := u.interrupted(ctx)
 	if err != nil {
 		return runs, err
@@ -64,7 +65,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) ([]Run, error) {
 		return runs, err
 	}
 	if sealedBefore.IsZero() && !slices.ContainsFunc(settings, func(r models.RetentionSetting) bool { return r.RetentionDays != nil }) {
-		return runs, nil // everything is kept
+		return runs, unread // everything is kept
 	}
 	if err := u.olderReplicas(ctx); err != nil {
 		return runs, err
