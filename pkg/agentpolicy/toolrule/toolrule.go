@@ -149,9 +149,13 @@ type rule struct {
 	text glob
 	// texts are text and, if the program's name in it has quotes, text without them.
 	// named are text where the case of the name doesn't matter. See anyCase. short are
-	// those without an ending that a shell can leave out: any of endings, or .ps1.
+	// those without an ending that a shell can leave out: any of endings, or .ps1. folded
+	// is for texts that went through foldPath, and lower for those in lower case, nil for
+	// none.
 	texts, named []glob
 	short        [2][]glob
+	folded       glob
+	lower        glob
 
 	server string
 	tool   glob
@@ -174,7 +178,10 @@ func NewSet(rules []Rule) (*Set, error) {
 		case permission.Shell:
 			out.text = newGlob(p.Pattern)
 			out.texts, out.named = []glob{out.text}, nil
-			out.named, out.short = anyCase(p.Pattern)
+			var unclear bool
+			if out.named, out.short, unclear = anyCase(p.Pattern); unclear {
+				out.folded, out.lower = newGlob(foldPath(p.Pattern)), newGlob(strings.ToLower(p.Pattern))
+			}
 			if name, rest, quoted := splitName(p.Pattern); quoted {
 				out.texts = append(out.texts, newGlob(name+rest))
 			}
@@ -219,7 +226,10 @@ func shortened(name string, windows bool) string {
 }
 
 // executable is a path of a program with its ending, which can have blanks in it.
-var executable = regexp.MustCompile(`(?i)^[^"'*]*?[/\\][^"'*]*?` + ending + `(?: |$)`)
+var executable = regexp.MustCompile(`(?i)^((?:[^"']*?[/\\][^"']*?|[a-z]:[^"']*?|(?:[a-z]\*|\*)(?:[^"' ]| +[^-/"' ])*?)` + ending + `)(?:[ *]|$)`)
+
+// hidden is a path that has a wildcard in place of its first separators.
+var hidden = regexp.MustCompile(`(?i)^(?:[a-z]:|(?:\*[^ ]|[a-z]\*)[^ /\\]*(?: +[^-/\\ ][^ /\\]*)*[/\\])`)
 
 // splitName splits a pattern after the name of its program. The name is without its
 // quotes, and quoted if it has any: the line can have others, or none. One that
@@ -256,8 +266,9 @@ func splitName(pattern string) (name, rest string, quoted bool) {
 // with slashes. The end of a path with blanks but without quotes can be in several
 // places. short are the same without the name's ending, as in rule; for .exe, out has
 // them too. A name with a wildcard before its ending has none: without the ending it
-// could be other names, and arguments.
-func anyCase(pattern string) (out []glob, short [2][]glob) {
+// could be other names, and arguments. A path without quotes and ending can go on after
+// a blank, so where its name ends is unclear.
+func anyCase(pattern string) (out []glob, short [2][]glob, unclear bool) {
 	put := func(to *[]glob, text string) {
 		if g := newGlob(text); text != pattern && !slices.ContainsFunc(*to, func(o glob) bool { return slices.Equal(o, g) }) {
 			*to = append(*to, g)
@@ -271,13 +282,18 @@ func anyCase(pattern string) (out []glob, short [2][]glob) {
 	}
 	add := func(name, rest string) {
 		put(&out, lower(name)+rest)
-		if i := strings.IndexByte(name, '*'); i >= 0 {
-			put(&out, lower(name[:i])+name[i:]+rest) // what follows can be an argument
+		for i := range len(name) {
+			if name[i] == '*' { // the name can end there, and an argument follow
+				put(&out, lower(name[:i])+name[i:]+rest)
+			}
 		}
-		full := lower(name)
-		name = strings.TrimRight(full, "*")
+		name, after := name, ""
+		if i := strings.IndexByte(name, '*'); i >= 0 {
+			name, after = name[:i], name[i:]
+		}
+		name = lower(name)
 		all := shortened(name, true)
-		if all == name || strings.Contains(name, "*") {
+		if all == name {
 			return
 		}
 		to := []*[]glob{&short[0]}
@@ -288,23 +304,28 @@ func anyCase(pattern string) (out []glob, short [2][]glob) {
 			to = append(to, &short[1])
 		}
 		for _, to := range to {
-			put(to, all+rest)
-			if name != full {
-				put(to, all+" *"+rest) // not another name that starts the same
+			if strings.Trim(after, "*") == "" {
+				put(to, all+rest)
+			}
+			if after != "" {
+				put(to, all+" "+after+rest) // not another name that starts the same
 			}
 		}
 	}
 	if name, rest, quoted := splitName(pattern); quoted {
 		add(name, rest)
-		return out, short
+		return out, short, false
 	}
 	name, _, _ := strings.Cut(pattern, " ")
 	add(name, pattern[len(name):])
-	if !strings.ContainsAny(name, `/\`) {
-		return out, short
+	if !strings.ContainsAny(name, `/\`) && !hidden.MatchString(pattern) && !executable.MatchString(pattern) {
+		return out, short, false
 	}
-	if end := strings.TrimSuffix(executable.FindString(pattern), " "); end != "" {
-		add(end, pattern[len(end):])
+	if at := executable.FindStringSubmatchIndex(pattern); at != nil {
+		word, _, _ := strings.Cut(pattern[at[3]:], " ")
+		add(pattern[:at[3]+len(word)], pattern[at[3]+len(word):])
+	} else {
+		unclear = true
 	}
 	for { // the words after it that have a separator
 		rest := strings.TrimLeft(pattern[len(name):], " ")
@@ -315,8 +336,11 @@ func anyCase(pattern string) (out []glob, short [2][]glob) {
 		name = pattern[:len(pattern)-len(rest)+len(next)]
 	}
 	add(name, pattern[len(name):])
-	return out, short
+	return out, short, unclear
 }
+
+// foldPath returns s without the differences in case and between the separators of paths.
+func foldPath(s string) string { return strings.ToLower(strings.ReplaceAll(s, `\`, "/")) }
 
 // Evaluate decides about one call. Deny beats ask, and ask beats allow; of
 // several such rules, the first one counts.

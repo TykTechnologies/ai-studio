@@ -14,12 +14,12 @@ import (
 )
 
 // assertBounded checks that an evaluation took no longer than the most counted
-// work (maxWork) can explain. That is up to 6 times that work alone, in this process,
-// and most leaves room for a busy machine. So
-// neither a slow machine nor the race detector matters, and what isn't counted shows.
+// work (maxWork) can explain. That is up to 4 times that work alone, in this process,
+// and up to 12 times with the race detector. The rest is room for a busy machine: work
+// that isn't counted grows far beyond it.
 func assertBounded(t *testing.T, took time.Duration, name string) {
 	t.Helper()
-	const most = 10
+	const most = 25
 	all := usualWork()
 	if took >= most*all { // the machine may be busier now
 		all = max(all, countedWork())

@@ -115,7 +115,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 	words := r.words
 	name := l.program(words[0].text)
 	out.add(join(words))
-	out.add(strings.TrimSpace(c.src[words[0].start:r.end]))
+	out.add(l.written(c, words[0].start, r.end))
 	first := []string{words[0].text}
 	for _, name := range l.names(words[0].text) {
 		if name == words[0].text {
@@ -124,7 +124,7 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 		first = append(first, name)
 		out.add(strings.TrimSpace(name + " " + join(words[1:])))
 		if len(words) > 1 {
-			out.add(name + " " + strings.TrimSpace(c.src[words[1].start:r.end]))
+			out.add(name + " " + l.written(c, words[1].start, r.end))
 		}
 	}
 	if strings.HasPrefix(words[0].text, "=") {
@@ -235,10 +235,14 @@ func (l *line) run(out *simple, r run, c *command, depth int) {
 
 // script reads a text that a shell in the line runs, as that shell does.
 func (l *line) script(shell, text string, depth int) {
-	powershell, foreign, os, null, naming, inside := l.powershell, l.foreign, l.os, l.null, l.naming, l.inside
+	powershell, foreign, os, null, naming, inside, escaped := l.powershell, l.foreign, l.os, l.null, l.naming, l.inside, l.escaped
 	defer func() {
-		l.powershell, l.foreign, l.os, l.null, l.naming, l.inside = powershell, foreign, os, null, naming, inside
+		l.powershell, l.foreign, l.os, l.null, l.naming, l.inside, l.escaped = powershell, foreign, os, null, naming, inside, escaped
 	}()
+	if l.escaped {
+		text = strings.ReplaceAll(text, `\;`, ";")
+	}
+	l.escaped = false
 	switch {
 	case shell == "cmd":
 		l.anyCase, l.endings, l.inside = true, 0, true
@@ -256,8 +260,11 @@ func (l *line) script(shell, text string, depth int) {
 		}
 		other := strings.ReplaceAll(text, `\`, `\\`)
 		apart := cmdApart(other)
+		l.escaped = true
 		l.parse(apart, depth)
+		l.escaped = false
 		l.parse(text, depth)
+		l.escaped = true
 		first := cmdStarts(apart)
 		if first != apart {
 			l.also(func() { l.parse(first, depth) })

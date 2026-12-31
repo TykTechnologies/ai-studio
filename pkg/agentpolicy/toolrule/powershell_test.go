@@ -860,6 +860,37 @@ func TestEvaluate_WildcardNames(t *testing.T) {
 		{`C:\Temp\*.exe *`, windows, []string{`C:\temp\ZAPP.EXE x`, `C:/Temp/a.exe x`}, []string{`C:\Temp\zapp x`, `C:\other\zapp.exe x`, "zapp.exe x"}},
 		{`C:\*\zapp.bat *`, windows, []string{`C:\a\ZAPP.BAT x`, "C:/a/zapp.bat x"}, []string{`C:\a\zapp x`}},
 		{`C:\Tools\Zapp*Push`, windows, []string{`c:\tools\ZAPP x Push`, `c:\tools\ZAPPpush`}, []string{`c:\tools\ZAPP x pull`}},
+		{`C:\*\Zapp*Push*`, windows, []string{`c:\a\ZAPP.exe x Push`, `C:\a\Zapp.exe Push`}, []string{`c:\a\ZAPP.exe x pull`, `c:\a\other Push`}},
+		{`C:\My*\Za*p*Push`, windows, []string{`c:\my\ZAPP x Push`}, []string{`c:\my\ZAPP x pull`, `c:\ZAPP Push`}},
+		{`*Tools\Zapp*Push`, windows, []string{`c:\tools\ZAPP x Push`}, []string{`c:\tools\ZAPP x pull`, `echo Push`}},
+		{`"C:\*\Zapp*Push" X*`, windows, []string{`c:\a\ZAPP Push X`}, []string{`c:\a\ZAPP Push x`}},
+		// With blanks, quoted only in the line.
+		{`C:\*\Za Pp.exe *`, "windows/ windows/posix", []string{`"C:\a\ZA PP.exe" x`, `"c:/a/za pp.exe" x`}, []string{`"C:/a/Za Pp" x`, `"C:/a/Za Qq.exe" x`}},
+		{`C:\My Tools\Za Pp.exe*`, "windows/ windows/posix", []string{`"C:\MY TOOLS\ZA PP.EXE" x`, `"c:/my tools/za pp.exe"`, `"C:/My Tools/Za Pp" x`}, []string{`"C:/My Tools/Za Ppp" x`}},
+		// After the ending, on into the arguments.
+		{"Zapp.exe*Push", everywhere, []string{"zapp.exe x Push", "ZAPP x Push"}, []string{"zapp x pull", "zapper x Push"}},
+		{"Zapp.bat*Push", windows, []string{"zapp.BAT x Push", "ZAPP x Push"}, []string{"zapp x pull", "zapper x Push"}},
+		// A path without an ending and quotes: case counts nowhere on Windows.
+		{`C:\My Tools\Za Pp *`, "windows/ windows/posix", []string{`"c:\my tools\ZA PP" x`, `"C:/my tools/za pp.exe" x`}, []string{`"C:/My Tools/Za Ppp" x`}},
+		{`C:\Tools\Zapp -C *`, windows, []string{`c:\tools\ZAPP -C x`, `C:\Tools\zapp.exe -c x`}, []string{`C:\Tools\zapp -d x`}},
+		{`C:/Tools/Zapp -C *`, "linux/ linux/powershell", []string{"c:/tools/ZAPP -C x"}, []string{"C:/Tools/Zapp -c x"}},
+		{`"C:\Tools\Zapp" -C *`, windows, []string{`c:\tools\ZAPP -C x`}, []string{`C:\Tools\Zapp -c x`}},
+		{`C:\Tools\Zapp.exe -C *`, windows, []string{`c:\tools\ZAPP -C x`}, []string{`C:\Tools\Zapp.exe -c x`}},
+		{"git -C *", everywhere, []string{"git -C x", "GIT -C x"}, []string{"git -c x"}},
+		{`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome *`, "darwin/ darwin/posix", []string{`"/applications/google chrome.app/contents/macos/google chrome" --x`}, []string{`"/applications/google chrome.app/contents/macos/google" --x`}},
+		{`/Applications/Zapp -C *`, "darwin/ darwin/posix", []string{"/applications/zapp -c x"}, []string{"/applications/zapp -d x"}},
+		{`"/Applications/Zapp" -C *`, "darwin/ darwin/posix", []string{"/applications/zapp -C x"}, []string{"/applications/zapp -c x"}},
+		{`/Applications/Zapp a/b*`, "darwin/ darwin/posix", []string{`/applications/zapp A/B`}, []string{`/applications/zapp 'a\b'`}},
+		// A wildcard in place of the first separators, or an ending without any.
+		{`*My Tools\Zapp *`, "windows/ windows/posix", []string{`"C:\my tools\ZAPP" x`}, []string{`"C:/my tools/other" x`}},
+		{`*Za Pp.exe *`, "windows/ windows/posix", []string{`"C:/b/ZA PP.exe" x`}, []string{`"C:/b/za qq.exe" x`}},
+		{"npm* run Build*", everywhere, []string{"npm run Build"}, []string{"npm run build"}},
+		{"git* add a/B*", everywhere, []string{"git add a/B"}, []string{"git add a/b"}},
+		// A semicolon and a backslash are in a line what they were typed as.
+		{"*/*", everywhere, []string{"a/b"}, []string{"echo a; rm b", "cat a.js | wc -c;gzip -c a.js", "git commit -m 'a; b'", "echo a'b; c'd", "echo \"`a; b`\"", "echo ${a:-x; y}", "sh -c 'a; b'", "Write-Output a `; b"}},
+		{`*\*`, windows, []string{`a\b`}, []string{"echo a; rm b"}},
+		{`echo a\*`, windows, []string{`echo a\b`, `cmd /c "echo a\b"`}, []string{"echo a; rm b", `cmd /c "echo a; rm b"`}},
+		{"*/*.sh*", windows, nil, []string{"box claude.sh; box claude-tui.sh; box claude-auto.sh"}},
 		// In quotes.
 		{`"C:\Temp\*.exe" *`, windows, []string{`C:\temp\ZAPP.EXE x`}, []string{`C:\Temp\zapp x`}},
 		{`"curl*.exe" *`, everywhere, []string{"curl.exe x", "Curl64.exe x"}, []string{"curl -s https://a.example/b"}},

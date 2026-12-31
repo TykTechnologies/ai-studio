@@ -31,6 +31,10 @@ type line struct {
 	// that cmd.exe or PowerShell got from the line.
 	widest naming
 	inside bool
+	// folded: the commands have their folded forms.
+	folded bool
+	// escaped: the text is a copy for cmd.exe, with more backslashes than the line has.
+	escaped bool
 	// first: the next text is the line itself. own are then the places in it where its
 	// own shell, if it is known to be a POSIX one, runs a command that starts no other.
 	first bool
@@ -95,6 +99,8 @@ type simple struct {
 	// without quotes and without the variables set for it.
 	raw   string
 	forms []string
+	// folded are the forms for rule.folded or rule.lower, once a rule needs them.
+	folded []string
 	// open are what is known of a form up to where it is not: the shell or
 	// another program puts something there that the line does not say.
 	open []hole
@@ -251,6 +257,8 @@ func (s *simple) key() string {
 
 // cmd reads the line as cmd.exe may, on top of the other readings.
 func (l *line) cmd(command string) {
+	l.escaped = true
+	defer func() { l.escaped = false }()
 	// A backslash escapes nothing, and a carriage return can end a line.
 	other := strings.ReplaceAll(command, `\`, `\\`)
 	if other != command || strings.Contains(command, "\r") {
@@ -313,6 +321,17 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	if !ok || !l.left.take(0) {
 		return false, workLimit
 	}
+	var folded glob
+	fold := strings.ToLower
+	switch l.os {
+	case "windows":
+		folded, fold = r.folded, foldPath
+	case "darwin":
+		folded = r.lower
+	}
+	if folded != nil && !l.folded {
+		l.fold(fold)
+	}
 	of := map[naming][]glob{} // few shells are in a line
 	texts := func(n naming) []glob {
 		t, ok := of[n]
@@ -330,7 +349,8 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	}
 	matched := func(c simple) bool {
 		t := texts(c.naming)
-		return slices.ContainsFunc(c.forms, func(s string) bool { return matches(t, s) })
+		return slices.ContainsFunc(c.forms, func(s string) bool { return matches(t, s) }) ||
+			folded != nil && slices.ContainsFunc(c.folded, func(s string) bool { return matches([]glob{folded}, s) })
 	}
 	if slices.ContainsFunc(l.commands, matched) || slices.ContainsFunc(l.joined, matched) || slices.ContainsFunc(l.fragments, matched) {
 		return true, 0
@@ -339,7 +359,8 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 	for _, commands := range [][]simple{l.commands, l.joined} {
 		for i := range commands {
 			for _, h := range commands[i].open {
-				if l.left.take(1) && slices.ContainsFunc(texts(commands[i].naming), func(g glob) bool { return g.canStart(h.start) }) {
+				if l.left.take(1) && (slices.ContainsFunc(texts(commands[i].naming), func(g glob) bool { return g.canStart(h.start) }) ||
+					folded != nil && folded.canStart(fold(h.start))) {
 					why |= h.why
 				}
 			}
@@ -349,6 +370,24 @@ func (l *line) restricted(r *rule) (match bool, why gap) {
 		why |= workLimit
 	}
 	return false, why
+}
+
+// fold sets the folded forms of all commands.
+func (l *line) fold(fold func(string) string) {
+	l.folded = true
+	for _, commands := range [][]simple{l.commands, l.joined, l.fragments} {
+		for i := range commands {
+			c := &commands[i]
+			for _, s := range c.forms {
+				if !l.left.take(1 + len(s)/8) {
+					return
+				}
+				if s = fold(s); !slices.Contains(c.folded, s) {
+					c.folded = append(c.folded, s)
+				}
+			}
+		}
+	}
 }
 
 func (l *line) parts() int {
@@ -451,10 +490,21 @@ func (l *line) parse(src string, depth int) {
 	}
 }
 
+// written is a part of a command's text as the line has it.
+func (l *line) written(c *command, start, end int) string {
+	text := strings.TrimSpace(c.src[start:end])
+	if l.escaped {
+		return unescape.Replace(text)
+	}
+	return text
+}
+
+var unescape = strings.NewReplacer(`\\`, `\`, `\;`, ";")
+
 // simple adds one command, and reports whether it starts a shell that finds programs in
 // another way. Then the end of the command can be one for that shell.
 func (l *line) simple(c *command, words []word, depth int) (started bool) {
-	out := simple{raw: strings.TrimSpace(c.src[words[0].start:c.end]), writes: c.writes, assigns: assignment.MatchString(words[0].text), naming: l.naming, left: l.left}
+	out := simple{raw: l.written(c, words[0].start, c.end), writes: c.writes, assigns: assignment.MatchString(words[0].text), naming: l.naming, left: l.left}
 	out.forms = []string{out.raw, join(words)}
 	at := len(l.commands)
 	l.commands = append(l.commands, out)
@@ -462,6 +512,14 @@ func (l *line) simple(c *command, words []word, depth int) (started bool) {
 	l.widest = own
 	l.run(&out, run{words: words, end: c.end}, c, depth)
 	out.naming = l.widest
+	if l.escaped { // no shell takes the backslash away in single quotes
+		for i := range out.forms {
+			out.forms[i] = strings.ReplaceAll(out.forms[i], `\;`, ";")
+		}
+		for i := range out.open {
+			out.open[i].start = strings.ReplaceAll(out.open[i].start, `\;`, ";")
+		}
+	}
 	l.naming, l.widest = own, before.with(l.widest)
 	l.commands[at] = out
 	return out.naming != own
