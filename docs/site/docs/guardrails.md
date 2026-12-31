@@ -198,7 +198,7 @@ If Codex prints a definition that it didn't send before, that text is scanned as
 
 So for Codex, don't rely on this scan to find a poisoned MCP tool. Allow only MCP servers that you have checked, with the [`mcp` section of a policy](./coding-agent-policies.md#mcp-servers). Give each one its name and its URL or command: with the name alone, Codex allows any remote server that has this name.
 
-To keep users from adding other servers, you need the Enterprise Edition: lock that section, and [install the policy's file on each machine](./coding-agent-policies.md#how-settings-reach-a-machine), also if AI Studio serves the policy. The setup that users do themselves in the Portal locks nothing, and for Codex it doesn't include this list. In Codex, locking a list of allowed servers [also blocks every plugin](./coding-agent-policies.md#codex).
+To keep users from adding other servers, you need the Enterprise Edition: lock that section, and [install the policy's file on each machine](./coding-agent-policies.md#how-settings-reach-a-machine), also if AI Studio serves the policy. The setup that users do themselves in the Portal locks nothing, and for Codex it doesn't include this list. In Codex, locking a list with at least one allowed server [also blocks every plugin](./coding-agent-policies.md#codex).
 
 #### Refused and blocked requests
 
