@@ -256,6 +256,9 @@ type RateLimitSettingsResponse struct {
 type RateLimitSettingsListResponse struct {
 	Settings      []RateLimitSettingsResponse `json:"settings"`
 	LLMNamespaces []string                    `json:"llm_namespaces"`
+	// ClientAddress is the caller's own address as Studio sees it, for the
+	// check that TRUSTED_PROXIES fits.
+	ClientAddress string `json:"client_address"`
 }
 
 func serializeRateLimitSettings(s *models.RateLimitSettings) RateLimitSettingsResponse {
@@ -283,7 +286,7 @@ func (a *API) listRateLimitSettings(c *gin.Context) {
 		rateLimitError(c, err)
 		return
 	}
-	out := RateLimitSettingsListResponse{Settings: make([]RateLimitSettingsResponse, len(ov.Settings)), LLMNamespaces: ov.LLMNamespaces}
+	out := RateLimitSettingsListResponse{Settings: make([]RateLimitSettingsResponse, len(ov.Settings)), LLMNamespaces: ov.LLMNamespaces, ClientAddress: c.ClientIP()}
 	for i := range ov.Settings {
 		out.Settings[i] = serializeRateLimitSettings(&ov.Settings[i])
 	}

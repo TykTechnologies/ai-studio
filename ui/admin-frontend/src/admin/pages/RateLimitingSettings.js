@@ -242,6 +242,23 @@ const RateLimitingSettings = () => {
             Add namespace
           </Button>
         </Stack>
+        {data.client_address && (
+          <Section title="Limits per address" sx={{ mt: 2 }}>
+            <Typography variant="body2">
+              Your address as AI Studio sees it: <strong>{data.client_address}</strong>
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              AI Studio limits sign-in attempts per address, among others. If this is the address of your proxy or load
+              balancer, everyone behind it shares one limit. Set TRUSTED_PROXIES to the addresses of all your proxies that
+              add the client&apos;s address to X-Forwarded-For, and restart AI Studio.
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              If it only passes connections on (TCP) or replaces the client&apos;s address, as some Kubernetes services do,
+              don&apos;t list it: set TRUSTED_PROXIES to none, also if its address is private. Everyone behind it then
+              counts as one address.
+            </Typography>
+          </Section>
+        )}
       </ContentBox>
     </StyledPaper>
   );

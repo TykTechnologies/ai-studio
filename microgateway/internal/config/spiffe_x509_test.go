@@ -34,7 +34,7 @@ func TestLoad_SPIFFEX509(t *testing.T) {
 		t.Setenv("SPIFFE_X509_HEADER", "X-Amzn-Mtls-Clientcert")
 		_, err := Load("")
 		assert.ErrorContains(t, err, "needs SPIFFE_X509_TRUSTED_PROXIES")
-		for _, bad := range []string{"0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "8000::/1", "10.0.0.0/7", "2000::/15", "lb.example.org", "10.0.0.0/33", "::ffff:10.0.0.0/104"} {
+		for _, bad := range []string{"0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "8000::/1", "10.0.0.0/7", "2000::/15", "lb.example.org", "10.0.0.0/33", "::ffff:10.0.0.0/104", "fe80::1%eth0"} {
 			t.Setenv("SPIFFE_X509_TRUSTED_PROXIES", "10.1.0.0/16,"+bad)
 			_, err = Load("")
 			assert.ErrorContains(t, err, "SPIFFE_X509_TRUSTED_PROXIES", bad)

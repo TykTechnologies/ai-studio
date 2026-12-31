@@ -39,16 +39,17 @@ func stripCompressionHeaders(h http.Header) {
 // request itself and copies no client header otherwise. Its X-Tyk-Project
 // is carried too, so the inner hop resolves the same project and App
 // (DESIGN section 7). Only those headers are carried, as the client sent
-// them; the plugin decides whether to honour the one, and the other only
+// them, and the client's address (setLoopbackClientAddress); the plugin decides whether to honour the one, and the other only
 // orders the guardrails' template search.
 func withClientLoopbackHeaders(r *http.Request, extra http.Header) http.Header {
+	if extra == nil {
+		extra = http.Header{}
+	}
+	setLoopbackClientAddress(r, extra)
 	for _, name := range []string{hdrCompression, templates.HintHeader, projects.HeaderProject} {
 		vs := r.Header.Values(name)
 		if len(vs) == 0 {
 			continue
-		}
-		if extra == nil {
-			extra = http.Header{}
 		}
 		extra[http.CanonicalHeaderKey(name)] = append([]string(nil), vs...)
 	}
