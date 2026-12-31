@@ -1,6 +1,7 @@
 package retention
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func skipDeletes(t *testing.T, db *gorm.DB, which string) (undo func()) {
 	drop := "DROP TRIGGER stays"
 	if isPostgres(db) {
 		create = []string{
-			"CREATE FUNCTION stays() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'",
+			"CREATE OR REPLACE FUNCTION stays() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'",
 			"CREATE TRIGGER stays BEFORE DELETE ON llm_chat_records FOR EACH ROW WHEN (" + which + ") EXECUTE FUNCTION stays()",
 		}
 		drop += " ON llm_chat_records"
@@ -133,6 +134,13 @@ func TestPurge_SealedJustBefore_Postgres(t *testing.T) {
 		assert.Equal(t, []result{{chats, models.RetentionBatch, 3, models.RetentionDone}}, results(purge(t, s)))
 		assert.True(t, passed)
 		assert.EqualValues(t, 2, left(t, db, recent))
+
+		// That day hasn't been checked yet.
+		skipDeletes(t, db, "OLD.id > 0")
+		sealedAgo(t, db, time.Hour)
+		runs := purge(t, s)
+		require.Equal(t, []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
+		assert.Equal(t, "expired chat records that were not deleted: 2", runs[0].Error)
 	})
 }
 
@@ -252,6 +260,63 @@ func TestPurge_CheckGivenUp_Postgres(t *testing.T) {
 		assert.Equal(t, failed, results(purge(t, restarted)), "a restart")
 		keep(db, chats, ptr(39))
 		assert.Equal(t, failed, results(purge(t, s)), "another cutoff")
+	})
+}
+
+// What it has found by then does count.
+func TestPurge_CheckRunsOut_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		s.checkFor = 3 * time.Second
+		n := checks(t, db)
+		require.NoError(t, db.Callback().Row().After("test:checks").Before("gorm:row").Register("test:slow", func(tx *gorm.DB) {
+			if *n == 2 {
+				*n++
+				<-tx.Statement.Context.Done()
+			}
+		}))
+		skipDeletes(t, db, "OLD.id > 0")
+		old(t, db, ago(60), 3)
+		old(t, db, ago(50), 2)
+		for _, left := range []string{"at least 3", "5"} { // the second time it isn't slow
+			runs := purge(t, s)
+			require.Equal(t, []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
+			assert.Equal(t, "expired chat records that were not deleted: "+left, runs[0].Error)
+		}
+	})
+}
+
+// After a check that passed, a later run for the same cutoff is checked too, and so
+// is the one after it when that run failed or was stopped.
+func TestPurge_CheckedAgain_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		failed := []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}
+		old(t, db, ago(60), 1)
+		assert.Equal(t, []result{{chats, models.RetentionBatch, 1, models.RetentionDone}}, results(purge(t, s)))
+
+		undo := skipDeletes(t, db, "OLD.id > 0")
+		old(t, db, ago(50), 2)
+		for range 3 {
+			assert.Equal(t, failed, results(purge(t, s)))
+		}
+		undo()
+		assert.Equal(t, []result{{chats, models.RetentionBatch, 2, models.RetentionDone}}, results(purge(t, s)))
+
+		old(t, db, ago(45), 1)
+		leads, wait := true, s.wait
+		s.wait = func(ctx context.Context, d time.Duration) error {
+			if d == reportTime+time.Second {
+				leads = false // the day is sealed, and nothing deleted
+			}
+			return wait(ctx, d)
+		}
+		_, err := s.Purge(context.Background(), func() bool { return leads })
+		require.NoError(t, err)
+		require.False(t, leads)
+		require.EqualValues(t, 1, left(t, db, ago(45)))
+		skipDeletes(t, db, "OLD.id > 0")
+		assert.Equal(t, failed, results(purge(t, s)))
 	})
 }
 
