@@ -56,7 +56,7 @@ On the policy, select **Edit policy** and add rules in the section **Tool rules*
 
 A rule matches the whole value. In commands and MCP tools, `*` stands for any characters. In a path, it stays within one folder, and `**` stands for any number of folders.
 
-Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask rules ignore the case of paths and of the name of a program that is run. Write program names in lower case.
+Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask rules ignore the case of the path of a file, and of the name or path of a program that is run. For programs, this also goes for PowerShell on Linux. Write program names in lower case.
 
 | Rule | Matches | Doesn't match |
 |---|---|---|
@@ -69,12 +69,20 @@ Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask
 - **A deny or ask rule applies if any part of a command line matches.** Commands joined with `&&`, `;` or a pipe are looked at one by one.
 - **An allow rule must cover every part.** `shell:npm test` allows `npm test`, but not `npm test && rm -rf build` or `sudo npm test`.
 - **Read and write rules are about the agent's file tools,** not about commands that read or write a file. Add a `shell:` rule for those.
-- **A program is matched by the name in the command.** Use the short name, such as `shell:git push *`. A rule with a full path matches only commands that name exactly this path; one that ends in `.exe` doesn't match the same path without it. If a program has several names, add a rule for each.
+- **A rule with a path is about that path. To forbid a program, use its name.** A deny or ask rule such as `shell:git push *` also applies to `/usr/bin/git push origin main`. If a program has several names, add a rule for each.
+- **Put a program's path in quotes if it has blanks in it. Without quotes, the rule ignores upper and lower case for the whole command on Windows and macOS.** On Windows, such a rule also treats `/` and `\` as the same, so `*/*` also matches `src\a.go`. Both are about deny and ask rules with a path that doesn't have an ending such as `.exe`.
+- **On Windows, a deny or ask rule for a program covers all its usual endings:** `.com`, `.exe`, `.bat`, `.cmd`, `.vbs`, `.vbe`, `.js`, `.jse`, `.wsf`, `.wsh`, `.msc`, `.cpl`, `.ps1`, and none. So `zapp`, `zapp.exe` and `zapp.exe*` all cover `zapp`. Any other ending, such as `.py`, is part of the name: write one rule with it and one without. If there is a wildcard before the ending, as in `zapp*.exe`, the command has to have the ending. Add a second rule without it.
+- **Deny and ask rules compare arguments as they are typed,** apart from the rules with a path above. The path in a rule is compared as it is written: `./scripts/a.sh` and `scripts/a.sh` are two different paths for a rule.
+- **An allow rule matches only as written,** with the same case, quotes and endings.
+- **A `*` at the end of an allow rule also covers any further arguments.**
+- **An allow rule for a folder, such as `shell:cat src/*`, doesn't cover a path with `..` after a folder name,** even if the path stays inside the folder. The agent's own permissions then decide. With text between two wildcards, as in `*src/*`, this goes for every path in the command. A wildcard at the start of the rule or of a word covers any path, and so does one for the value of an option, as in `--out=*`. So put the folder first if the rule is meant for one folder.
+- **In an allow rule, `../*` covers one level up.** Add a rule for each further level.
 - **An allow rule with a wildcard doesn't cover commands that run other commands,** such as `docker exec`. The agent then asks as usual. The form says so when you write such a rule.
 - **A script's content isn't looked at.** A rule that names a script also applies when a shell runs that script, but not to the commands inside it.
+- **Rules check the command as the agent sends it.** They don't see what a program or the computer's own settings make of it. Use them together with the agent's own permissions and sandbox, not instead of them.
 - **On Windows,** write a folder on a network share as `**/server/share/**`. A leading `//` is refused. If the server has several names, such as a short and a full one, add a rule for each. An allow rule can't name a share.
 
-Keep a policy to a few hundred rules. With many more, checking a long command can end before it is complete, and the call then counts as not fully checked.
+Keep a policy to a few hundred rules. With many more, checking a long command, or one line with many commands, can end before it is complete, and the call then counts as not fully checked.
 
 ### Block when a check fails
 
