@@ -911,8 +911,9 @@ Files: `proto/config_sync.proto`, `proto/common.proto`,
    stored it (no `kind`). Both paths store every grant of the App, and its
    tracing settings and plugin resources when the hub says it sends them in
    full (`AppConfig.settings_complete`); with an older hub the edge keeps what
-   its last snapshot had. Only the guardrail capability, exceptions and prompt
-   templates of an App wait for a push.
+   its last snapshot had. An App's exceptions and prompt templates wait for a
+   push, and so does a guardrail capability more relaxed than the pushed one; a
+   stricter one arrives with the App.
 7. **Compatibility.** An old hub answers `Unimplemented`: the edge logs it
    and stays on demand. An old edge never calls the RPC. Combined with
    Phase 3, the synced list is what a restarted edge validates against.

@@ -309,6 +309,8 @@ AI Studio suggests a capability, with its reasons, from what it can see of the a
 - If a guardrail filter is attached to one of the app's LLMs (in any mode), the reset is visible: the app editor warns before saving, the response says so (`guardrail_capability_reset: true`), the app page shows who changed what and when, and full administrators are notified to attest again. Exceptions the reset puts below the floor stop applying until then.
 - Otherwise the attestation is cleared quietly. It has no effect without a guardrail; if one is attached later the app starts at the strictest tier and shows the suggestion.
 
+The change and the reset are saved together, or not at all. Edge gateways apply the reset when they get the changed app, within 5 minutes by default, without a push. Attesting a more relaxed capability than the one you last pushed [needs a push](./edge-gateways.md#guardrail-exceptions).
+
 **Known limitation:** an edit that widens what an app can do without changing its bindings, such as a POST operation added to a bound tool's OpenAPI spec or an MCP server's `readOnlyHint` annotations changing, does not reset the attestation. Attest the app again after such an edit.
 
 #### Floors

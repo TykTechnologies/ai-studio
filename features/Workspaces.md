@@ -219,10 +219,10 @@ Configuration reaches edges by **push** (`POST /edges/:edge_id/reload`, `/namesp
 **Foreign** (`services.PendingChangeIsForeign`):
 - A change on a stamped type is foreign to W when another Workspace owns it.
 - Unstamped types (plugins, model prices) are foreign to every W, since they're global configuration.
-- Apps, OAuth clients and access tokens never stain: they are never pending. An App's guardrail capability does.
+- Apps, OAuth clients and access tokens never stain: they are never pending. A change to an App's guardrail capability does (`apps.guardrail_capability_changed_at`).
 - An unknown type stains (fail closed).
 
-**Moves** bump `updated_at` and are attributed to their **destination**. So a move stains every Workspace-limited push except the destination's (an App's move only if it has a guardrail capability), and no record of the source is kept. Deleting a Workspace moves its objects to the Default (§5), so those count as moves to the Default.
+**Moves** bump `updated_at` and are attributed to their **destination**. So a move stains every Workspace-limited push except the destination's (an App's move alone is not pending), and no record of the source is kept. Deleting a Workspace moves its objects to the Default (§5), so those count as moves to the Default.
 
 **Namespaces:** objects in the global namespace ship to every namespace, so a pending change to one of them is pending in, and can stain, every namespace's push.
 
