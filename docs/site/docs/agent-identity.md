@@ -279,9 +279,11 @@ A coding tool such as Claude Code or Codex can sign its user in to AI Studio and
 
 Hub-managed Microgateways accept the token on LLM endpoints, for the models of the App the user approved it for. That App must be active and still belong to the user, and it is never an agent. The model list (`GET /v1/models`) works too.
 
+On Anthropic endpoints (`/llm/` with an Anthropic LLM, and `/anthropic/`), Microgateways also accept the token in the `X-Api-Key` header, for tools such as GitHub Copilot CLI that send every credential that way. If the request has an `Authorization` header, that one decides instead.
+
 The token is refused:
 
-- by AI Studio's embedded gateway;
+- by AI Studio's embedded gateway, in either header;
 - on an endpoint that has auth plugins, which authenticate it alone;
 - on an endpoint with [token authentication](./token-authentication.md) on, unless it also accepts App keys;
 - on data sources, tools and MCP servers;
