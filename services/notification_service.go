@@ -133,11 +133,9 @@ func (s *NotificationService) NotifyWithOptions(notificationID string, title str
 	// Handle notifications based on flags
 	if userFlags&models.NotifyAdmins != 0 {
 		// Send to admin users
-		var adminIDs []uint
-		if err := s.db.Model(&models.User{}).
-			Where("is_admin = ? AND notifications_enabled = ? AND disabled = ? AND account_type <> ?", true, true, false, models.AccountTypeService).
-			Pluck("id", &adminIDs).Error; err != nil {
-			return fmt.Errorf("error finding admin users: %v", err)
+		adminIDs, err := notifications.Administrators(s.db)
+		if err != nil {
+			return err
 		}
 
 		// Send to each admin
@@ -213,6 +211,16 @@ var (
 	// identifiers such as my_app_v2 keep their underscores.
 	mdItalicUnder = regexp.MustCompile(`(^|[\s(])_([^_\s](?:[^_]*[^_\s])?)_([\s).,;:!?]|$)`)
 )
+
+// InAppText is text as SendOne stores it, for a caller that stores it itself.
+func InAppText(text string) string { return stripMarkup(text) }
+
+// PlainText is a name from outside for a notification's title or content that
+// does not go through SendOne or NotifyWithOptions: without what stripMarkup takes
+// for tags and links, but with every other character that it has.
+func PlainText(name string) string {
+	return stripMarkup(EscapeMarkdown(name))
+}
 
 // stripMarkup removes HTML tags and Markdown decoration from text destined
 // for an in-app notification, keeping the words. It is deliberately blunt:

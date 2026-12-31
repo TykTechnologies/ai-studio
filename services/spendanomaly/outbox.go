@@ -2,9 +2,7 @@ package spendanomaly
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -12,24 +10,13 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
-	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
+	"github.com/TykTechnologies/midsommar/v2/services/eventoutbox"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-const (
-	// outboxPoll is how often the publisher looks for events when it is not
-	// nudged.
-	outboxPoll = 5 * time.Second
-	// outboxClaim is how long a claimed event is reserved for the replica
-	// publishing it; a claim that runs out (a crash) is taken again.
-	outboxClaim = 30 * time.Second
-	// outboxRetention is how long published events are kept.
-	outboxRetention = 14 * 24 * time.Hour
-	// outboxPruneEvery is how often published events are pruned.
-	outboxPruneEvery = time.Hour
-	// outboxBatch bounds the events one pass publishes.
-	outboxBatch = 100
-)
+// outboxClaim is how long a claimed event is reserved for the replica
+// publishing it.
+const outboxClaim = eventoutbox.Claim
 
 // BusPublisher publishes outbox events on the event bus. PubSubBus delivers
 // to subscribers asynchronously, so it reports no delivery errors.
@@ -66,10 +53,8 @@ type Outbox struct {
 	// wake nudges a pass after the lifecycle committed events.
 	wake <-chan struct{}
 
-	cancel      context.CancelFunc
-	done        chan struct{}
-	stopLeading func()
-	lastPrune   time.Time
+	loop      eventoutbox.Loop
+	lastPrune time.Time
 }
 
 // NewOutbox returns the outbox publisher. wake is Store.Written.
@@ -85,54 +70,16 @@ func NewOutbox(db *gorm.DB, pub Publisher, nodeID string, wake <-chan struct{}) 
 	}
 }
 
-// Start runs the publisher in the background until Stop.
-func (o *Outbox) Start() {
-	ctx, cancel := context.WithCancel(context.Background())
-	o.cancel = cancel
-	o.done = make(chan struct{})
-	becameLeader := make(chan struct{}, 1)
-	o.stopLeading = replicas.OnLeading(func() {
-		select {
-		case becameLeader <- struct{}{}:
-		default:
-		}
-	})
-	go func() {
-		defer close(o.done)
-		safe.Loop("spend anomaly outbox", ctx.Done(), func() { o.run(ctx, becameLeader) })
-	}()
+// queue is the outbox table. Without a RetryAfter, a failure stops the pass.
+func (o *Outbox) queue() eventoutbox.Queue {
+	return eventoutbox.Queue{DB: o.db, Model: &models.SpendAnomalyOutbox{}, Kind: "spend anomaly", Node: o.nodeID, Now: o.now}
 }
+
+// Start runs the publisher in the background until Stop.
+func (o *Outbox) Start() { o.loop.Start("spend anomaly outbox", o.wake, o.pass) }
 
 // Stop stops the publisher and waits for it.
-func (o *Outbox) Stop() {
-	if o.stopLeading != nil {
-		o.stopLeading()
-	}
-	if o.cancel == nil {
-		return
-	}
-	o.cancel()
-	select {
-	case <-o.done:
-	case <-time.After(5 * time.Second):
-		logger.Log.Warn().Msg("Spend anomaly outbox stop timed out")
-	}
-}
-
-func (o *Outbox) run(ctx context.Context, becameLeader <-chan struct{}) {
-	ticker := time.NewTicker(outboxPoll)
-	defer ticker.Stop()
-	for {
-		o.pass(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-o.wake:
-		case <-becameLeader:
-		case <-ticker.C:
-		}
-	}
-}
+func (o *Outbox) Stop() { o.loop.Stop() }
 
 // pass publishes what is pending, records the backlog left and prunes, on
 // the leader only. Any other replica records a backlog of 0, so a replica
@@ -142,109 +89,24 @@ func (o *Outbox) pass(ctx context.Context) {
 		o.setBacklog(ctx, 0)
 		return
 	}
-	if _, err := o.PublishPending(ctx); err != nil && ctx.Err() == nil {
-		logger.Log.Warn().Err(err).Msg("Spend anomaly outbox: publishing stopped; retrying on the next pass")
-	}
-	if n, err := o.Backlog(ctx); err != nil {
-		if ctx.Err() == nil {
+	o.queue().Pass(ctx, &o.lastPrune, o.pub.Publish, func() {
+		if n, err := o.Backlog(ctx); err == nil {
+			o.setBacklog(ctx, n)
+		} else if ctx.Err() == nil {
 			logger.Log.Warn().Err(err).Msg("Spend anomaly outbox: counting the backlog failed")
 		}
-	} else {
-		o.setBacklog(ctx, n)
-	}
-	if now := o.now(); now.Sub(o.lastPrune) >= outboxPruneEvery {
-		if _, err := o.Prune(ctx); err != nil && ctx.Err() == nil {
-			logger.Log.Warn().Err(err).Msg("Spend anomaly outbox: pruning failed")
-		} else {
-			o.lastPrune = now
-		}
-	}
+	})
 }
 
 // PublishPending publishes the pending events, oldest first, and returns how
 // many it published. It stops at the first failure, which it returns.
 func (o *Outbox) PublishPending(ctx context.Context) (int, error) {
-	db := o.db.WithContext(ctx)
-	var published int
-	for {
-		now := o.now().UTC()
-		var rows []models.SpendAnomalyOutbox
-		if err := db.Where("published_at IS NULL AND (claimed_until IS NULL OR claimed_until < ?)", now).
-			Order("created_at, event_id").Limit(outboxBatch).Find(&rows).Error; err != nil {
-			return published, fmt.Errorf("load pending spend anomaly events: %w", err)
-		}
-		for _, row := range rows {
-			ok, err := o.publish(ctx, row)
-			if err != nil {
-				return published, err
-			}
-			if ok {
-				published++
-			}
-		}
-		if len(rows) < outboxBatch {
-			return published, nil
-		}
-	}
-}
-
-// publish claims, publishes and marks one event. It returns false when
-// another replica holds the claim.
-func (o *Outbox) publish(ctx context.Context, row models.SpendAnomalyOutbox) (bool, error) {
-	db := o.db.WithContext(ctx)
-	now := o.now().UTC()
-	until := now.Add(outboxClaim)
-	res := db.Model(&models.SpendAnomalyOutbox{}).
-		Where("event_id = ? AND published_at IS NULL AND (claimed_until IS NULL OR claimed_until < ?)", row.EventID, now).
-		Updates(map[string]any{"claimed_by": o.nodeID, "claimed_until": until, "attempts": gorm.Expr("attempts + 1")})
-	if res.Error != nil {
-		return false, fmt.Errorf("claim spend anomaly event %s: %w", row.EventID, res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return false, nil
-	}
-
-	err := o.pub.Publish(ctx, eventbridge.Event{
-		ID:      row.EventID,
-		Topic:   row.Topic,
-		Origin:  o.nodeID,
-		Dir:     eventbridge.DirLocal,
-		Payload: json.RawMessage(row.Payload),
-	})
-	if err != nil {
-		// Release the claim so the next pass retries at once.
-		if uerr := db.Model(&models.SpendAnomalyOutbox{}).Where("event_id = ?", row.EventID).
-			Updates(map[string]any{"claimed_until": nil, "last_error": err.Error()}).Error; uerr != nil {
-			logger.Log.Warn().Err(uerr).Str("event_id", row.EventID).Msg("Spend anomaly outbox: could not record a publish error")
-		}
-		return false, fmt.Errorf("publish spend anomaly event %s: %w", row.EventID, err)
-	}
-
-	// If this fails the claim runs out and the event is published again
-	// with the same event_id, which consumers deduplicate.
-	if err := db.Model(&models.SpendAnomalyOutbox{}).Where("event_id = ?", row.EventID).
-		Updates(map[string]any{"published_at": o.now().UTC(), "claimed_until": nil, "last_error": ""}).Error; err != nil {
-		return true, fmt.Errorf("mark spend anomaly event %s published: %w", row.EventID, err)
-	}
-	return true, nil
+	return o.queue().Publish(ctx, o.pub.Publish)
 }
 
 // Prune deletes events published more than 14 days ago.
-func (o *Outbox) Prune(ctx context.Context) (int64, error) {
-	res := o.db.WithContext(ctx).Where("published_at < ?", o.now().UTC().Add(-outboxRetention)).
-		Delete(&models.SpendAnomalyOutbox{})
-	if res.Error != nil {
-		return 0, fmt.Errorf("prune spend anomaly events: %w", res.Error)
-	}
-	return res.RowsAffected, nil
-}
+func (o *Outbox) Prune(ctx context.Context) (int64, error) { return o.queue().Prune(ctx) }
 
 // Backlog is the number of events not yet published (the outbox backlog
 // metric).
-func (o *Outbox) Backlog(ctx context.Context) (int64, error) {
-	var n int64
-	if err := o.db.WithContext(ctx).Model(&models.SpendAnomalyOutbox{}).Where("published_at IS NULL").Count(&n).Error; err != nil {
-		return 0, fmt.Errorf("count pending spend anomaly events: %w", err)
-	}
-	return n, nil
-}
+func (o *Outbox) Backlog(ctx context.Context) (int64, error) { return o.queue().Backlog(ctx) }

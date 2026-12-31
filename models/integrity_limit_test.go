@@ -73,7 +73,7 @@ func (f flood) see(t *testing.T, db *gorm.DB, now time.Time, calls ...*models.Le
 		all, err = f.store(tx, calls, now)
 		return err
 	}))
-	return opened{all.Alerts, int64(len(all.TooMany))}
+	return opened{int64(len(all.Alerts)), int64(len(all.TooMany))}
 }
 
 func (f flood) limit(t *testing.T, db *gorm.DB, app uint) (l models.IntegrityAlertLimit) {
@@ -313,7 +313,7 @@ func TestIntegrityAlertLimit_Replicas_Postgres(t *testing.T) {
 						}
 						if err := db.Transaction(func(tx *gorm.DB) error {
 							got, err := f.store(tx, calls, now)
-							results[r].Alerts += got.Alerts
+							results[r].Alerts += int64(len(got.Alerts))
 							results[r].TooMany += int64(len(got.TooMany))
 							return err
 						}); err != nil {
@@ -383,7 +383,7 @@ func TestIntegrityAlertLimit_SameVersion_Postgres(t *testing.T) {
 			defer first.Rollback()
 			got, err := f.store(first, []*models.LedgerCallRows{f.call(1, 0, 3, now)}, now)
 			require.NoError(t, err)
-			assert.EqualValues(t, 3, got.Alerts)
+			assert.Len(t, got.Alerts, 3)
 			second := make(chan int64, 1)
 			go func() {
 				var got models.IntegrityOpened
@@ -391,7 +391,7 @@ func TestIntegrityAlertLimit_SameVersion_Postgres(t *testing.T) {
 					got, err = f.store(tx, []*models.LedgerCallRows{f.call(1, 0, 3, now)}, now)
 					return err
 				}))
-				second <- got.Alerts
+				second <- int64(len(got.Alerts))
 			}()
 			waitForLock(t, db, "integrity_alert_limits")
 			require.NoError(t, first.Commit().Error)

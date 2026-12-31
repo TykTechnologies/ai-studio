@@ -82,10 +82,10 @@ func (l *IntegrityAlertLimit) Message() string {
 	return text + " Look into this App and namespace."
 }
 
-// IntegrityOpened is what a batch opened, or opened again: how many alerts of
+// IntegrityOpened is what a batch opened, or opened again: the ids of alerts of
 // versions, and the alerts of Apps with too many of them, also those it raised.
 type IntegrityOpened struct {
-	Alerts  int64
+	Alerts  []uint
 	TooMany []*IntegrityAlertLimit
 }
 
