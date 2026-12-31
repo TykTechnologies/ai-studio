@@ -43,6 +43,11 @@ type ScriptInput struct {
 	// (scripting); empty on other chat, tool and response inputs.
 	Format string `json:"format,omitempty"`
 
+	// MessagesComplete reports, on a proxy request, that Messages leave out no
+	// text of the prompt or conversation. False wherever nobody has checked,
+	// so a script that relies on it is safe by default.
+	MessagesComplete bool `json:"messages_complete"`
+
 	// MessageTools names, for each entry of Messages that is a tool result,
 	// the tool and the call it answers, where the format's extractor knows
 	// them: the OpenAI Responses API, whose tool outputs reach filters as

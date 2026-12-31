@@ -3387,9 +3387,19 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 	}
 
 	// Run REQUEST filters in chain
+	var view *scriptMessages // of bodyBytes, once a script needs it
 	for i, rf := range runners {
 		filter := rf.filter
-		output, err := rf.runner.RunScript(scriptInput, p.gatewayService)
+		in := scriptInput
+		if !filter.IsGuardrail() {
+			if view == nil {
+				view = p.readScriptMessages(r, format, bodyBytes, scriptInput.Messages)
+			}
+			scripted := *scriptInput
+			scripted.Messages, scripted.MessagesComplete, scripted.MessageTools = view.contents(), view.complete, nil
+			in = &scripted
+		}
+		output, err := rf.runner.RunScript(in, p.gatewayService)
 		if err != nil {
 			return nil, fmt.Errorf("script error in filter '%s': %w", filter.Name, err)
 		}
@@ -3406,8 +3416,14 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 		// Apply modifications to the request body for next filter
 		// Prefer Messages array if provided, otherwise use Payload
 		if len(output.Messages) > 0 {
-			// Use message reconstructor to rebuild vendor-specific JSON
-			reconstructed, err := p.messageReconstructorRegistry.Reconstruct(format, output.Messages, bodyBytes)
+			reconstructed, err := []byte(nil), errNotInPlace
+			if !filter.IsGuardrail() {
+				reconstructed, err = view.apply(output.Messages, bodyBytes)
+			}
+			if errors.Is(err, errNotInPlace) {
+				// Use message reconstructor to rebuild vendor-specific JSON
+				reconstructed, err = p.messageReconstructorRegistry.Reconstruct(format, output.Messages, bodyBytes)
+			}
 			if err != nil {
 				return nil, fmt.Errorf("failed to reconstruct request in filter '%s': %v", filter.Name, err)
 			}
@@ -3419,6 +3435,8 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 		} else {
 			continue
 		}
+
+		view = nil
 
 		// Re-extract the messages from the new body for the filters after
 		// this one, if any.
