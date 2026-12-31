@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import testTheme from "../utils/testTheme";
 import CodingSessions from "./CodingSessions";
 import CodingSessionDetail from "./CodingSessionDetail";
+import { GOVERNED_FACTS, factsIn, governedSession } from "../components/coding-agents/governanceTestFixture";
 import apiClient from "../utils/apiClient";
 
 jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
@@ -304,6 +305,14 @@ describe("CodingSessionDetail", () => {
     fireEvent.click(screen.getByRole("link", { name: "Own session" }));
     expect(await screen.findByText("next")).toBeInTheDocument();
     expect(screen.queryByText("claude-sonnet-5-6")).not.toBeInTheDocument();
+  });
+
+  it("shows the rules the session ran under, as the trace header does", async () => {
+    const answer = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) => (url === `${LIST}/5` ? Promise.resolve({ data: { data: governedSession() } }) : answer(url)));
+    renderAt("/admin/coding-sessions/5");
+    await screen.findAllByText("Claude Code 2.1.0");
+    expect(factsIn(document.body)).toEqual(expect.objectContaining(GOVERNED_FACTS));
   });
 
   it("shows not found for a session that is not there", async () => {

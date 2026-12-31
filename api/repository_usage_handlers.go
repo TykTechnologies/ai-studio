@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // Cost per repository, session and revision (TAS-114), in both editions and
@@ -60,6 +61,12 @@ type SessionUsageLookup struct {
 	// when there are more. The usage is that of all.
 	CodingSessionIDs []uint `json:"coding_session_ids"`
 	Truncated        bool   `json:"truncated"`
+	UsageGaps
+}
+
+// UsageGaps says whether calls are missing in a usage because the retention
+// deleted them.
+type UsageGaps struct {
 	// Incomplete says that calls that could belong to it are deleted by now, so
 	// the usage can be too low, or missing: it is not zero cost.
 	Incomplete bool `json:"incomplete"`
@@ -203,12 +210,12 @@ func (a *API) getSessionUsage(c *gin.Context) {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the session's usage")
 		return
 	}
-	first, err := models.SessionsStartedAt(db, ids)
+	gaps, err := sessionUsageGaps(db, ids)
 	if err != nil {
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the session's start")
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read which calls are deleted")
 		return
 	}
-	a.answerLookup(c, SessionUsageLookup{CodingSessionIDs: ids}, usage, func(purgedBefore time.Time) bool { return first.Before(purgedBefore) })
+	answerLookup(c, SessionUsageLookup{CodingSessionIDs: ids, UsageGaps: gaps}, usage)
 }
 
 // repositoryLookup answers for a repository. The address is never in an error:
@@ -232,20 +239,35 @@ func (a *API) repositoryLookup(c *gin.Context, repository string, revision *stri
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get the repository's usage")
 		return
 	}
-	a.answerLookup(c, SessionUsageLookup{CodingSessionIDs: append([]uint{}, found.Sessions...), Truncated: found.MoreSessions}, found.Usage, func(time.Time) bool { return found.Purged })
-}
-
-// answerLookup adds the usage to out, and what is deleted.
-func (a *API) answerLookup(c *gin.Context, out SessionUsageLookup, usage []models.SessionUsage, incomplete func(purgedBefore time.Time) bool) {
-	out.Usage = []CodingSessionUsage{}
-	purgedBefore, err := models.SealedBefore(a.service.DB.WithContext(c.Request.Context()))
+	gaps, err := usageGaps(a.service.DB.WithContext(c.Request.Context()), func(time.Time) (bool, error) { return found.Purged, nil })
 	if err != nil {
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read which calls are deleted")
 		return
 	}
-	if !purgedBefore.IsZero() {
-		out.PurgedBefore, out.Incomplete = &purgedBefore, incomplete(purgedBefore)
+	answerLookup(c, SessionUsageLookup{CodingSessionIDs: append([]uint{}, found.Sessions...), Truncated: found.MoreSessions, UsageGaps: gaps}, found.Usage)
+}
+
+// usageGaps asks incomplete only when calls are deleted at all.
+func usageGaps(db *gorm.DB, incomplete func(purgedBefore time.Time) (bool, error)) (UsageGaps, error) {
+	purgedBefore, err := models.SealedBefore(db)
+	if err != nil || purgedBefore.IsZero() {
+		return UsageGaps{}, err
 	}
+	missing, err := incomplete(purgedBefore)
+	return UsageGaps{Incomplete: missing, PurgedBefore: &purgedBefore}, err
+}
+
+// sessionUsageGaps is the UsageGaps of the sessions' SessionUsages.
+func sessionUsageGaps(db *gorm.DB, workUnitIDs []uint) (UsageGaps, error) {
+	return usageGaps(db, func(purgedBefore time.Time) (bool, error) {
+		first, err := models.SessionsStartedAt(db, workUnitIDs)
+		return first.Before(purgedBefore), err
+	})
+}
+
+// answerLookup adds the usage to out.
+func answerLookup(c *gin.Context, out SessionUsageLookup, usage []models.SessionUsage) {
+	out.Usage = []CodingSessionUsage{}
 	sums := map[string]models.SessionUsage{}
 	for _, u := range usage {
 		s := sums[u.Currency]

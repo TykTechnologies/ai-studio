@@ -102,11 +102,11 @@ func TestCodingSessions(t *testing.T) {
 
 	var one CodingSessionResponse
 	require.Equal(t, http.StatusOK, get(f.api.getCodingSession, analyticsOnly, main.ID, "", &one))
-	assert.Equal(t, main, one.Data)
+	assert.Equal(t, main, one.Data.CodingSession)
 	assert.Equal(t, http.StatusNotFound, get(f.api.getCodingSession, analyticsOnly, 9999, "", nil))
 
 	// The client's own session id needs permission to read the proxy logs.
-	for _, s := range append(all.Data, one.Data) {
+	for _, s := range append(all.Data, one.Data.CodingSession) {
 		assert.Empty(t, s.SessionID)
 	}
 	var ids []string
@@ -137,6 +137,167 @@ func TestCodingSessions(t *testing.T) {
 		assert.Equal(t, models.AgentTypeMismatchUnexpected, c.AgentTypeMismatch)
 		assert.Equal(t, "declared", c.AgentTypeSource, "how sure the type is")
 	}
+}
+
+// The session's own page and the header of its trace read these from here.
+func TestCodingSession_Governance(t *testing.T) {
+	withEnterpriseBudgets(t)
+	f := newWorkspaceFixture(t)
+	app, user := codingSessionCalls(t, f, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	unit := func(user uint, session string) (u models.WorkUnit) {
+		require.NoError(t, f.db.First(&u, "app_id = ? AND user_id = ? AND external_key = ?", app.ID, user, session).Error)
+		return u
+	}
+	main := unit(user.ID, "main")
+	detail := func(id uint, resources ...string) CodingSessionDetail {
+		t.Helper()
+		perms := []authz.Permission{authz.Read("analytics")}
+		for _, r := range resources {
+			perms = append(perms, authz.Read(r))
+		}
+		g := authz.GlobalGrants(authz.NewSet(perms...))
+		c, w := f.ctx(&g, "")
+		c.Params = gin.Params{{Key: "id", Value: uintStr(id)}}
+		f.api.getCodingSession(c)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out CodingSessionResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return out.Data
+	}
+	get := func(id uint, resources ...string) CodingSessionGovernance { return detail(id, resources...).Governance }
+
+	// No policy, no repository, no cap: lists, not null.
+	assert.Equal(t, CodingSessionGovernance{
+		AgentTypeSources: []string{"declared"}, VersionFlags: []models.AgentVersionFlag{},
+		AgentTypeMismatches: []models.AgentTypeMismatch{models.AgentTypeMismatchUnexpected},
+		Policies:            []CodingSessionPolicy{}, CallsWithoutPolicy: 3, Repositories: []string{},
+	}, get(main.ID, "projects", "agent-types"))
+
+	repository := models.VCSRepository{Type: "git", URL: "https://git.example.com/shop"}
+	require.NoError(t, f.db.Create(&repository).Error)
+	require.NoError(t, f.db.Create(&models.WorkUnitRepository{WorkUnitID: main.ID, RepositoryID: repository.ID, FirstSeenAt: main.StartedAt, LastSeenAt: main.StartedAt}).Error)
+	require.NoError(t, f.db.Model(&models.LLMChatRecord{}).Where("request_id IN ?", []string{"req-0", "req-1"}).
+		Updates(map[string]any{"agent_type_source": "token", "agent_version_flag": models.AgentVersionBelowMin,
+			"managed_policy_id": "acme", "managed_policy_version": "3", "managed_policy_verification": "verified"}).Error)
+	require.NoError(t, f.db.Create(&models.SessionCap{Scope: models.SessionCapProject, ScopeID: uintStr(*main.ProjectID), Amount: 5,
+		BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}).Error)
+
+	got := get(main.ID, "projects", "agent-types")
+	assert.Equal(t, []string{"token"}, got.AgentTypeSources, "without the sub-agent's")
+	assert.Equal(t, []models.AgentVersionFlag{models.AgentVersionBelowMin}, got.VersionFlags)
+	assert.Equal(t, []CodingSessionPolicy{{ID: "acme", Version: "3", Verification: "verified", Calls: 2}}, got.Policies)
+	assert.EqualValues(t, 1, got.CallsWithoutPolicy)
+	assert.Equal(t, []string{repository.URL}, got.Repositories)
+	assert.Equal(t, &SessionCap{Amount: 5}, got.SessionCap)
+
+	// The cap needs both settings it can come from, whichever has one, and the
+	// answer is the same without a cap. The rest needs neither.
+	want := got
+	want.SessionCap = nil
+	for _, name := range []string{"with a cap", "without"} {
+		for _, c := range []struct{ has, needs []string }{
+			{nil, []string{"projects:read", "agent-types:read"}}, {[]string{"projects"}, []string{"agent-types:read"}}, {[]string{"agent-types"}, []string{"projects:read"}},
+		} {
+			want.SessionCapNeeds = c.needs
+			assert.Equal(t, want, get(main.ID, c.has...), "%s %v", name, c.has)
+		}
+		nobody := get(unit(0, "main").ID)
+		assert.Nil(t, nobody.SessionCap, "nobody known is not capped")
+		assert.Empty(t, nobody.SessionCapNeeds)
+		require.NoError(t, models.DeleteSessionCaps(f.db, models.SessionCapProject, uintStr(*main.ProjectID)))
+	}
+	got = get(main.ID, "projects", "agent-types")
+	assert.Nil(t, got.SessionCap)
+	assert.Empty(t, got.SessionCapNeeds)
+
+	// What was used is not known any more once calls can be deleted.
+	assert.Equal(t, UsageGaps{}, detail(main.ID).UsageGaps)
+	day := models.UTCDay(main.StartedAt)
+	require.NoError(t, f.db.Create(&models.UsageDailyState{Day: day.AddDate(0, 0, -1)}).Error)
+	gaps := detail(main.ID).UsageGaps
+	assert.False(t, gaps.Incomplete, "older calls")
+	assert.True(t, day.Equal(*gaps.PurgedBefore), gaps.PurgedBefore)
+	require.NoError(t, f.db.Create(&models.UsageDailyState{Day: day}).Error)
+	assert.True(t, detail(main.ID).Incomplete)
+}
+
+// Who may read the caps of the session's project (GET /projects/{id}/session-caps)
+// sees the session's, whichever way they hold that. Anyone else gets the same
+// answer with and without a cap.
+func TestCodingSession_CapPermissions(t *testing.T) {
+	withEnterpriseBudgets(t)
+	f := newWorkspaceFixture(t)
+	f.api.service.Projects = &roleSpy{db: f.db}
+	app, user := codingSessionCalls(t, f, time.Now().UTC().Truncate(time.Second).Add(-time.Hour))
+	var unit models.WorkUnit
+	require.NoError(t, f.db.First(&unit, "app_id = ? AND user_id = ? AND external_key = ?", app.ID, user.ID, "main").Error)
+	projectID := *unit.ProjectID
+	require.NoError(t, f.db.Model(&models.Project{}).Where("id = ?", projectID).UpdateColumn("workspace_id", f.w1).Error)
+	other := &models.Project{Name: "Gemini", BudgetCode: "GEMINI", WorkspaceID: f.w1}
+	require.NoError(t, f.db.Create(other).Error)
+
+	always := []authz.Permission{authz.Read("analytics"), authz.Read("agent-types")}
+	global := authz.GlobalGrants(authz.NewSet(always...))
+	in := func(workspace uint) authz.Grants {
+		return authz.Grants{Global: global.Global, Workspaces: map[uint]authz.Set{workspace: authz.NewSet(authz.Read("projects"))}}
+	}
+	callers := []struct {
+		name   string
+		grants authz.Grants
+		roles  map[uint]string
+		reads  bool
+	}{
+		{"projects read everywhere", authz.GlobalGrants(authz.NewSet(append(always, authz.Read("projects"))...)), nil, true},
+		{"projects read in its Workspace", in(f.w1), nil, true},
+		{"projects read in another Workspace", in(f.w2), nil, false},
+		{"Coordinator of the project", global, map[uint]string{projectID: authz.ProjectCoordinator}, true},
+		{"Lead of the project", global, map[uint]string{projectID: authz.ProjectLead}, true},
+		{"Coordinator of another project", global, map[uint]string{other.ID: authz.ProjectCoordinator}, false},
+		{"nothing", global, nil, false},
+	}
+	ask := func(i int, h gin.HandlerFunc, id uint, out any) int {
+		c, w := f.ctx(&callers[i].grants, "")
+		x, _ := authz.FromContext(c)
+		x.WithProjectRoles(func() (map[uint]string, error) { return callers[i].roles, nil })
+		c.Params = gin.Params{{Key: "id", Value: uintStr(id)}}
+		h(c)
+		if w.Code == http.StatusOK {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), out), w.Body.String())
+		}
+		return w.Code
+	}
+	for _, amount := range []float64{0, 5} { // no cap, then one
+		if amount > 0 {
+			require.NoError(t, f.db.Create(&models.SessionCap{Scope: models.SessionCapProject, ScopeID: uintStr(projectID), Amount: amount,
+				BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}).Error)
+		}
+		for i, c := range callers {
+			name := fmt.Sprintf("%s, cap %v", c.name, amount)
+			var caps SessionCapsResponse
+			assert.Equal(t, c.reads, ask(i, f.api.getProjectSessionCaps, projectID, &caps) == http.StatusOK, "the project's own route: %s", name)
+			var out CodingSessionResponse
+			require.Equal(t, http.StatusOK, ask(i, f.api.getCodingSession, unit.ID, &out), name)
+			got := out.Data.Governance
+			if !c.reads {
+				assert.Nil(t, got.SessionCap, name)
+				assert.Equal(t, []string{"projects:read"}, got.SessionCapNeeds, name)
+				continue
+			}
+			assert.Empty(t, got.SessionCapNeeds, name)
+			if amount == 0 {
+				assert.Nil(t, got.SessionCap, name)
+			} else {
+				assert.Equal(t, &SessionCap{Amount: amount}, got.SessionCap, name)
+			}
+		}
+	}
+
+	// The cap of a deleted project is gone, and nobody could read it.
+	require.NoError(t, models.DeleteSessionCaps(f.db, models.SessionCapProject, uintStr(projectID)))
+	require.NoError(t, f.db.Delete(&models.Project{}, projectID).Error)
+	var out CodingSessionResponse
+	require.Equal(t, http.StatusOK, ask(len(callers)-1, f.api.getCodingSession, unit.ID, &out))
+	assert.Empty(t, out.Data.Governance.SessionCapNeeds)
 }
 
 func TestProxyLogFilters(t *testing.T) {

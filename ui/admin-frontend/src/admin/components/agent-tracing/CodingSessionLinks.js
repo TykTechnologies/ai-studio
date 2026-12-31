@@ -20,33 +20,36 @@ const LookupFailed = () => (
   </Typography>
 );
 
-const Sessions = ({ sessionId }) => {
-  const catalog = useAgentTypeCatalog();
-  const [list, setList] = useState({ data: [], meta: { total_count: 0 } });
-  const [failed, setFailed] = useState(false);
-  const [anchor, setAnchor] = useState(null);
+const NO_SESSIONS = { data: [], meta: { total_count: 0 } };
+
+/**
+ * The coding sessions of a trace, for the parts of its header: { data, meta,
+ * failed }. Without the right to read analytics it asks nothing and has none.
+ */
+export const useCodingSessions = (sessionId) => {
+  const { can } = usePermissions();
+  const allowed = can(P.ANALYTICS_READ);
+  const [answer, setAnswer] = useState(null);
 
   useEffect(() => {
+    setAnswer(null);
+    if (!allowed) return undefined;
     let current = true;
     agentTracingService
       .codingSessions(sessionId)
-      .then((l) => current && setList(l))
-      .catch(() => current && setFailed(true));
+      .then((l) => current && setAnswer(l))
+      .catch(() => current && setAnswer({ ...NO_SESSIONS, failed: true }));
     return () => {
       current = false;
     };
-  }, [sessionId]);
+  }, [sessionId, allowed]);
 
-  if (failed) return <LookupFailed />;
-  const { data, meta } = list;
-  if (data.length === 0) return null;
-  if (data.length === 1) {
-    return (
-      <Button variant="outlined" component={RouterLink} to={`/admin/coding-sessions/${data[0].id}`}>
-        Open coding session
-      </Button>
-    );
-  }
+  return answer || NO_SESSIONS;
+};
+
+const SessionMenu = ({ data, meta }) => {
+  const catalog = useAgentTypeCatalog();
+  const [anchor, setAnchor] = useState(null);
   return (
     <>
       <Button
@@ -81,10 +84,16 @@ const Sessions = ({ sessionId }) => {
   );
 };
 
-/** For the header of a trace: its coding session, or a list of several. */
-export const OpenCodingSession = ({ sessionId }) => {
-  const { can } = usePermissions();
-  return can(P.ANALYTICS_READ) ? <Sessions sessionId={sessionId} /> : null;
+/** For the header of a trace: a link to its coding session, or a list of several. */
+export const OpenCodingSession = ({ sessions: { data, meta, failed } }) => {
+  if (failed) return <LookupFailed />;
+  if (data.length === 0) return null;
+  if (data.length > 1) return <SessionMenu data={data} meta={meta} />;
+  return (
+    <Button variant="outlined" component={RouterLink} to={`/admin/coding-sessions/${data[0].id}`}>
+      Open coding session
+    </Button>
+  );
 };
 
 const Call = ({ spanId, appId }) => {
