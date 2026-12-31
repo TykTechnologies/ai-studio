@@ -94,11 +94,11 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 |---|---|
 | `traces` and `analytics` read | The links connect a trace to a coding session, which names the user |
 | `traces` and `proxy-logs` read | A proxy log has the ID of its trace step. It names the user, or the user the agent acted for |
-| `traces` read alone | Someone who already knows a person's ID or email address can filter by it, and so find that person's sessions and pseudonym |
+| `traces` read alone | Someone who already knows a person's ID, email address or session ID can filter by it, and so find that person's sessions and pseudonym |
 
-The built-in roles Viewer, Editor and Auditor have both `traces` and `analytics` read, and Auditor has `proxy-logs` read too. A role of your own without `analytics` and `proxy-logs` read closes the first two ways, but not the third. Anything else that shows a call's request ID next to a user can also connect the two, such as compliance events.
+The built-in roles Viewer, Editor and Auditor have both `traces` and `analytics` read, and Auditor has `proxy-logs` read too. A role of your own without `analytics` and `proxy-logs` read closes the first two ways, but not the third. Anything else that shows a user next to a call's request ID or session ID can also connect the two.
 
-**Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, the context ledger and tool decisions. The usage record also keeps the ID of the trace step, next to the user. It can still be matched to a step that was already [exported over OpenTelemetry](./agent-tracing.md#opentelemetry-export).
+**Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, the context ledger, tool decisions and compliance events. The usage record also keeps the ID of the trace step, next to the user. It can still be matched to a step that was already [exported over OpenTelemetry](./agent-tracing.md#opentelemetry-export).
 
 ## API
 

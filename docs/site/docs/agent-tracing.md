@@ -103,7 +103,7 @@ Data sealed under either key stays readable. Nothing re-encrypts old content, so
 
 The default Viewer, Editor and Auditor roles do not include `trace-content:read`. Grant it deliberately.
 
-End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user`, `on_behalf_of` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. So someone with only `traces:read` who already knows a person's id or email address can find that person's sessions and pseudonym. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
+End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user`, `on_behalf_of` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. So someone with only `traces:read` who already knows a person's id, email address or session id can find that person's sessions and pseudonym. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
 
 A pseudonym can also be connected to a person by someone who has `analytics:read` or `proxy-logs:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, and for which built-in roles can.
 
@@ -583,7 +583,7 @@ A turn has ended when one of these happens:
 - nothing happens in it for `AGENT_TRACING_TURN_IDLE_TIMEOUT` (5 minutes by default). It is then exported up to about half a minute later.
 
 ::: warning The export is not a complete audit record
-Calls that join a turn after it was exported are stored in AI Studio but not exported. Rely on the traces in AI Studio when you need every call.
+Calls that join a turn after it was exported are stored in AI Studio but not exported. The traces in AI Studio have these calls, but they aren't a complete audit record either: sampling, a full capture queue, retention and purges leave calls out.
 :::
 
 This happens when:
@@ -880,7 +880,7 @@ A session can have calls for more than one end user.
 - **A tool call still waiting to be assembled, in a session of its own**, when only the tool's name connects it to one of the person's calls. A waiting tool call without a session or user loses its content if one of these calls asked for that tool, as long as AI Studio still knows what that call asked for: while the call is waiting itself, or for as long as its entries in the correlation index are kept (`AGENT_TRACING_CORRELATION_KEY_TTL`, 24 hours by default).
 - **Request logs without a span**, for calls that were not sampled or whose span has expired. They follow the retention of the request logs.
 - **Waiting calls that can't be decrypted**, because the key they were sealed with was removed. They are deleted unread when their retention ends.
-- **Coding sessions, usage records, the context ledger and tool decisions.** They stay. A usage record also keeps the ID of the call's trace step next to the user, so it can still be matched to a step that was already exported.
+- **Coding sessions, usage records, the context ledger, tool decisions and compliance events.** They stay. A usage record also keeps the ID of the call's trace step next to the user, so it can still be matched to a step that was already exported.
 - **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
