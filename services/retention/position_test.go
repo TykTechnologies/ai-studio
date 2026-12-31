@@ -479,27 +479,39 @@ func TestPurge_NotFinished_Postgres(t *testing.T) {
 // Another replica, whose lease has just ended, can delete the rows that a batch has
 // picked. The batch then deletes nothing, but there are more.
 func TestPurge_EmptyBatchIsNotTheEnd_Postgres(t *testing.T) {
-	db := pgtest.OpenPostgres(t, 4)
-	s, _ := purger(t, db, nil)
-	keep(db, chats, nil)
-	keep(db, logs, ptr(40))
-	proxyLogs(t, db, deleteBatch+5, ago(50), ago(50))
-	other := db.Begin()
-	defer other.Rollback()
-	require.NoError(t, other.Exec("DELETE FROM proxy_logs WHERE id IN (SELECT id FROM proxy_logs ORDER BY time_stamp, id LIMIT ?)", deleteBatch).Error)
-	done := make(chan []Run, 1)
-	go func() {
-		runs, _ := s.Purge(context.Background(), always)
-		done <- runs
-	}()
-	require.Eventually(t, func() bool {
-		var waiting int64
-		err := db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").Scan(&waiting).Error
-		return err == nil && waiting > 0
-	}, 30*time.Second, 10*time.Millisecond)
-	require.NoError(t, other.Commit().Error)
-	assert.Equal(t, []result{{logs, models.RetentionBatch, 5, models.RetentionDone}}, results(<-done))
-	assert.Zero(t, count(t, db, &models.ProxyLog{}))
+	for _, dataset := range []models.RetentionDataset{logs, chats} {
+		t.Run(string(dataset), func(t *testing.T) {
+			db := pgtest.OpenPostgres(t, 4)
+			s, _ := purger(t, db, nil)
+			if dataset == logs {
+				keep(db, chats, nil)
+				keep(db, logs, ptr(40))
+				proxyLogs(t, db, deleteBatch+5, ago(50), ago(50))
+			} else {
+				old(t, db, ago(50), deleteBatch+5)
+				seal(t, s, ago(50))
+				sealedAgo(t, db, time.Hour)
+			}
+			other := db.Begin()
+			defer other.Rollback()
+			require.NoError(t, other.Exec("DELETE FROM "+string(dataset)+" WHERE id IN (SELECT id FROM "+string(dataset)+" ORDER BY time_stamp, id LIMIT ?)", deleteBatch).Error)
+			done := make(chan []Run, 1)
+			go func() {
+				runs, _ := s.Purge(context.Background(), always)
+				done <- runs
+			}()
+			require.Eventually(t, func() bool {
+				var waiting int64
+				err := db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()").Scan(&waiting).Error
+				return err == nil && waiting > 0
+			}, 30*time.Second, 10*time.Millisecond)
+			require.NoError(t, other.Commit().Error)
+			assert.Equal(t, []result{{dataset, models.RetentionBatch, 5, models.RetentionDone}}, results(<-done))
+			var n int64
+			require.NoError(t, db.Table(string(dataset)).Count(&n).Error)
+			assert.Zero(t, n)
+		})
+	}
 }
 
 // How the database writes a time makes no difference to where the next batch goes
