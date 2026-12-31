@@ -64,6 +64,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 	"github.com/TykTechnologies/midsommar/v2/services/performance"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
+	"github.com/TykTechnologies/midsommar/v2/services/retention"
 	"github.com/TykTechnologies/midsommar/v2/services/scheduler"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
@@ -248,6 +249,10 @@ type Studio struct {
 	stopIntegrity func()
 	// stopRepositories stops the retention of repositories nothing refers to.
 	stopRepositories func()
+	// retention removes expired chat records, proxy logs and compliance events
+	// on the leader, until stopRetention.
+	retention     *retention.Service
+	stopRetention func()
 	// stopToolDecisions stops the retention of tool decisions.
 	stopToolDecisions func()
 	// stopVendorUsage stops the import of what vendors report.
@@ -862,6 +867,9 @@ func New(opts Options) (_ *Studio, err error) {
 		s.tracingShutdown = shutdown
 	}
 
+	// Before the recorder starts: it must not take what this process stores for
+	// proof that the clock is right.
+	s.retention = retention.New(s.db, conf.Performance)
 	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog(), analytics.WithLedgerRollups())
 	if len(opts.AnalyticsSinks) > 0 {
 		s.analyticsPrimary = analytics.GetHandler()
@@ -966,6 +974,9 @@ func New(opts Options) (_ *Studio, err error) {
 			return st.State == dbstate.Writable, st.Failovers
 		})
 	}
+	// Last: it writes to the audit trail, which the API attaches, and a Studio that
+	// doesn't start deletes nothing.
+	s.stopRetention = s.retention.Start(studioLeader{lease: s.leadership}, service.Audit)
 
 	return s, nil
 }
@@ -1197,6 +1208,11 @@ func (s *Studio) stop(ctx context.Context) error {
 		// Streams close here; pushes sent on them and not yet answered go
 		// back to pending for the replica each edge reconnects to.
 		s.control.Stop()
+	}
+	if s.stopRetention != nil {
+		// Before the audit trail, which it writes to, and the cluster: the leader
+		// lease gates it.
+		s.stopRetention()
 	}
 	if s.api != nil {
 		// After the gateway and the edges' streams, which write to it.

@@ -36,7 +36,7 @@ func purger(t *testing.T, db *gorm.DB, pause func()) (*Service, *testClock) {
 	notAtMidnight()
 	s, c := startStudio(t, db, 0)
 	s.lateAfter = New(db, performance(35)).lateAfter
-	require.NoError(t, s.Start(context.Background()))
+	require.NoError(t, s.lookForNewest(context.Background()))
 	between := 50 * time.Millisecond // enough for the writers that wait
 	if isPostgres(db) {
 		between = 20 * time.Millisecond
@@ -334,6 +334,7 @@ func TestPurge_LosesLeaseMidRun_Postgres(t *testing.T) {
 		old(t, db, ago(50), 2*deleteBatch)
 		require.Equal(t, []result{{chats, models.RetentionBatch, deleteBatch, models.RetentionStopped}}, pass())
 		assert.EqualValues(t, deleteBatch, left(t, db, ago(50)))
+		assert.Equal(t, []result{{chats, models.RetentionBatch, deleteBatch, models.RetentionStopped}}, storedRuns(t, db))
 		assert.Empty(t, pass(), "not the leader")
 		other := models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, Outcome: models.RetentionRunning}
 		require.NoError(t, db.Create(&other).Error)
@@ -423,10 +424,13 @@ func TestPurge_MismatchedDay_Postgres(t *testing.T) {
 		assert.EqualValues(t, 4, left(t, db, wrong))
 		assert.Zero(t, left(t, db, next))
 
-		runs = purge(t, s)
-		require.Equal(t, []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
-		assert.True(t, runs[0].Repeated)
-		assert.Len(t, storedRuns(t, db), 1)
+		// The row that says what was removed stays as it is; the repeats share one.
+		for range 2 {
+			runs = purge(t, s)
+			require.Equal(t, []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
+			assert.True(t, runs[0].Repeated)
+			assert.Equal(t, []result{{chats, models.RetentionBatch, 3, models.RetentionFailed}, {chats, models.RetentionBatch, 0, models.RetentionFailed}}, storedRuns(t, db))
+		}
 	})
 }
 
@@ -773,23 +777,83 @@ func TestPurge_InterruptedThenOff(t *testing.T) {
 	s, _ := purger(t, db, nil)
 	keep(db, chats, nil)
 	require.NoError(t, db.Create(&models.RetentionRun{Dataset: logs, Method: models.RetentionBatch, RowsRemoved: 5, Outcome: models.RetentionRunning}).Error)
+	closed := []result{{logs, models.RetentionBatch, 5, models.RetentionInterrupted}}
+	assert.Equal(t, closed, results(purge(t, s)))
+	assert.Equal(t, closed, storedRuns(t, db))
 	assert.Empty(t, purge(t, s))
-	assert.Equal(t, []result{{logs, models.RetentionBatch, 5, models.RetentionInterrupted}}, storedRuns(t, db))
 }
 
-// The same problem with other numbers isn't stored again.
+// The same problem with other numbers stays one row, with the latest of them.
 func TestPurge_SameProblem_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, _ := purger(t, db, nil)
+		failed := []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}
+		var first, row models.RetentionRun
+		check := func(repeated bool, text string) {
+			t.Helper()
+			runs := purge(t, s)
+			require.Equal(t, failed, results(runs))
+			assert.Equal(t, repeated, runs[0].Repeated)
+			assert.Contains(t, runs[0].Error, text)
+			row = models.RetentionRun{}
+			require.NoError(t, db.Last(&row).Error)
+			assert.Equal(t, row.ID, runs[0].ID)
+			assert.Equal(t, row.Error, runs[0].Error)
+			assert.WithinDuration(t, runs[0].StartedAt, row.StartedAt, time.Millisecond)
+			if !repeated {
+				first = row
+			}
+			assert.Equal(t, first.ID, row.ID)
+			assert.Equal(t, repeated, row.StartedAt.After(first.StartedAt))
+		}
 		old(t, db, ago(50), 9)
 		for i, last := range []uint{2, 3, 4} {
 			setLastID(t, db, last)
-			runs := purge(t, s)
-			require.Equal(t, []result{{chats, models.RetentionBatch, 0, models.RetentionFailed}}, results(runs))
-			assert.Contains(t, runs[0].Error, fmt.Sprintf("the last id given out is %d,", last))
-			assert.Equal(t, i > 0, runs[0].Repeated)
+			check(i > 0, fmt.Sprintf("the last id given out is %d,", last))
 			assert.Len(t, storedRuns(t, db), 1)
 		}
+		setLastID(t, db, 9)
+
+		// A sealed day that is one record short, and later fifty.
+		seal(t, s, ago(50))
+		sealedAgo(t, db, 2*time.Minute)
+		for i, short := range []int{1, 50} {
+			require.NoError(t, db.Exec("UPDATE usage_daily_state SET records = ?", 9+short).Error)
+			check(i > 0, fmt.Sprintf("%d", 9+short))
+			assert.Len(t, storedRuns(t, db), 2)
+			assert.EqualValues(t, 9, left(t, db, ago(50)))
+		}
+
+		// A row that says what was removed is not overwritten.
+		require.NoError(t, db.Model(&row).Update("rows_removed", 4).Error)
+		runs := purge(t, s)
+		assert.True(t, runs[0].Repeated)
+		assert.Equal(t, []result{failed[0], {chats, models.RetentionBatch, 4, models.RetentionFailed}, failed[0]}, storedRuns(t, db))
+		purge(t, s)
+		assert.Len(t, storedRuns(t, db), 3)
+	})
+}
+
+// A run that removed something has its own row, also when it fails like the one
+// before it, which removed nothing.
+func TestPurge_SameProblemAfterRemoving_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		wrong := ago(60)
+		old(t, db, wrong, 4)
+		seal(t, s, wrong)
+		sealedAgo(t, db, time.Hour)
+		require.NoError(t, db.Exec("UPDATE usage_daily_state SET records = 5").Error)
+		nothing := result{chats, models.RetentionBatch, 0, models.RetentionFailed}
+		first := purge(t, s)
+		require.Equal(t, []result{nothing}, results(first))
+
+		old(t, db, ago(55), 3)
+		second := purge(t, s)
+		require.Equal(t, []result{{chats, models.RetentionBatch, 3, models.RetentionFailed}}, results(second))
+		assert.Equal(t, first[0].Error, second[0].Error)
+		assert.NotEqual(t, first[0].ID, second[0].ID)
+		assert.Equal(t, []result{nothing, results(second)[0]}, storedRuns(t, db))
 	})
 }
 

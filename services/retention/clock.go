@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -65,6 +66,7 @@ type clockWatch struct {
 	reason        string        // of the hold
 	logged        string        // the last reason that was logged
 	// Not of the clock, but also logged only when they change.
+	older  string                            // replicas
 	raised map[models.RetentionDataset]int   // to a minimum
 	kept   map[models.RetentionDataset]int64 // records without a time
 }
@@ -73,25 +75,21 @@ func newClockWatch(now reading) *clockWatch {
 	return &clockWatch{started: now, last: now, raised: map[models.RetentionDataset]int{}, kept: map[models.RetentionDataset]int64{}}
 }
 
-// doubt returns ErrClock with the reason, and logs it once.
+// doubt returns ErrClock with the reason. It logs it and counts it as a failure
+// once: a hold lasts for a day, also after a normal restart.
 func (w *clockWatch) doubt(reason string) error {
 	err := fmt.Errorf("%w: %s", ErrClock, reason)
 	if w.logged != reason {
 		w.logged = reason
 		logger.Warnf("Retention: %v", err)
+		metrics.RecordRetentionFailure(context.Background(), wholePass)
 	}
 	return err
 }
 
-// Start looks for the newest record of the data sets. Call it before this
-// process writes any, as those have the time of its clock. If it fails, the next
-// pass tries again.
-func (s *Service) Start(ctx context.Context) error {
-	s.watch.mu.Lock()
-	defer s.watch.mu.Unlock()
-	return s.lookForNewest(ctx)
-}
-
+// lookForNewest looks once for the newest record of the data sets from before the
+// Service was created: those of this process have the time of its clock. When it
+// fails, nothing is deleted and the next pass tries again.
 func (s *Service) lookForNewest(ctx context.Context) error {
 	w := s.watch
 	if w.looked {
