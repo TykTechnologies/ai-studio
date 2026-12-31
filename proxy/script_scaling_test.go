@@ -21,9 +21,22 @@ var largeShapes = []struct {
 }{
 	{"messages", "openai", "/x", func(n int) string { return `{"messages":[` + list(n, `{"role":"user","content":"ab"}`) + `]}` }},
 	{"text parts", "openai", "/x", inMessage(`{"type":"text","text":"ab"}`)},
+	{"text parts of white space", "openai", "/x", inMessageOnce(func(n int) string {
+		parts := list(n, `{"type":"text","text":"ab"}`)
+		for i := range int(2 * math.Sqrt(float64(n))) {
+			parts += `,{"type":"text","text":"\n` + strings.Repeat(`\f`, i+1) + `\n"}`
+		}
+		return parts
+	})},
 	{"document parts", "anthropic", "/v1/messages", inMessage(`{"type":"document","source":{"type":"text","data":"ab"}}`)},
 	{"tool results", "anthropic", "/v1/messages", inMessage(`{"type":"tool_result","content":[{"type":"text","text":"ab"}]}`)},
 	{"unknown parts", "openai", "/x", inMessage(`{"type":"new","note":{"a":"ab"}}`)},
+	{"unknown parts of a system prompt", "anthropic", "/v1/messages", func(n int) string {
+		return `{"system":[` + list(n, `{"type":"new","note":"ab"}`) + `],"messages":[{"role":"user","content":"a"}]}`
+	}},
+	{"unknown parts of a system instruction", "google_ai", "/x", func(n int) string {
+		return `{"systemInstruction":{"parts":[` + list(n, `{"note":"ab"}`) + `]},"contents":[{"role":"user","parts":[{"text":"a"}]}]}`
+	}},
 	{"converse messages", "bedrock", "/model/m/converse", func(n int) string {
 		return `{"messages":[` + list(n, `{"role":"user","content":[{"text":"ab"}]}`) + `]}`
 	}},
@@ -64,11 +77,12 @@ var largeShapes = []struct {
 	{"named numbers of the body", "openai", "/x", func(n int) string {
 		return `{"messages":[{"role":"user","content":"a"}],"` + strings.Repeat("x", 8*n) + `":[` + list(n, "1") + `]}`
 	}},
+	// JSON nests at most 10,000 deep.
 	{"nested objects", "openai", "/x", inMessageOnce(func(n int) string {
-		return strings.Repeat(`{"t":"ab","a":`, n/4) + `[` + list(n, "1") + `]` + strings.Repeat("}", n/4)
+		return strings.Repeat(`{"t":"ab","a":`, min(n, 8000)) + `[` + list(n, "1") + `]` + strings.Repeat("}", min(n, 8000))
 	})},
 	{"nested lists", "openai", "/x", inMessageOnce(func(n int) string {
-		return `{"a":` + strings.Repeat("[", n/4) + list(n, "1") + strings.Repeat("]", n/4) + `}`
+		return `{"a":` + strings.Repeat("[", min(n, 8000)) + list(n, "1") + strings.Repeat("]", min(n, 8000)) + `}`
 	})},
 	{"named members of inputs", "huggingface", "/x", func(n int) string { return `{"inputs":{"` + strings.Repeat("x", 8*n) + `":{` + members(n) + `}}}` }},
 }
@@ -108,16 +122,38 @@ func cpuTime() time.Duration {
 // gateway, besides the script: the CPU time, and the bytes allocated.
 func readAndWrite(p *Proxy, format, path, body string) (time.Duration, uint64) {
 	r := httptest.NewRequest("POST", path, nil)
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	start := cpuTime()
-	v := p.readScriptMessages(r, format, []byte(body), nil)
+	return costOf(func() {
+		v := p.readScriptMessages(r, format, []byte(body), nil)
+		out := changeEach(v)
+		_, _ = v.apply(out, []byte(body))
+		v.taken(out)
+	})
+}
+
+// rebuildAndRead is readAndWrite for a script that also adds a message, so
+// that the request is rebuilt, and read again.
+func rebuildAndRead(p *Proxy, format, path, body string) (time.Duration, uint64) {
+	r := httptest.NewRequest("POST", path, nil)
+	return costOf(func() {
+		v := p.readScriptMessages(r, format, []byte(body), nil)
+		out := append(changeEach(v), map[string]interface{}{"role": "user", "content": "x"})
+		_, _ = p.writeScriptMessages(r, format, v, out, []byte(body))
+	})
+}
+
+func changeEach(v *scriptMessages) []map[string]interface{} {
 	out := make([]map[string]interface{}, len(v.messages))
 	for i, m := range v.messages {
 		out[i] = map[string]interface{}{"role": scriptRoleName(m.role), "content": m.text + "c"}
 	}
-	_, _ = v.apply(out, []byte(body))
-	v.taken(out)
+	return out
+}
+
+func costOf(run func()) (time.Duration, uint64) {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := cpuTime()
+	run()
 	took := cpuTime() - start
 	runtime.ReadMemStats(&after)
 	return took, after.TotalAlloc - before.TotalAlloc
@@ -129,23 +165,36 @@ func readAndWrite(p *Proxy, format, path, body string) (time.Duration, uint64) {
 // are compared, without the garbage collector's share, which depends on what else
 // the process holds. With -short the time isn't checked.
 func TestScriptMessages_WorkGrowsWithTheRequest(t *testing.T) {
+	t.Run("changed in place", func(t *testing.T) {
+		workGrowsWithTheRequest(t, readAndWrite, func(string) bool { return true })
+	})
+	// The formats whose reconstructor gathers the system messages in one text.
+	t.Run("rebuilt", func(t *testing.T) {
+		workGrowsWithTheRequest(t, rebuildAndRead, func(format string) bool { return format == "anthropic" || format == "google_ai" })
+	})
+}
+
+func workGrowsWithTheRequest(t *testing.T, cost func(p *Proxy, format, path, body string) (time.Duration, uint64), of func(format string) bool) {
 	p := New(nil, nil, &Config{})
 	const times = 8
 	n, tries := 4000, 5
 	if testing.Short() {
-		n, tries = 1000, 1
+		n, tries = 650, 1
 	} else {
 		defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	}
 	for _, s := range largeShapes {
+		if !of(s.format) {
+			continue
+		}
 		small, large := s.body(n), s.body(times*n)
 		t0, t1 := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
 		var larger float64
 		for range tries {
 			runtime.GC()
-			took0, b0 := readAndWrite(p, s.format, s.path, small)
+			took0, b0 := cost(p, s.format, s.path, small)
 			runtime.GC()
-			took1, b1 := readAndWrite(p, s.format, s.path, large)
+			took1, b1 := cost(p, s.format, s.path, large)
 			t0, t1, larger = min(t0, took0), min(t1, took1), float64(b1)/float64(b0)
 			if t1 <= 3*times*t0 && larger <= 1.5*times {
 				break

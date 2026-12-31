@@ -201,6 +201,54 @@ func TestGet_LargeObjects(t *testing.T) {
 	}
 }
 
+// A member of a large request object is found by its name, not by reading the
+// others.
+func TestGet_LargeObjectsHaveAnIndex(t *testing.T) {
+	for _, n := range []int{smallObject, smallObject + 1, 1000} {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `,"k%d":%d`, i, i)
+		}
+		root, err := parseTree([]byte("{" + b.String()[1:] + "}"))
+		require.NoError(t, err)
+		require.Equal(t, n > smallObject, root.index != nil, "%d members", n)
+		if root.index == nil {
+			continue
+		}
+		assert.Len(t, root.index, n)
+		root.keys = nil // get does not read them
+		for i := range n {
+			assert.Same(t, root.vals[i], root.get(fmt.Sprintf("k%d", i)))
+		}
+		assert.Nil(t, root.get("none"))
+	}
+}
+
+// LeavesOnly changes nothing but the units' texts.
+func TestDoc_LeavesOnly(t *testing.T) {
+	for _, fx := range fixtures {
+		doc, err := Parse(fx.format, []byte(fx.body))
+		if err != nil {
+			continue
+		}
+		check := func(all, leaves []Unit) {
+			require.Len(t, leaves, len(all), fx.name)
+			for i := range all {
+				assert.Empty(t, leaves[i].Text+leaves[i].Joined, fx.name)
+				all[i].Text, all[i].Joined, all[i].sep = "", "", ""
+			}
+			assert.Equal(t, all, leaves, fx.name)
+		}
+		all, err := Generic([]byte(fx.body))
+		require.NoError(t, err)
+		check(all, doc.Generic(Options{LeavesOnly: true}))
+		all, err = doc.Units(Options{})
+		leaves, leavesErr := doc.Units(Options{LeavesOnly: true})
+		assert.Equal(t, err, leavesErr)
+		check(all, leaves)
+	}
+}
+
 func TestDoc_PathBytes(t *testing.T) {
 	body := []byte(`{"a":"x","bb":{"c":["y",1,{"dd":"z"}],"e":null},"f":[]}`)
 	doc, err := Parse(FormatOpenAI, body)

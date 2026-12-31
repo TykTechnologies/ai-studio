@@ -328,6 +328,10 @@ type Options struct {
 	// ToolDefinitions adds a unit for each tool the request offers the
 	// model (see definitions.go), after the conversation's units.
 	ToolDefinitions bool
+	// LeavesOnly leaves Text and Joined empty, for a caller that reads the
+	// units' leaves alone. LeafOffsets and MapRewrite can't be used on such
+	// units, and with ToolCalls a call's Context is empty.
+	LeavesOnly bool
 }
 
 // ExtractUnitsWith is ExtractUnits with opts.
@@ -597,7 +601,9 @@ func (x *extraction) finish() {
 		}
 		renumber[u.Index] = len(kept)
 		u.Index = len(kept)
-		u.buildText()
+		if !x.opts.LeavesOnly {
+			u.buildText()
+		}
 		kept = append(kept, u)
 	}
 	x.units = kept

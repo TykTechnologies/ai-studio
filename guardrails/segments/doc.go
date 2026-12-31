@@ -87,6 +87,16 @@ func (d *Doc) Units(opts Options) ([]Unit, error) {
 	return x.result(), nil
 }
 
+// Generic is Generic on the Doc's body, whatever its format, with opts.
+// LeavesOnly is the one option that applies.
+func (d *Doc) Generic(opts Options) []Unit {
+	x := newExtraction(d.body)
+	x.opts = opts
+	x.generic(d.root)
+	x.finish()
+	return x.result()
+}
+
 // NativeContextManagement is NativeContextManagement on the Doc's body.
 func (d *Doc) NativeContextManagement() bool {
 	return nativeContext(d.format, d.body, d.root)

@@ -92,13 +92,8 @@ func (p *Proxy) readScriptMessages(r *http.Request, format string, body []byte, 
 		v.setBase(base)
 		v.complete = base != nil && readsWhole(format, "", doc, func(path string) bool { return openAIInputText.MatchString(path) })
 	default:
-		units, err := segments.Generic(body)
-		if err != nil {
-			v.setBase(base)
-			return v
-		}
 		var leaves []segments.Segment
-		for _, u := range units {
+		for _, u := range doc.Generic(segments.Options{LeavesOnly: true}) {
 			leaves = append(leaves, u.Leaves...)
 		}
 		v.inPlace, v.doc = true, doc
@@ -201,7 +196,7 @@ func (v *scriptMessages) readChat(r *http.Request, format string, doc *segments.
 	extra := map[int][]scriptMessage{}
 	last := -1
 	if shapeDoc, err := doc.As(shape); err == nil && !(google && list == "input") {
-		if units, err := shapeDoc.Units(segments.Options{}); err == nil {
+		if units, err := shapeDoc.Units(segments.Options{LeavesOnly: true}); err == nil {
 			hidden := map[string]bool{} // by the path of a part
 			for _, u := range units {
 				// A tool result inside a message is not in the view; a tool

@@ -3,6 +3,7 @@ package proxy
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // MessageReconstructor rebuilds vendor-specific request bodies from normalized messages
@@ -94,7 +95,7 @@ func (r *AnthropicMessageReconstructor) Reconstruct(messages []map[string]interf
 	}
 
 	// Separate system messages from user/assistant messages
-	var systemText string
+	var systemText strings.Builder
 	anthropicMessages := make([]map[string]interface{}, 0)
 
 	for _, msg := range messages {
@@ -109,10 +110,10 @@ func (r *AnthropicMessageReconstructor) Reconstruct(messages []map[string]interf
 
 		if role == "system" {
 			// Accumulate system messages
-			if systemText != "" {
-				systemText += "\n"
+			if systemText.Len() > 0 {
+				systemText.WriteByte('\n')
 			}
-			systemText += content
+			systemText.WriteString(content)
 		} else {
 			// Convert role names
 			anthropicRole := role
@@ -130,8 +131,8 @@ func (r *AnthropicMessageReconstructor) Reconstruct(messages []map[string]interf
 	}
 
 	// Update original request
-	if systemText != "" {
-		original["system"] = systemText
+	if systemText.Len() > 0 {
+		original["system"] = systemText.String()
 	} else {
 		delete(original, "system")
 	}
@@ -155,7 +156,7 @@ func (r *GoogleAIMessageReconstructor) Reconstruct(messages []map[string]interfa
 	}
 
 	// Separate system from user/model messages
-	var systemText string
+	var systemText strings.Builder
 	contents := make([]map[string]interface{}, 0)
 
 	for _, msg := range messages {
@@ -169,10 +170,10 @@ func (r *GoogleAIMessageReconstructor) Reconstruct(messages []map[string]interfa
 		}
 
 		if role == "system" {
-			if systemText != "" {
-				systemText += "\n"
+			if systemText.Len() > 0 {
+				systemText.WriteByte('\n')
 			}
-			systemText += content
+			systemText.WriteString(content)
 		} else {
 			// Convert role names
 			googleRole := "user"
@@ -190,10 +191,10 @@ func (r *GoogleAIMessageReconstructor) Reconstruct(messages []map[string]interfa
 	}
 
 	// Update original request
-	if systemText != "" {
+	if systemText.Len() > 0 {
 		original["systemInstruction"] = map[string]interface{}{
 			"parts": []map[string]interface{}{
-				{"text": systemText},
+				{"text": systemText.String()},
 			},
 		}
 	} else {
