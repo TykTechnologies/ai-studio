@@ -1,0 +1,188 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GitHub Copilot CLI settings.json, providers.json and mcp-config.json",
+  "description": "GitHub publishes no schema. Tyk wrote this one from GitHub's documentation (see NOTICE), for the settings that AI Studio writes. A setting that is missing here can still be one that the client has. It covers the settings of all three files.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "allowBypass": {
+          "type": "boolean"
+        },
+        "userPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "network": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowOutbound": {
+                  "type": "boolean"
+                },
+                "allowLocalNetwork": {
+                  "type": "boolean"
+                },
+                "allowedHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "A host name, *.example.com for its subdomains, an IP address or a CIDR block, without scheme, path or port.",
+                    "pattern": "^[^/\\s]+(/[0-9]{1,3})?$"
+                  }
+                },
+                "blockedHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "A host name, *.example.com for its subdomains, an IP address or a CIDR block, without scheme, path or port.",
+                    "pattern": "^[^/\\s]+(/[0-9]{1,3})?$"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "providers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[^/]+$"
+          },
+          "type": {
+            "enum": [
+              "openai",
+              "anthropic"
+            ]
+          },
+          "baseUrl": {
+            "type": "string",
+            "pattern": "^https?://"
+          },
+          "wireApi": {
+            "enum": [
+              "completions",
+              "responses"
+            ]
+          },
+          "apiKeyCommand": {
+            "type": "string",
+            "minLength": 1
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "baseUrl"
+        ]
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "provider": {
+            "type": "string",
+            "pattern": "^[^/]+$"
+          },
+          "maxOutputTokens": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "provider"
+        ]
+      }
+    },
+    "mcpServers": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "local"
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "command",
+              "tools"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "http"
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^https?://"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "type",
+              "url",
+              "tools"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

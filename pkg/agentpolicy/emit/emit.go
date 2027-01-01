@@ -144,7 +144,8 @@ const (
 	WarnNotWritten WarningCode = "not_written"
 	// WarnNotEnforced: the agent can still do what the policy forbids, because
 	// it has no such setting, no rules of the kind that an entry needs, or
-	// rules that allow more than the entry says.
+	// rules that allow more than the entry says. Or it does not use a locked
+	// setting at all, such as on one platform.
 	WarnNotEnforced WarningCode = "not_enforced"
 	// WarnExposes: whatever the policy says, the agent can be made to send
 	// prompts or credentials to another address. Where the section is locked,
@@ -825,6 +826,11 @@ func (d Document) file() (File, error) {
 		}
 		if len(skipped) > 0 {
 			out.Unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
+		}
+		if vendor, err := vendorschema.Own(d.Schema); err != nil {
+			return File{}, err
+		} else if vendor != "" {
+			out.Unchecked = vendor + " publishes no schema for this file. It was checked against our own, which we wrote from " + vendor + "'s documentation."
 		}
 	}
 	content, err := d.Format.Encode(settings)

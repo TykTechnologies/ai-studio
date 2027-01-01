@@ -155,19 +155,31 @@ func TestSignInURL(t *testing.T) {
 	}
 }
 
-// models needs a provider for every wire format that a policy can have.
-func TestEveryFormatHasAProvider(t *testing.T) {
+// Every wire format that the matrix says is written has a provider.
+func TestFormatsHaveAProvider(t *testing.T) {
 	var formats, want []string
 	for _, p := range providers {
 		formats = append(formats, string(p.field()))
 	}
 	for _, f := range emit.Fields() {
-		if strings.HasPrefix(string(f), "gateway.base_urls.") {
+		if c := (Emitter{}).Capabilities(emit.User)[f]; strings.HasPrefix(string(f), "gateway.base_urls.") && c.Support != emit.Unsupported {
 			want = append(want, string(f))
 		}
 	}
 	require.NotEmpty(t, want)
 	assert.ElementsMatch(t, want, formats)
+}
+
+// A policy whose gateway only has an address that OpenCode cannot use is like
+// one without a gateway, unless the gateway is locked.
+func TestNoUsableGateway(t *testing.T) {
+	const rest = `,"credential":{"mode":"helper"},"headers":{"project":true},"models":{"allow":["m"],"default":"m"}`
+	r := mustCompile(t, emit.Machine, `"gateway":{"base_urls":{"google_ai":"https://gw/g"}}`+rest)
+	assert.NotContains(t, r.files, SettingsFile, "no other setting looks like a gateway")
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["credential.mode"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnUnsupported}, r.warnings["gateway.base_urls.google_ai"])
+	_, err := compile(t, emit.Machine, `"gateway":{"enforcement":"lock","base_urls":{"google_ai":"https://gw/g"}}`+rest)
+	assert.ErrorContains(t, err, "has no base URL in a format that OpenCode uses")
 }
 
 // A lock on the gateway blocks other providers. It never passes for a lock
@@ -614,5 +626,5 @@ func TestEmptyLists(t *testing.T) {
 
 // Every field is in the settings or in a warning, and so is a lock.
 func TestWritten(t *testing.T) {
-	emittest.Written(t, registry(t), emittest.Exceptions{Refusals: []string{emittest.Unenforced}}, []emit.Input{input(emit.Machine), input(emit.Served), input(emit.User)}...)
+	emittest.Written(t, registry(t), emittest.Exceptions{Refusals: []string{"no base URL in a format that OpenCode uses", emittest.Unenforced}}, []emit.Input{input(emit.Machine), input(emit.Served), input(emit.User)}...)
 }

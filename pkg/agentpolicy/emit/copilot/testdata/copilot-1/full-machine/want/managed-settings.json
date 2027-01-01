@@ -1,0 +1,72 @@
+{
+  "allowedMcpServers": [
+    {
+      "serverUrl": "https://mcp.example.com/*"
+    },
+    {
+      "serverCommand": [
+        "npx",
+        "-y",
+        "server-files"
+      ]
+    }
+  ],
+  "deniedMcpServers": [
+    {
+      "serverUrl": "https://*.evil.example.com/mcp"
+    },
+    {
+      "serverUrl": "https://*/*.evil.example.com/mcp"
+    },
+    {
+      "serverName": "bad"
+    }
+  ],
+  "permissions": {
+    "allow": [
+      "Shell(npm run *)",
+      "Read(/docs/**)"
+    ],
+    "ask": [
+      "Shell(git push *)",
+      "PowerShell(git push *)"
+    ],
+    "deny": [
+      "Shell(rm -rf *)",
+      "PowerShell(rm -rf *)",
+      "Read(**/.env)",
+      "Read(~/.ssh/**)",
+      "Edit(//etc/**)"
+    ],
+    "disableAssistedPermissionsMode": true,
+    "disableBypassPermissionsMode": "disable"
+  },
+  "sandbox": {
+    "allowBypass": false,
+    "enabled": true,
+    "failIfUnavailable": true,
+    "userPolicy": {
+      "network": {
+        "allowedHosts": [
+          "github.com",
+          "*.example.com"
+        ],
+        "blockedHosts": [
+          "evil.example.com"
+        ]
+      }
+    }
+  },
+  "strictPluginOnlyCustomization": [
+    "extensions"
+  ],
+  "telemetry": {
+    "capture": {
+      "prompts": true
+    },
+    "enabled": true,
+    "endpoint": "https://otel.example.com",
+    "lockCaptureContent": true,
+    "protocol": "http/protobuf"
+  }
+}

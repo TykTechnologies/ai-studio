@@ -10,6 +10,11 @@
     "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook, for tool rules and for lists of MCP servers that only record."
   },
   {
+    "code": "exposes",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The policy locks the gateway, but AI Studio does not set it for Grok Build: users can send their prompts to another address. Limit the hosts that developer machines can reach."
+  },
+  {
     "code": "unsupported",
     "field": "gateway.base_urls.anthropic",
     "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook, for tool rules and for lists of MCP servers that only record."

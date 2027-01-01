@@ -99,7 +99,54 @@ func ReadContent(ctx context.Context, db *gorm.DB, p Payloads, viewer agenttraci
 // version does not say.
 var formats = []string{contextledger.FormatAnthropic, contextledger.FormatOpenAIResponses, contextledger.FormatOpenAI, contextledger.FormatGoogleAI}
 
+const blobKey = "$tyk_blob"
+
+// withoutBlobs is a captured request as contextledger.ReadRequest takes it. Agent
+// tracing has an object in place of a string it does not keep, such as a thinking
+// block's signature or encrypted reasoning, which no vendor documents there. A
+// string takes its place, so that the rest of the request can be read.
+//
+// The definitions of tools stay as captured: one can have such an object itself. And
+// what find returns has the hash of what was sent, which a text that lost something
+// to a blob has not.
+func withoutBlobs(body []byte) []byte {
+	if !bytes.Contains(body, []byte(blobKey)) || !json.Valid(body) {
+		return body
+	}
+	var request any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber() // a hash covers numbers as they are written
+	if dec.Decode(&request) != nil {
+		return body
+	}
+	var replace func(v any) any
+	replace = func(v any) any {
+		switch v := v.(type) {
+		case []any:
+			for i := range v {
+				v[i] = replace(v[i])
+			}
+		case map[string]any:
+			if _, ok := v[blobKey].(map[string]any); ok && len(v) == 1 {
+				return blobKey
+			}
+			for name := range v {
+				if name != "tools" {
+					v[name] = replace(v[name])
+				}
+			}
+		}
+		return v
+	}
+	out, err := json.Marshal(replace(request))
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 func find(key *contextledger.Key, body []byte, kind models.IntegrityKind, v models.IntegrityVersionView) (text string, ok bool) {
+	body = withoutBlobs(body)
 	try := formats
 	if v.WireFormat != "" {
 		try = []string{v.WireFormat}

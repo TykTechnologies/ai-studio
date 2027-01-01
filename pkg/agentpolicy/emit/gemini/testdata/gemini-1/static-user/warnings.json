@@ -1,0 +1,16 @@
+[
+  {
+    "code": "requires",
+    "message": "We tested the script with Gemini CLI 0.74.1 on Linux. macOS and Windows are not checked."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "The user must set the environment variable TYK_API_KEY to their key."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.base_urls.google_ai",
+    "message": "Gemini CLI only uses the gateway when it is started with tyk-gemini.sh, or with tyk-gemini.ps1 on Windows. The address is an environment variable, which you can change. Started in any other way, Gemini CLI sends its requests to Google."
+  }
+]

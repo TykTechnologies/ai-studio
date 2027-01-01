@@ -1,18 +1,24 @@
 package retention
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
@@ -37,7 +43,7 @@ func purger(t *testing.T, db *gorm.DB, pause func()) (*Service, *testClock) {
 	s, c := startStudio(t, db, 0)
 	s.lateAfter = New(db, performance(35)).lateAfter
 	require.NoError(t, s.lookForNewest(context.Background()))
-	between := 50 * time.Millisecond // enough for the writers that wait
+	between := 150 * time.Millisecond // enough for the writers that wait
 	if isPostgres(db) {
 		between = 20 * time.Millisecond
 	}
@@ -49,7 +55,7 @@ func purger(t *testing.T, db *gorm.DB, pause func()) (*Service, *testClock) {
 			}
 		case reportTime + time.Second:
 			sealedAgo(t, db, 2*time.Minute)
-		case settleTime:
+		case settleTime, checkpointPoll:
 		default:
 			t.Errorf("a wait of %s", d)
 		}
@@ -707,6 +713,203 @@ func TestPurge_WritersGoOn(t *testing.T) {
 	close(stop)
 	assert.Less(t, <-slowest, 5*time.Second)
 	assert.Zero(t, left(t, db, ago(45)))
+}
+
+// logged returns what is logged until the test ends. Not for a parallel test.
+func logged(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var to bytes.Buffer
+	before := logger.Log.Logger()
+	logger.Use(zerolog.New(&to))
+	t.Cleanup(func() { logger.Use(before) })
+	return &to
+}
+
+// walPages returns how many pages SQLite's write-ahead log has, and how many of them
+// are in the database file, from the log's index: asking SQLite writes them back.
+func walPages(t *testing.T, path string) (pages, done uint32) {
+	t.Helper()
+	index, err := os.ReadFile(path + "-shm")
+	require.NoError(t, err)
+	return binary.NativeEndian.Uint32(index[16:]), binary.NativeEndian.Uint32(index[96:])
+}
+
+// What a batch has changed is in the database file before the next one, or the
+// commit of another writer would do that, and wait for the disk.
+func TestPurge_WritesBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "studio.db")
+	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { pool.Close() })
+	require.NoError(t, models.InitModels(db))
+	pauses, polls := 0, 0
+	behind := func() uint32 {
+		pages, done := walPages(t, path)
+		return pages - done
+	}
+	held := false
+	s, c := purger(t, db, func() {
+		pauses++
+		assert.Equal(t, held, behind() > 0)
+	})
+	day := ago(60)
+	old(t, db, day, 1)
+	purge(t, s)
+
+	// Nothing else writes back: not the commits of the purge itself either.
+	pool.SetMaxOpenConns(1)
+	require.NoError(t, db.Exec("PRAGMA wal_autocheckpoint = 0").Error)
+	old(t, db, ago(50), 3*deleteBatch)
+	old(t, db, day, 3*lateBatch)
+	require.NotZero(t, behind())
+	pauses = 0
+	purge(t, s)
+	assert.Equal(t, 3+2, pauses)
+
+	// A reader holds it up until it ends, or until the time of the pass is up.
+	reader, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer reader.Close()
+	read := func() *sql.Tx {
+		tx, err := reader.Begin()
+		require.NoError(t, err)
+		var n int
+		require.NoError(t, tx.QueryRow("SELECT COUNT(*) FROM apps").Scan(&n))
+		return tx
+	}
+	wait := s.wait
+	var tx *sql.Tx
+	atPoll := func() {}
+	s.wait = func(ctx context.Context, d time.Duration) error {
+		if d == checkpointPoll {
+			assert.NotZero(t, behind())
+			polls++
+			c.uptime += d
+			atPoll()
+		}
+		return wait(ctx, d)
+	}
+	old(t, db, ago(48), 2*deleteBatch)
+	tx = read()
+	atPoll = func() {
+		if polls == 3 {
+			require.NoError(t, tx.Rollback())
+		}
+	}
+	purge(t, s)
+	assert.Equal(t, 3, polls)
+	assert.Zero(t, left(t, db, ago(48)))
+
+	old(t, db, ago(46), 3*deleteBatch)
+	tx, held, atPoll = read(), true, func() {}
+	polls = 0
+	log := logged(t)
+	assert.Equal(t, []result{{chats, models.RetentionBatch, deleteBatch, models.RetentionStopped}}, results(purge(t, s)))
+	assert.Equal(t, int(workTime/checkpointPoll), polls)
+	assert.Equal(t, 1, strings.Count(log.String(), "the purge of llm_chat_records waits: a transaction that reads is still open"))
+
+	// It doesn't wait on when the lease is lost or Studio stops.
+	polls = 0
+	_, err = s.Purge(context.Background(), func() bool { return polls < 2 })
+	require.NoError(t, err)
+	assert.Equal(t, 2, polls)
+	ctx, stop := context.WithCancel(context.Background())
+	polls, atPoll = 0, func() {
+		if polls == 2 {
+			stop()
+		}
+	}
+	_, err = s.Purge(ctx, always)
+	assert.True(t, err == nil || errors.Is(err, context.Canceled), "%v", err)
+	assert.Equal(t, 2, polls)
+	require.NoError(t, tx.Rollback())
+	held, atPoll = false, func() {}
+	purge(t, s)
+	assert.Zero(t, left(t, db, ago(46)))
+}
+
+// Without a write-ahead log there is nothing to write back, and a checkpoint that
+// fails is logged once and holds nothing up.
+func TestPurge_NoWriteAheadLog(t *testing.T) {
+	for name, dsn := range map[string]string{
+		"rollback journal": filepath.Join(t.TempDir(), "studio.db") + "?_journal_mode=DELETE&_txlock=immediate",
+		"memory":           ":memory:",
+		"failing":          ":memory:",
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+			require.NoError(t, err)
+			pool, err := db.DB()
+			require.NoError(t, err)
+			pool.SetMaxOpenConns(1)
+			t.Cleanup(func() { pool.Close() })
+			require.NoError(t, models.InitModels(db))
+			s, _ := purger(t, db, nil)
+			wait := s.wait
+			s.wait = func(ctx context.Context, d time.Duration) error {
+				assert.NotEqual(t, checkpointPoll, d)
+				return wait(ctx, d)
+			}
+			failed := 0
+			log := logged(t)
+			if name == "failing" {
+				require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:fail", func(tx *gorm.DB) {
+					if strings.Contains(tx.Statement.SQL.String(), "wal_checkpoint") {
+						failed++
+						tx.AddError(errors.New("disk I/O error"))
+					}
+				}))
+			}
+			old(t, db, ago(50), 2*deleteBatch)
+			assert.Equal(t, []result{{chats, models.RetentionBatch, 2 * deleteBatch, models.RetentionDone}}, results(purge(t, s)))
+			if name == "failing" {
+				assert.Equal(t, 2, failed)
+				assert.Equal(t, 1, strings.Count(log.String(), "writing back the changes to llm_chat_records: disk I/O error"))
+			}
+		})
+	}
+}
+
+// A slow disk makes the batches smaller, deletions and late records alike, and a
+// fast one full again.
+func TestPurge_SlowDisk(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")+"?_busy_timeout=5000&_journal_mode=WAL&_txlock=immediate"), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { pool.Close() })
+	require.NoError(t, models.InitModels(db))
+
+	var sizes []int64
+	before := int64(0)
+	s, c := purger(t, db, func() {
+		var now int64
+		require.NoError(t, db.Raw("SELECT COUNT(*) FROM llm_chat_records").Scan(&now).Error)
+		sizes = append(sizes, before-now)
+		before = now
+	})
+	took := time.Duration(0)
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:slow", func(tx *gorm.DB) {
+		// Half of it in the batch, whose commit may write back too.
+		if strings.Contains(tx.Statement.SQL.String(), "wal_checkpoint") || searchesIn(tx, chats) {
+			c.uptime += took / 2
+		}
+	}))
+	delete := func(n int) []int64 {
+		old(t, db, ago(50), n)
+		before, sizes = int64(n), nil
+		purge(t, s)
+		assert.Zero(t, left(t, db, ago(50)))
+		return sizes
+	}
+	took = slowBatch + 2*time.Millisecond
+	assert.Equal(t, []int64{1000, 500, 250, 125, 125}, delete(2000))
+	took = slowBatch
+	assert.Equal(t, []int64{125}, delete(250)) // late ones have no pause at the end
+	took = 0
+	assert.Equal(t, []int64{125, 250, 500, 1000, 1000}, delete(3000))
 }
 
 // SQLite keeps the zone a time was written in, and the text of such a time can be

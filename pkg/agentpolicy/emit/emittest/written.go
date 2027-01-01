@@ -19,7 +19,7 @@ import (
 var sections = map[string][]string{
 	"gateway": {
 		`"base_urls":{"anthropic":"https://gw.example.com/a"}`, `"base_urls":{"openai":"https://gw.example.com/o"}`,
-		`"base_urls":{"openai_responses":"https://gw.example.com/v1"}`,
+		`"base_urls":{"openai_responses":"https://gw.example.com/v1"}`, `"base_urls":{"google_ai":"https://gw.example.com/g"}`,
 		`"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"},"internal_networks":["11.0.0.0/8"]`,
 	},
 	"credential": {`"mode":"gateway_login"`, `"mode":"helper"`, `"mode":"oauth"`, `"mode":"static"`},
@@ -80,6 +80,7 @@ var gateways = map[string]string{
 	"with an anthropic gateway":        `"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a"}}`,
 	"with an openai gateway":           `"gateway":{"base_urls":{"openai":"https://gw.example.com/o"}}`,
 	"with an openai_responses gateway": `"gateway":{"base_urls":{"openai_responses":"https://gw.example.com/v1"}}`,
+	"with a google_ai gateway":         `"gateway":{"base_urls":{"google_ai":"https://gw.example.com/g"}}`,
 }
 
 // Unenforced is in the error for a locked entry that the agent does not

@@ -1,0 +1,8 @@
+schema.json was written by Tyk Technologies from GitHub's documentation. It is
+not a file of GitHub's, and GitHub has not reviewed it.
+
+Source: GitHub Docs, https://github.com/github/docs, commit 4810584fb,
+(c) GitHub and contributors, licensed under CC-BY-4.0
+(https://creativecommons.org/licenses/by/4.0/). Changed: names, types and
+permitted values of settings were put into a JSON Schema, with limits that the
+client showed in our own runs.

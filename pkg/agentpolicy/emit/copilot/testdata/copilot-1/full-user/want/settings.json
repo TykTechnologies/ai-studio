@@ -1,0 +1,17 @@
+{
+  "model": "tyk/gpt-6-sol",
+  "sandbox": {
+    "enabled": true,
+    "userPolicy": {
+      "network": {
+        "allowedHosts": [
+          "github.com",
+          "*.example.com"
+        ],
+        "blockedHosts": [
+          "evil.example.com"
+        ]
+      }
+    }
+  }
+}

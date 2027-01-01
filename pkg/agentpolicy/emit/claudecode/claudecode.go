@@ -80,6 +80,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	openAI := emit.Capability{Support: emit.Unsupported, Note: "Claude Code only speaks the Anthropic format."}
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        machine(emit.Lockable),
+		"gateway.base_urls.google_ai":        openAI,
 		"gateway.base_urls.openai":           openAI,
 		"gateway.base_urls.openai_responses": openAI,
 		"gateway.internal_networks":          managedOnly(machine(emit.LockOnly), onlyManaged),

@@ -22,9 +22,17 @@ const (
 	// is one for all of them.
 	sealAtOnce = 31
 	// The pauses between batches let other writers have their turn: SQLite has
-	// only one at a time, and those that wait look again after some time.
+	// only one at a time, and those that wait look again after up to 100 ms.
 	postgresPause = 20 * time.Millisecond
-	sqlitePause   = 50 * time.Millisecond
+	sqlitePause   = 150 * time.Millisecond
+	// checkpointPoll is how often writeBack looks again.
+	checkpointPoll = 100 * time.Millisecond
+	// readerLogged is how long a reader may hold it up before that is logged.
+	readerLogged = 10 * time.Second
+	// A batch that takes longer than slowBatch, with its checkpoint, halves those
+	// after it, up to maxHalved times, and one below half of it doubles them again.
+	slowBatch = 250 * time.Millisecond
+	maxHalved = 3
 
 	// checkTime is how long checkDeleted may take, and checkUpTo how many records
 	// it counts.
@@ -162,7 +170,11 @@ type work struct {
 	leads func() bool
 	run   models.RetentionRun
 	until time.Duration // uptime
+	began time.Duration // the batch, uptime
 	due   bool          // there was something to do
+
+	// What writeBack has logged: that it failed, and that it waits for a reader.
+	warned, waits bool
 }
 
 // do does a task and stores its run. ok is false when there was nothing to do.
@@ -233,6 +245,11 @@ func problem(text string) string {
 
 // next is asked before every batch: may it go on?
 func (w *work) next() error {
+	w.began = w.s.clock().uptime
+	return w.goesOn()
+}
+
+func (w *work) goesOn() error {
 	if !w.leads() || w.s.clock().uptime >= w.until {
 		return errStopped
 	}
@@ -252,7 +269,83 @@ func (w *work) betweenBatches(ctx context.Context) error {
 	if isPostgres(w.s.db) {
 		return w.pause(ctx, postgresPause)
 	}
+	if err := w.writeBack(ctx); err != nil {
+		return err
+	}
 	return w.pause(ctx, sqlitePause)
+}
+
+// writeBack moves what the last batch has changed from SQLite's write-ahead log
+// to the database file. SQLite does that in the commit of any writer that finds
+// the log too long. If that is another one, it waits for the disk as long as the
+// deletion goes on and fills the log again: seconds, with all that it has to
+// store. So the deletion does it, and goes no faster than the disk. PASSIVE takes
+// no lock that a writer needs. It counts as work.
+//
+// A reader that began before the batch holds it up. The deletion waits for it
+// until its time is up, and the next pass goes on. So one that never ends all but
+// stops the purge, which is logged.
+func (w *work) writeBack(ctx context.Context) error {
+	log := -1 // pages in it after the batch
+	// SQLite may already have done it in the batch's own commit.
+	began := w.s.clock().uptime
+	batch, longest := began-w.began, time.Duration(0) // without the waits for readers
+	for w.goesOn() == nil {
+		var now struct{ Busy, Log, Checkpointed int } // without a log, -1 or 0 pages
+		before := w.s.clock().uptime
+		err := w.s.db.WithContext(ctx).Raw("PRAGMA wal_checkpoint(PASSIVE)").Scan(&now).Error
+		longest = max(longest, w.s.clock().uptime-before)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			// The batch is deleted all the same.
+			if !w.warned {
+				logger.Warnf("Retention: writing back the changes to %s: %v", w.run.Dataset, err)
+			}
+			w.warned = true
+			return nil
+		}
+		if now.Busy == 0 { // or else another one is at it
+			if log < 0 {
+				log = now.Log
+			}
+			// Fewer pages: all was written back, and the log began again.
+			if now.Checkpointed >= log || now.Log < log {
+				w.s.adapt(batch + longest)
+				return nil
+			}
+			if !w.waits && w.s.clock().uptime-began >= readerLogged {
+				logger.Warnf("Retention: the purge of %s waits: a transaction that reads is still open", w.run.Dataset)
+				w.waits = true
+			}
+		}
+		if err := w.s.wait(ctx, checkpointPoll); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// adapt makes the batches smaller when the disk is slow: while it is busy with one,
+// another writer's commit can wait for it.
+func (s *Service) adapt(took time.Duration) {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	switch {
+	case took > slowBatch:
+		s.watch.halved = min(s.watch.halved+1, maxHalved)
+	case took < slowBatch/2:
+		s.watch.halved = max(s.watch.halved-1, 0)
+	}
+}
+
+// batchSize is how many rows of a full batch go at a time now. On Postgres it is
+// always full.
+func (s *Service) batchSize(full int) int {
+	s.watch.mu.Lock()
+	defer s.watch.mu.Unlock()
+	return full >> s.watch.halved
 }
 
 // cutoff returns the UTC midnight before which a data set has expired, by its

@@ -114,6 +114,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	const noSandbox = "OpenCode has no sandbox."
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        machine(gateway),
+		"gateway.base_urls.google_ai":        no("AI Studio writes no OpenCode settings for the Google AI format."),
 		"gateway.base_urls.openai":           machine(gateway),
 		"gateway.base_urls.openai_responses": machine(gateway),
 		"gateway.internal_networks":          no("OpenCode accepts a gateway at any address."),
@@ -317,8 +318,11 @@ func (s settings) rule(action, resource, effect string) {
 func (c *compiler) gateway() error {
 	const credField, defaultField = "credential.mode", "models.default"
 	g, cred, h, m := c.policy.Gateway, c.policy.Credential, c.policy.Headers, c.policy.Models
-	if g == nil {
-		const missing = "It is part of the gateway's settings in OpenCode, and the policy sets no gateway."
+	if g == nil || !slices.ContainsFunc(providers, func(p provider) bool { return g.BaseURLs[p.format] != "" }) {
+		if g != nil && c.Locks(g.Section) {
+			return errors.New("the policy locks the gateway, but has no base URL in a format that OpenCode uses: add one, or do not lock the gateway")
+		}
+		const missing = "It is part of the gateway's settings in OpenCode, and the policy sets no gateway that OpenCode can use."
 		for f, set := range map[emit.Field]bool{
 			credField: cred != nil, defaultField: m != nil && m.Default != "",
 			"headers.project": h != nil && h.Project, "headers.agent_type": h != nil && h.AgentType,
@@ -446,8 +450,7 @@ func (c *compiler) headers(def settings) error {
 // models lists the policy's models, each at one provider. Without a list,
 // OpenCode asks the gateway for it.
 //
-// used is never empty: Compile refuses a gateway without a base URL, and
-// providers has every wire format of the policy.
+// used is never empty.
 func (c *compiler) models(used []provider) {
 	const allowField, defaultField = "models.allow", "models.default"
 	m := c.policy.Models

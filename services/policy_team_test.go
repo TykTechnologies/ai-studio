@@ -433,7 +433,7 @@ func TestTeamPolicy_AllCallersAgree_Postgres(t *testing.T) {
 			check(nil, "of-team", "2")
 			check(&project.ID, "of-team", "2")
 
-			a, err = s.packs.Assign("", &project.ID, "of-project", models.AgentTypeClaudeCode, models.AgentTypeCodex)
+			a, err = s.packs.Assign("", &project.ID, "of-project", models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeCopilot)
 			require.NoError(t, err)
 			unassign(s.packs.Unassign, a.ID)
 			check(nil, "of-team", "2")

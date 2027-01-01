@@ -79,6 +79,7 @@ var lists = map[string]emit.ListMerge{"hooks.*": emit.Union}
 // settings, so that Served delivery is the same as Machine.
 func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	mark := emit.NewMarker(e, in.Delivery, out)
+	mark.GatewayNotLocked(in.Policy, "The policy locks the gateway, but AI Studio does not set it for Grok Build: users can send their prompts to another address. Limit the hosts that developer machines can reach.")
 	if !mark.Managed() || !in.Policy.NeedsHook() {
 		return nil
 	}

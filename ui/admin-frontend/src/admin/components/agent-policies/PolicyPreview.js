@@ -74,7 +74,7 @@ const AgentPreview = ({ agent, currentVersion }) => {
       )}
       {agent.may_fail?.length > 0 && (
         <Alert severity="warning" sx={{ mt: 1 }}>
-          The agent may not work:
+          This can stop agents from working:
           <WarningList warnings={agent.may_fail} />
         </Alert>
       )}

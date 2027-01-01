@@ -1029,4 +1029,12 @@ func TestStartRepositoryRetention(t *testing.T) {
 	defer stop()
 	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"https://example.com/today"}, left(), "a new one stays")
+	stop()
+
+	// Reports that can't be deleted keep no repository.
+	require.NoError(t, db.Migrator().DropTable(&models.VCSReport{}))
+	require.NoError(t, db.Create(&models.VCSRepository{Type: "git", URL: "https://example.com/old", CreatedAt: now.AddDate(0, 0, -3)}).Error)
+	stop = StartRepositoryRetention(db, leading(), 2)
+	defer stop()
+	assert.Eventually(t, func() bool { return len(left()) == 1 }, 10*time.Second, 10*time.Millisecond)
 }

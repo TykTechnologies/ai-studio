@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "default",
+    "base_urls": {
+      "google_ai": "https://gw.example.com/llm/call/google"
+    }
+  },
+  "credential": {
+    "enforcement": "default",
+    "mode": "static"
+  }
+}

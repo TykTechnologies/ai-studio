@@ -112,6 +112,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	const noVersion = "Codex has no limit on its version."
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        no(responses),
+		"gateway.base_urls.google_ai":        no(responses),
 		"gateway.base_urls.openai":           no(responses),
 		"gateway.base_urls.openai_responses": machine(emit.Lockable),
 		"gateway.internal_networks":          no("Codex accepts a gateway at any address."),

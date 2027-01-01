@@ -48,8 +48,11 @@ func TestVCSReports_Postgres(t *testing.T) {
 		const life = models.VCSReportLife
 		assert.Len(t, read(now.Add(life/2+time.Hour), key(1, 2, "a")), 1)
 		assert.Len(t, read(now.Add(life+time.Hour), key(1, 2, "a"), key(1, 3, "b")), 1, "b was not needed")
-		_, err := models.PruneVCSReports(db, now.Add(life+time.Hour))
-		require.NoError(t, err)
+		for _, want := range []int64{1, 0} {
+			n, err := models.PruneVCSReports(db, now.Add(life+time.Hour), 1)
+			require.NoError(t, err)
+			assert.Equal(t, want, n)
+		}
 		var left []models.VCSReport
 		require.NoError(t, db.Find(&left).Error)
 		require.Len(t, left, 1)
@@ -76,7 +79,7 @@ func TestVCSReports_Postgres(t *testing.T) {
 		assert.Len(t, read(now, key(1, 9, "new"), key(1, 2, "c")), 2)
 
 		// A repository that cannot be stored is not named in the error.
-		err = models.SaveVCSReport(db, models.VCSReport{AppID: 1, UserID: 2, SessionID: "c", Repository: "https://user:s3cret@a@example.com/x"}, now)
+		err := models.SaveVCSReport(db, models.VCSReport{AppID: 1, UserID: 2, SessionID: "c", Repository: "https://user:s3cret@a@example.com/x"}, now)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "s3cret")
 		assert.Equal(t, map[models.SessionKey]vcsref.Reference{key(1, 2, "c"): ref(shop, "r")}, read(now, key(1, 2, "c")), "the one before stays")

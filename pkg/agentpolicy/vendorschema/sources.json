@@ -19,5 +19,12 @@
     "license": "MIT",
     "retrieved": "2026-12-22",
     "sha256": "b086686ac601502fe00f8798c0777d9512f7c271f46880220da8dd51f916bc8a"
+  },
+  {
+    "id": "gemini",
+    "url": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/schemas/settings.schema.json",
+    "license": "Apache-2.0",
+    "retrieved": "2026-12-30",
+    "sha256": "76a9a09dd97faa1f25a9b1f6fa5b98af14f1656dd4296eae9b692f66ea9bda07"
   }
 ]

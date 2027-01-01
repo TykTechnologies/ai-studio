@@ -83,13 +83,23 @@ func TestPurge_StoredBehindPosition_Postgres(t *testing.T) {
 	})
 }
 
+// searchesIn says whether a statement is the search of a batch: on Postgres the
+// DELETE itself, on SQLite the one before it.
+func searchesIn(tx *gorm.DB, dataset models.RetentionDataset) bool {
+	sql := tx.Statement.SQL.String()
+	if isPostgres(tx) {
+		return strings.HasPrefix(sql, "DELETE FROM") && strings.Contains(sql, string(dataset))
+	}
+	return strings.HasPrefix(sql, "SELECT r.id FROM "+string(dataset)) || strings.HasPrefix(sql, "SELECT id FROM `"+string(dataset)+"`")
+}
+
 // batches says of each batch of a data set whether it went on after a position.
 func batches(t *testing.T, db *gorm.DB, dataset models.RetentionDataset) *[]bool {
 	t.Helper()
 	after := new([]bool)
 	require.NoError(t, db.Callback().Row().Before("*").Register("test:batches", func(tx *gorm.DB) {
-		if sql := tx.Statement.SQL.String(); strings.HasPrefix(sql, "DELETE FROM") && strings.Contains(sql, string(dataset)) {
-			*after = append(*after, strings.Contains(sql, ".id > "))
+		if searchesIn(tx, dataset) {
+			*after = append(*after, strings.Contains(tx.Statement.SQL.String(), ".id > "))
 		}
 	}))
 	return after
@@ -159,7 +169,7 @@ func TestPurge_PositionDropped_Postgres(t *testing.T) {
 		after := batches(t, db, logs)
 		broken, fails := errors.New("no answer"), false
 		require.NoError(t, db.Callback().Row().Before("*").Register("test:fails", func(tx *gorm.DB) {
-			if fails && strings.HasPrefix(tx.Statement.SQL.String(), "DELETE FROM") {
+			if fails && searchesIn(tx, logs) {
 				_ = tx.AddError(broken)
 			}
 		}))
@@ -302,7 +312,7 @@ func TestPurge_PositionInDay_Postgres(t *testing.T) {
 		}
 		after := 0
 		require.NoError(t, db.Callback().Row().Before("*").Register("test:after", func(tx *gorm.DB) {
-			if strings.Contains(tx.Statement.SQL.String(), "r.id > ") {
+			if searchesIn(tx, chats) && strings.Contains(tx.Statement.SQL.String(), "r.id > ") {
 				after++
 			}
 		}))
@@ -352,7 +362,7 @@ func searches(t *testing.T, db *gorm.DB) *int {
 	t.Helper()
 	n := new(int)
 	require.NoError(t, db.Callback().Row().Before("*").Register("test:searches", func(tx *gorm.DB) {
-		if strings.HasPrefix(tx.Statement.SQL.String(), "DELETE FROM") && strings.Contains(tx.Statement.SQL.String(), "proxy_logs") {
+		if searchesIn(tx, logs) {
 			*n++
 		}
 	}))
