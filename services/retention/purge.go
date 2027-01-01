@@ -129,6 +129,43 @@ func (s *Service) expired(db *gorm.DB, dataset models.RetentionDataset, cutoff t
 // sqliteUTC is the SQL of a time in UTC, whatever zone it is written in.
 func sqliteUTC(t string) string { return "strftime('%Y-%m-%d %H:%M:%f', " + t + ")" }
 
+// chosen are the rows that a batch may take. On SQLite, which has one writer at a
+// time, they are searched for before the transaction: the search can go over many
+// rows that stay, as at the end of a day. The DELETE has all the conditions of the
+// search again, so chosen only leaves rows out, as position.
+type chosen struct {
+	ids  []uint
+	done bool // the search
+}
+
+// hint keeps SQLite from searching again by the time.
+func (c chosen) hint() clause.Expr {
+	if c.done {
+		return clause.Expr{SQL: "NOT INDEXED"}
+	}
+	return clause.Expr{}
+}
+
+// only is the SQL condition that id is one of them.
+func (c chosen) only(id string) clause.Expr {
+	if c.done {
+		return clause.Expr{SQL: id + " IN ?", Vars: []any{c.ids}}
+	}
+	return clause.Expr{SQL: "1 = 1"}
+}
+
+// choose searches for the rows of a batch. none is true when there are none, so
+// that no transaction is needed. On Postgres the DELETE does the search.
+func (s *Service) choose(ctx context.Context, search func(db *gorm.DB, c chosen) clause.Expr) (c chosen, none bool, err error) {
+	if isPostgres(s.db) {
+		return c, false, nil
+	}
+	db := s.db.WithContext(ctx)
+	err = db.Raw("?", search(db, c)).Scan(&c.ids).Error
+	c.done = true
+	return c, len(c.ids) == 0, err
+}
+
 // inSummary is the SQL condition that the record r, which has an id of the sealed
 // day s, was stored before the seal, and that the seal is from before a time: with
 // that of reportsDone, no report reads the record any more.
@@ -166,18 +203,24 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *posit
 	if err != nil {
 		return 0, err
 	}
-	before := s.reportsDone(s.db)
+	before, size := s.reportsDone(s.db), s.batchSize(deleteBatch)
+	search := func(db *gorm.DB, c chosen) clause.Expr {
+		return clause.Expr{SQL: `SELECT r.id FROM llm_chat_records r ? JOIN usage_daily_state s ON s.day = ?
+			WHERE ? AND ? AND r.id <= s.through_id AND ? AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?`, Vars: []any{
+			c.hint(), day, c.only("r.id"), models.TimeRange(db, "r.time_stamp", day, next), inSummary(db, before),
+			s.expired(db, models.RetentionChatRecords, next, limits.Minimum), p.after(db, "r"), size,
+		}}
+	}
+	rows, none, err := s.choose(ctx, search)
+	if err != nil || none {
+		return 0, err
+	}
 	var deleted []deletedRow
 	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
 		// The time is checked again on the record that is deleted: on Postgres,
 		// another transaction can have changed it since the inner query.
-		err := tx.Raw(`DELETE FROM llm_chat_records WHERE id IN (
-			SELECT r.id FROM llm_chat_records r JOIN usage_daily_state s ON s.day = ?
-			WHERE ? AND r.id <= s.through_id AND ? AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?
-		) AND ? RETURNING deleted_at IS NULL AS counted, `+returningRow(tx),
-			day, models.TimeRange(tx, "r.time_stamp", day, next), inSummary(tx, before),
-			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), p.after(tx, "r"), s.batchSize(deleteBatch),
-			models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
+		err := tx.Raw("DELETE FROM llm_chat_records WHERE id IN (?) AND ? RETURNING deleted_at IS NULL AS counted, "+returningRow(tx),
+			search(tx, rows), models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
 		if err != nil {
 			return 0, err
 		}
@@ -213,11 +256,20 @@ func (s *Service) deleteEventsBatch(ctx context.Context, dataset models.Retentio
 	}
 	db := s.db
 	happened, stored := models.TimeRange(db, "time_stamp", time.Time{}, cutoff), models.TimeRange(db, "created_at", time.Time{}, cutoff)
-	table := clause.Table{Name: string(dataset)}
+	table, size := clause.Table{Name: string(dataset)}, s.batchSize(deleteBatch)
+	search := func(db *gorm.DB, c chosen) clause.Expr {
+		return clause.Expr{SQL: "SELECT id FROM ? ? WHERE ? AND ? AND ? AND ? AND ? ORDER BY time_stamp, id LIMIT ?", Vars: []any{
+			table, c.hint(), c.only("id"), happened, stored, s.expired(db, dataset, cutoff, limits.Minimum), p.after(db, string(dataset)), size,
+		}}
+	}
+	rows, none, err := s.choose(ctx, search)
+	if err != nil || none {
+		return 0, err
+	}
 	var deleted []deletedRow
 	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
-		err := tx.Raw("DELETE FROM ? WHERE id IN (SELECT id FROM ? WHERE ? AND ? AND ? AND ? ORDER BY time_stamp, id LIMIT ?) AND ? AND ? RETURNING "+returningRow(tx),
-			table, table, happened, stored, s.expired(tx, dataset, cutoff, limits.Minimum), p.after(tx, string(dataset)), s.batchSize(deleteBatch), happened, stored).Scan(&deleted).Error
+		err := tx.Raw("DELETE FROM ? WHERE id IN (?) AND ? AND ? RETURNING "+returningRow(tx),
+			table, search(tx, rows), happened, stored).Scan(&deleted).Error
 		return int64(len(deleted)), err
 	})
 	if err == nil {

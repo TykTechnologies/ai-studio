@@ -3,6 +3,7 @@ package retention
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -122,6 +124,163 @@ func TestDelete_Batches_Postgres(t *testing.T) {
 
 		assert.Zero(t, deleteDay(t, s, next), "not sealed")
 	})
+}
+
+// onFile is an SQLite database in a file, as Studio opens it, but one that doesn't
+// wait for the write lock.
+func onFile(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")+"?_busy_timeout=0&_journal_mode=WAL&_txlock=immediate"), &gorm.Config{})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { pool.Close() })
+	require.NoError(t, models.InitModels(db))
+	events(t, db)
+	return db
+}
+
+// batchesOf has a batch of each data set that deletes from before ago(40), and a
+// function that stores n rows for it.
+func batchesOf(t *testing.T, db *gorm.DB, s *Service) map[models.RetentionDataset]struct {
+	store  func(n int)
+	delete func(p *position) (int64, error)
+} {
+	day, ctx := ago(50), context.Background()
+	type batch = struct {
+		store  func(n int)
+		delete func(p *position) (int64, error)
+	}
+	all := map[models.RetentionDataset]batch{chats: {
+		store: func(n int) {
+			old(t, db, day, n)
+			seal(t, s, day)
+			sealedAgo(t, db, time.Hour)
+		},
+		delete: func(p *position) (int64, error) { return s.deleteSealedBatch(ctx, day, p, nil) },
+	}}
+	for _, dataset := range []models.RetentionDataset{logs, compliance} {
+		keep(db, dataset, ptr(40))
+		all[dataset] = batch{
+			store: func(n int) {
+				for range n {
+					storeEvent(t, db, dataset, day, day)
+				}
+			},
+			delete: func(p *position) (int64, error) { return s.deleteEventsBatch(ctx, dataset, ago(40), p, nil) },
+		}
+	}
+	return all
+}
+
+// On SQLite the search of a batch, which can take long, doesn't keep other writers
+// waiting, and one that finds nothing doesn't wait for them either. The DELETE goes
+// to the rows by their ids.
+func TestDelete_SearchHoldsNoLock(t *testing.T) {
+	db := onFile(t)
+	s := sealService(db)
+	for dataset, b := range batchesOf(t, db, s) {
+		t.Run(string(dataset), func(t *testing.T) {
+			b.store(3)
+			var plan []string
+			searched := 0
+			name := "test:" + string(dataset)
+			require.NoError(t, db.Callback().Row().After("*").Register(name, func(tx *gorm.DB) {
+				if searchesIn(tx, dataset) {
+					searched++
+					assert.NoError(t, s.db.Exec("UPDATE apps SET name = name").Error)
+				}
+			}))
+			require.NoError(t, db.Callback().Row().Before("*").Register(name+":plan", func(tx *gorm.DB) {
+				if sql := tx.Statement.SQL.String(); strings.HasPrefix(sql, "DELETE FROM") {
+					var rows []struct{ Detail string }
+					assert.NoError(t, s.db.Session(&gorm.Session{NewDB: true}).Raw("EXPLAIN QUERY PLAN "+sql, tx.Statement.Vars...).Scan(&rows).Error)
+					for _, row := range rows {
+						plan = append(plan, row.Detail)
+					}
+				}
+			}))
+			n, err := b.delete(&position{})
+			require.NoError(t, err)
+			assert.EqualValues(t, 3, n)
+			assert.Equal(t, 1, searched)
+			require.NotEmpty(t, plan)
+			for _, step := range plan {
+				if strings.Contains(step, string(dataset)) || strings.Contains(step, "SEARCH r ") || strings.Contains(step, "SCAN r") {
+					assert.Contains(t, step, "USING INTEGER PRIMARY KEY (rowid=?)", plan)
+				}
+			}
+
+			require.NoError(t, db.Callback().Row().Remove(name))
+			writer := db.Begin()
+			require.NoError(t, writer.Error)
+			defer writer.Rollback()
+			n, err = b.delete(&position{})
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		})
+	}
+}
+
+// Between the search and the DELETE, on SQLite, everything can change. The DELETE
+// takes none that it wouldn't find itself.
+func TestDelete_ChangedAfterSearch(t *testing.T) {
+	change := func(sql string, args ...any) func(t *testing.T, db *gorm.DB, table string) {
+		return func(t *testing.T, db *gorm.DB, table string) {
+			assert.NoError(t, db.Exec(strings.ReplaceAll(sql, "TABLE", table), args...).Error)
+		}
+	}
+	now := time.Now().UTC()
+	for name, c := range map[string]struct {
+		change func(t *testing.T, db *gorm.DB, table string)
+		want   []uint // what it deletes of 1, 2 and 3
+		left   int64
+		only   models.RetentionDataset
+	}{
+		"kept longer":        {change: change("UPDATE retention_settings SET retention_days = 90"), left: 3},
+		"kept":               {change: change("UPDATE retention_settings SET retention_days = NULL"), left: 3},
+		"deleted elsewhere":  {change: change("DELETE FROM TABLE WHERE id <> 2"), want: []uint{2}},
+		"all of them":        {change: change("DELETE FROM TABLE")},
+		"id given out again": {change: change("UPDATE TABLE SET time_stamp = ?, created_at = ? WHERE id = 3", now, now), want: []uint{1, 2}, left: 1},
+		"stored since":       {change: change("UPDATE TABLE SET created_at = ? WHERE id = 3", now), want: []uint{1, 2}, left: 1},
+		"not sealed":         {change: change("DELETE FROM usage_daily_state"), left: 3, only: chats},
+		"sealed just now":    {change: change("UPDATE usage_daily_state SET sealed_at = ?", now), left: 3, only: chats},
+		"sealed without it":  {change: change("UPDATE usage_daily_state SET through_id = 2"), want: []uint{1, 2}, left: 1, only: chats},
+	} {
+		for _, dataset := range []models.RetentionDataset{logs, compliance, chats} {
+			if c.only != "" && c.only != dataset {
+				continue
+			}
+			t.Run(name+" "+string(dataset), func(t *testing.T) {
+				db := onFile(t)
+				s := sealService(db)
+				b := batchesOf(t, db, s)[dataset]
+				b.store(3)
+				changed := 0
+				require.NoError(t, db.Callback().Row().After("*").Register("test:change", func(tx *gorm.DB) {
+					if searchesIn(tx, dataset) {
+						changed++
+						c.change(t, s.db, string(dataset))
+					}
+				}))
+				var p position
+				n, err := b.delete(&p)
+				require.NoError(t, err)
+				require.Equal(t, 1, changed)
+				assert.EqualValues(t, len(c.want), n)
+				var left, last int64
+				require.NoError(t, db.Table(string(dataset)).Count(&left).Error)
+				assert.Equal(t, c.left, left)
+				if len(c.want) > 0 {
+					last = int64(c.want[len(c.want)-1])
+				}
+				assert.EqualValues(t, last, p.id)
+				if dataset == chats && name != "not sealed" {
+					assert.EqualValues(t, len(c.want), state(t, db, ago(50)).Purged)
+				}
+			})
+		}
+	}
 }
 
 // A record that is missing from the total stays, however many late ones are
