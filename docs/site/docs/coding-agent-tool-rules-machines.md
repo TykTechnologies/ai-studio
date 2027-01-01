@@ -82,13 +82,14 @@ If the policy has tool rules, or [only records its lists of MCP servers](./codin
 
 ## What the developer sees
 
-- **An allow rule in Claude Code** lets the call run without a question. We could not confirm whether Codex then still asks.
+- **An allow rule in Claude Code** lets the call run without a question.
+- **An allow rule in Codex changes nothing.** Codex doesn't let a hook allow a call, so its own settings decide whether it asks. The decision log still shows the call as allowed by the rule.
 - **An ask rule in Claude Code** makes it ask, as it does for its own rules.
 - **A denied call** shows the rule's reason and its ID. If it was blocked because it couldn't be checked, it shows only a general reason.
 - **An ask rule in Codex denies the call.** A Codex hook can't ask the user. Say in the rule's reason what to do instead. **Tool decisions** and the agent trace show such a decision as **Ask**, although the call didn't run.
 - **Without a sign-in,** the start of each session shows a message with the login command.
 
-**Unattended jobs** (`claude -p`, pipelines): nobody can answer a question, so a call that needs an answer doesn't run. Give such jobs a policy of their own, through their project, with allow rules for the commands they need.
+**Unattended jobs** (`claude -p`, pipelines): nobody can answer a question, so a call that needs an answer doesn't run. Give such jobs a policy of their own, through their project, with allow rules for the commands they need. That doesn't help in Codex, where allow rules change nothing.
 
 **Time:** the check normally takes well under 50 ms. If it isn't finished after 1 second, the call counts as not checked. On Windows, Codex starts hooks through PowerShell, which takes about 0.3 seconds in all. The first call after an installation can take longer. If `tyk-ai` hangs, the agent waits up to 10 seconds at the start of the session and at each call.
 

@@ -1,6 +1,6 @@
 # Tool Rules for Coding Agents (Enterprise)
 
-A tool rule says what happens when a coding agent wants to use a tool: run a command, read or write a file, or call an MCP tool. The rule can deny the call, make the agent ask its user, or allow the call without asking. A rule can also only log, so that you can try it first.
+A tool rule says what happens when a coding agent wants to use a tool: run a command, read or write a file, or call an MCP tool. The rule can deny the call, make the agent ask its user, or allow the call without asking. In Codex, an allow rule [changes nothing](./coding-agent-tool-rules-machines.md#what-the-developer-sees). A rule can also only log, so that you can try it first.
 
 Tool rules are a section of a [coding agent policy](./coding-agent-policies.md). They reach the same people as the rest of the policy.
 
