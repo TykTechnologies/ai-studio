@@ -90,7 +90,7 @@ The overview of a coding session shows which rules applied to it. The header of 
 
 ### The session cap
 
-A session cap limits what one coding session can spend. It is set on a project or on an agent type, and the lower one applies. There can be a stricter cap for autonomous sessions, which run without a person. If that one applies, the page says **For autonomous sessions**.
+A [session cap](./coding-agent-session-caps.md) limits what one coding session can spend. It is set on a project or on an agent type, and the lower one applies. There can be a stricter cap for autonomous sessions, which run without a person. If that one applies, the page says **For autonomous sessions**.
 
 To see the cap, you need to be allowed to read the settings it can come from:
 
@@ -133,9 +133,9 @@ Reading the ledger takes the server some work, so it does only a few of these re
 
 A trace can show where your [tool rules](./coding-agent-tool-rules.md) denied a tool call or made the agent ask, and where a log-only rule would have. You need `tool-decisions` read as well as `traces` read.
 
-**Writing tool rules is not enough to see decisions here.** The `tyk-ai` hook makes them, so they appear only once it runs on the developer's machine. Without it, a trace shows none.
+**Writing tool rules is not enough to see decisions here.** The `tyk-ai` hook makes them, so they appear only once it runs on the developer's machine. Without it, a trace shows none. See [Tool Rules on Developers' Machines](./coding-agent-tool-rules-machines.md).
 
-**The developer also has to sign in with `tyk-ai`.** The hook sends decisions to AI Studio only after [`tyk-ai login`](./coding-agent-sign-in.md#the-tyk-ai-helper), or `tyk-ai setup`, which signs in too. The agent's own sign-in, such as `/login` in Claude Code, doesn't count for this.
+**The developer also has to sign in with `tyk-ai`.** The hook sends decisions to AI Studio only after [`tyk-ai login`](./coding-agent-tool-rules-machines.md#set-it-up), or `tyk-ai setup`, which signs in too. The agent's own sign-in, such as `/login` in Claude Code, doesn't count for this.
 
 **For the complete list, use [Agents > Tool decisions](./coding-agent-tool-rules.md#the-decision-log).** It has every decision that AI Studio received, for [as long as decisions are kept](./coding-agent-tool-rules.md#how-long-decisions-are-kept). A trace shows only those that can be matched with it. That it shows none doesn't mean that nothing was decided.
 
@@ -160,13 +160,13 @@ AI Studio never guesses by time. What to expect:
 | Agent | Placed at |
 |---|---|
 | **Claude Code** | The step or the turn. The turn needs Claude Code's [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers). A policy switches them on only if it sets `hints` in its `headers` section. Without them, it is the step or the session, and the trace can show [more turns than prompts](./agent-tracing.md#turns-of-claude-code). Decisions around a compaction that the user starts with `/compact` are placed at the session |
-| **Codex**, also its sub-agents | The turn. Codex gives its tool calls other IDs in its hooks than in its model traffic. Its hooks can't ask the developer, so a call that an enforced ask rule matches is refused. The decision is still shown as **Ask** |
+| **Codex**, also its sub-agents | The turn. Codex gives its tool calls other IDs in its hooks than in its model traffic. An enforced ask rule [denies the call in Codex](./coding-agent-tool-rules-machines.md#what-the-developer-sees), but the decision is shown as **Ask** |
 | **Grok Build** | Nothing, because its model traffic doesn't go through the gateway and so has no trace |
 
 - **The IDs come from the agent and are no proof.** AI Studio compares them only within the same App, user, session and agent type. The user must also own the App. A match only decides where a decision is shown. It changes no outcome, count or alert.
 - **A trace that [sampling](./agent-tracing.md#retention-sampling-and-purge) left out** has no steps or turns to place decisions at.
 - **Deleted usage records** make a match less exact. If some of the trace's are gone, a decision can be placed at the session only, or not be shown.
-- **A decision can arrive late,** because developers' machines send them in the background. Reload the page to see new ones.
+- **A decision can arrive late,** because developers' machines [send them about once an hour](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio) and when a session starts. Reload the page to see new ones.
 - **A decision never contains the command, the path or the arguments.** What the trace shows of them comes from [content capture](./agent-tracing.md#content-capture).
 - **Before the first sign-in:** decisions made before the first sign-in are recorded for whoever signs in next for that agent on that OS account, which on a shared account may be someone else. This also applies after a sign-out, until someone signs in again.
 
@@ -182,7 +182,7 @@ Decisions can be matched if the developer [signed in from the coding tool](./cod
 | **The developer's App changed** before the decision was sent. The decision then belongs to the new App | `not_found` |
 | **No stored call of the trace belongs to a coding session.** The agent isn't a coding agent, or the usage records were deleted | `no_coding_session` |
 
-`not_found` is also the answer if the hook doesn't run, if the developer isn't signed in with `tyk-ai`, or if no call was denied or asked about. If the agent uses the vendor directly, there are decisions but no trace.
+`not_found` is also the answer if the [hook](./coding-agent-tool-rules-machines.md) doesn't run, if its decisions haven't arrived yet, if the developer isn't signed in with `tyk-ai`, or if no call was denied or asked about. If the agent uses the vendor directly, there are decisions but no trace.
 
 The page gives the reason and links to **Tool decisions**. For `no_coding_session`, it shows nothing.
 
