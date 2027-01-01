@@ -93,7 +93,7 @@ If the policy has tool rules, the hook also checks its lists of MCP servers. In 
 Decisions are kept on the machine first and sent when a session starts, then about once an hour while the agent is used. The last ones of a day may come only with the next session.
 
 - **Decisions made before the first sign-in wait on the machine.** They are recorded for whoever signs in next for that agent on that account of the machine, also after a sign-out. If several people share the account, that may be someone else. If nobody signs in, AI Studio never gets them.
-- **If another person signs in on the same account of the machine,** the decisions of the one before stay on the machine. They are sent when that person signs in there again for that agent, and never as someone else's. If that doesn't happen, AI Studio never gets them.
+- **If another person signs in on the same account of the machine,** the decisions of the one before stay on the machine. They are sent when that person signs in there again for that agent, and never as someone else's. If that doesn't happen, AI Studio never gets them. They can be sent as someone else's only after AI Studio went back to an older database: [what to do on shared accounts](./coding-agent-policies.md#upgrade-to-2-4-again).
 - **Signing out and in again** as the same person loses nothing.
 - **Decisions older than the [retention time](./coding-agent-tool-rules.md#how-long-decisions-are-kept)** are dropped when they arrive.
 - **If the queue is full,** at 4 MB, which is several thousand decisions, the least important are dropped first: calls that no rule decided, then allowed ones. The compliance event `tool_rule.decisions_lost` says how many. The number comes from the machine.
