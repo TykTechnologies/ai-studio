@@ -35,6 +35,8 @@ const (
 	// syncTimeout is the most for all of a sync, with waiting for Studio's
 	// limit of uploads.
 	syncTimeout = 15 * time.Minute
+	// roomTime is the most that a sync takes for making room in a full queue.
+	roomTime = time.Minute
 	// Studio takes 3,000 decisions and 60 uploads a minute from a user. After
 	// each upload there is a pause, which keeps a backlog at two thirds of the
 	// one and half of the other.
@@ -144,7 +146,7 @@ func (a *app) after(ctx context.Context, agent string, r hook.Result) {
 			fmt.Fprintln(a.stderr, "tyk-ai: the decision could not be saved:", err)
 		}
 	}
-	if r.Event.SessionStart || a.syncDue(dir) {
+	if r.Event.SessionStart || a.syncDue(dir, hook.Queue{Dir: dir}.Full()) {
 		_ = a.background(syncArgs(agent)...) // it is tried again
 	}
 }
@@ -181,9 +183,9 @@ func (a *app) dropRules(t cliflags.Target) error {
 	return nil
 }
 
-// syncDue reports whether the last sync is too long ago. The times are those
-// of two empty files.
-func (a *app) syncDue(dir string) bool {
+// syncDue reports whether the last sync is too long ago, or the last try if the
+// queue is full. The times are those of two empty files.
+func (a *app) syncDue(dir string, full bool) bool {
 	now := a.logins.Now()
 	within := func(file string, d time.Duration) bool {
 		info, err := os.Stat(filepath.Join(dir, file))
@@ -193,7 +195,7 @@ func (a *app) syncDue(dir string) bool {
 		}
 		return err == nil && age < d && age > -d // else the clock was turned back
 	}
-	return !within("synced", syncEvery) && !within("tried", syncPause)
+	return (full || !within("synced", syncEvery)) && !within("tried", syncPause)
 }
 
 func (a *app) mark(dir, file string) error {
@@ -207,7 +209,7 @@ func (a *app) mark(dir, file string) error {
 
 // sync fetches the rules and uploads the decisions. It runs in the background,
 // so its messages are for someone who runs it to see what is wrong.
-func (a *app) sync(ctx context.Context, agent string) error {
+func (a *app) sync(ctx context.Context, agent string) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
 	defer cancel()
 	seed, err := hook.ReadSeed(a.seedFor(agent), agent)
@@ -218,6 +220,14 @@ func (a *app) sync(ctx context.Context, agent string) error {
 	if err := a.mark(dir, "tried"); err != nil {
 		return err
 	}
+	// Last, because what was uploaded needs no room, and also if nothing was. If
+	// another sync is at work, it does that at its end.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), roomTime)
+		defer cancel()
+		_, roomErr := hook.Alone(ctx, dir, "syncing.lock", func() error { return hook.Queue{Dir: dir}.MakeRoom(ctx) })
+		err = errors.Join(err, roomErr)
+	}()
 	// All of it is for the login there is now, also if another user signs in meanwhile.
 	_, id, user, err := a.logins.LoginUser(t)
 	if err != nil {

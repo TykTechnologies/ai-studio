@@ -682,12 +682,13 @@ func expected(s Support, want agentpolicy.Enforcement) agentpolicy.Enforcement {
 
 // sectionCapability is what can be done with a locked section that sets no
 // field: lock it, if any of its fields can be locked. Of several, it is the
-// one that can be locked in the most versions.
+// one that can be locked in the most versions. MCPMode is none of them: it is
+// about lists that such a section does not have.
 func sectionCapability(caps map[Field]Capability, section Field) Capability {
 	var best *Capability
 	for _, f := range fields {
 		c := caps[f]
-		if f.Section() != string(section) || c.Support != Lockable && c.Support != LockOnly {
+		if f.Section() != string(section) || f == MCPMode || c.Support != Lockable && c.Support != LockOnly {
 			continue
 		}
 		if best == nil || best.Since != "" && (c.Since == "" || less(c.Since, best.Since)) {

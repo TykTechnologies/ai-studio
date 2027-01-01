@@ -28,6 +28,9 @@ const agentTracingService = {
   // What a tool step's result cost in the context of its coding session.
   getSpanContextCost: (spanId, appId, signal) =>
     apiClient.get(`${BASE}/spans/${spanId}/context-cost`, { params: { app_id: appId }, signal }).then((r) => r.data),
+  // The integrity alerts that have this call recorded; also needs agent-integrity:read.
+  spanIntegrityAlerts: (spanId, appId) =>
+    apiClient.get(`${BASE}/spans/${spanId}/integrity-alerts`, { params: { app_id: appId } }).then((r) => r.data),
   // Captured content of one part (audited server-side, jyx.26).
   getPayload: (spanId, appId, part, maxBytes) =>
     apiClient

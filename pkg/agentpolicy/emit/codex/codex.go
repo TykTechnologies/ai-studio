@@ -120,7 +120,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"models.deny":                        no(atGateway),
 		"models.default":                     {Support: emit.DefaultOnly},
 		"mcp.allow":                          required(),
-		"mcp.mode":                           no(emit.NoMCPMode),
+		"mcp.mode":                           d.MCPModeHook(),
 		"mcp.deny":                           no("If the policy also lists the allowed servers, a denied name is left out of that list, and so is a server the policy sets up that a denied URL or command matches."),
 		// The user can still turn a server off.
 		"mcp.required":          {Support: emit.DefaultOnly},
@@ -469,6 +469,7 @@ func (c *compiler) toolRules() {
 	req["hooks"] = events
 	req.table("features")["hooks"] = true
 	emit.ToolHookWarnings(c.in, c.out, "", emit.FailsClosedLater)
+	c.MCPLogOnly(c.policy)
 	if t == nil {
 		return
 	}

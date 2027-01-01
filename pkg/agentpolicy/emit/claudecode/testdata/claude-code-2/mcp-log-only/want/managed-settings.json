@@ -1,10 +1,4 @@
 {
-  "allowManagedMcpServersOnly": true,
-  "allowedMcpServers": [
-    {
-      "serverName": "wiki"
-    }
-  ],
   "hooks": {
     "PreToolUse": [
       {
@@ -37,12 +31,5 @@
         ]
       }
     ]
-  },
-  "pluginConfigs": {
-    "cc-plugin-sec-default@builtin": {
-      "options": {
-        "allowManagedModsOnly": true
-      }
-    }
   }
 }

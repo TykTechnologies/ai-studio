@@ -88,7 +88,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"models.deny":                        managedOnly(managed(emit.LockOnly), onlyManaged),
 		"models.default":                     {Support: emit.DefaultOnly},
 		"mcp.allow":                          managed(emit.Lockable),
-		"mcp.mode":                           emit.No(emit.NoMCPMode),
+		"mcp.mode":                           d.MCPModeHook(),
 		"mcp.deny":                           managed(emit.LockOnly),
 		// The user can still deny a server that managed settings provide.
 		"mcp.required":          managedOnly(emit.Capability{Support: emit.DefaultOnly}, onlyManaged),
@@ -552,6 +552,7 @@ func (c *compiler) hooks() {
 		toolHook.Add(c.windowsHooks, c.policy, true)
 		toolHook.Add(events, c.policy, false)
 		emit.ToolHookWarnings(c.in, c.out, "", emit.FailsClosedLater)
+		c.MCPLogOnly(c.policy)
 	}
 	if len(events) > 0 {
 		c.machine["hooks"] = events

@@ -2,15 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>allowManagedMcpServersOnly</key>
-  <true/>
-  <key>allowedMcpServers</key>
-  <array>
-    <dict>
-      <key>serverName</key>
-      <string>wiki</string>
-    </dict>
-  </array>
   <key>hooks</key>
   <dict>
     <key>PreToolUse</key>
@@ -57,17 +48,6 @@
         </array>
       </dict>
     </array>
-  </dict>
-  <key>pluginConfigs</key>
-  <dict>
-    <key>cc-plugin-sec-default@builtin</key>
-    <dict>
-      <key>options</key>
-      <dict>
-        <key>allowManagedModsOnly</key>
-        <true/>
-      </dict>
-    </dict>
   </dict>
 </dict>
 </plist>

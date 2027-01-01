@@ -438,7 +438,7 @@ func ReportLimited(db *gorm.DB, from Client, now time.Time) error {
 	return err
 }
 
-// Dropped is how many decisions did not fit in a client's queue. The client
+// Dropped is how many decisions a client could not keep or send. The client
 // chooses both numbers.
 type Dropped struct {
 	// ID is random, as that of a decision. A count that is sent again has the
@@ -515,7 +515,7 @@ func ReportLost(db *gorm.DB, from Client, d Dropped, now time.Time) error {
 			open.CreatedAt = now
 		}
 		open.Metadata = string(raw)
-		open.Description = fmt.Sprintf("%d decisions about calls of %s are missing, because they did not fit in the queue on the machine (number reported by the client)", m.Count, m.AgentType)
+		open.Description = fmt.Sprintf("%d decisions about calls of %s are missing, because the machine could not keep or send them (number reported by the client)", m.Count, m.AgentType)
 		if created {
 			return tx.Create(open).Error
 		}

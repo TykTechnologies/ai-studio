@@ -677,6 +677,12 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 
+	// And the findings that the user goes around the gateway.
+	if err := models.DeleteUserBypassFindings(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
 	if err := user.Delete(tx); err != nil {
 		tx.Rollback()
 		return err

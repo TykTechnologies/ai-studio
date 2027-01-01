@@ -66,16 +66,12 @@ var policyPackIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-
 
 // ValidatePolicy checks a policy document for this edition and returns its
 // canonical form and checksum. A document that is not valid gives an
-// *agentpolicy.ValidationError, one this edition may not use a
-// *PolicyLockError, and one that no agent can follow a *PolicyPackInputError.
+// *agentpolicy.ValidationError, and one this edition may not use a
+// *PolicyLockError.
 func ValidatePolicy(doc []byte) (content, checksum string, err error) {
 	p, raw, checksum, err := agentpolicy.ParseCanonical(doc)
 	if err != nil {
 		return "", "", err
-	}
-	// Every agent would still enforce the lists.
-	if p.MCP != nil && p.MCP.Mode == agentpolicy.ModeLogOnly {
-		return "", "", policyPackInvalid("mcp.mode: log_only is not supported yet")
 	}
 	if locked := p.Locked(); len(locked) > 0 && !config.IsEnterprise() {
 		return "", "", &PolicyLockError{Sections: locked}

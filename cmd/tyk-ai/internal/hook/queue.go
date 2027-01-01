@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	mathrand "math/rand/v2"
 	"os"
@@ -84,12 +85,11 @@ func callKey(e *Event) string {
 }
 
 const (
-	// QueueLimit is the most bytes in the queue: several thousand decisions.
-	// The same can be on its way to Studio.
+	// QueueLimit is how many bytes the queue may have before MakeRoom drops
+	// decisions: it is several thousand of them. Until a sync gets to that, half
+	// as much again fits. As much, and the less than MaxBatch of the last time, can
+	// be on its way to Studio.
 	QueueLimit = 4 << 20
-	// queueKeep is how much is kept when it is full, so that it is not
-	// rewritten for each decision after that.
-	queueKeep = QueueLimit * 3 / 4
 	// repeatTime is how long sent.json remembers a call.
 	repeatTime = 10 * time.Minute
 )
@@ -100,7 +100,8 @@ const (
 //	queue.jsonl    new ones, appended by any number of hooks
 //	sending.jsonl  those that Send works on, which only it changes
 //	sent.json      the calls of the last ones sent
-//	dropped.json   how many did not fit, by user, and dropping.json, what Studio is told
+//	dropped.json   how many were lost, by user, and dropping.json, what Studio is told
+//	*.new          what replace puts in the place of queue.jsonl and dropped.json
 type Queue struct {
 	Dir string
 	// Login and User are the IDs of the sign-in there is now and of its user
@@ -142,7 +143,22 @@ func (q Queue) lock(ctx context.Context, name string) (unlock func(), err error)
 	}
 }
 
-// Add appends d.
+func (q Queue) room() int64 { return cmp.Or(q.limit, QueueLimit) }
+
+func (q Queue) size() int64 {
+	info, err := os.Stat(q.path("queue.jsonl"))
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+// Full reports whether there is something for MakeRoom to do.
+func (q Queue) Full() bool { return q.size() > q.room() }
+
+// Add appends d. The hook can be ended at any moment, so it never rewrites the
+// queue. If no sync has made room for so long that the last of it is used up, d is
+// only counted, whatever it is: also a denied call, while older allowed ones stay.
 func (q Queue) Add(ctx context.Context, d *Decision) error {
 	line, err := json.Marshal(queued{*d, d.call, q.tag()})
 	if err != nil {
@@ -153,18 +169,8 @@ func (q Queue) Add(ctx context.Context, d *Decision) error {
 		return err
 	}
 	defer unlock()
-	limit := q.limit
-	if limit == 0 {
-		limit = QueueLimit
-	}
-	size := int64(0)
-	if info, err := os.Stat(q.path("queue.jsonl")); err == nil {
-		size = info.Size()
-	}
-	if size+int64(len(line))+2 > limit {
-		if err := q.shrink(limit * 3 / 4); err != nil {
-			return err
-		}
+	if q.size()+int64(len(line))+2 > q.room()*3/2 {
+		return q.drop(map[string]int{q.tag(): 1})
 	}
 	f, err := os.OpenFile(q.path("queue.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -188,20 +194,160 @@ func (d Decision) worth() int {
 	return 0
 }
 
-// shrink drops decisions until at most keep bytes are left.
-func (q Queue) shrink(keep int64) error {
-	all, err := readQueue(q.path("queue.jsonl"))
+// MakeRoom drops decisions if the queue is full, and counts them. It is for a
+// sync, which has the time.
+func (q Queue) MakeRoom(ctx context.Context) error {
+	unlock, err := q.onlySender(ctx)
+	if unlock == nil {
+		return err
+	}
+	defer unlock()
+	if !q.Full() {
+		return nil
+	}
+	raw, err := q.snapshot(ctx)
 	if err != nil {
 		return err
 	}
+	all, err := parseQueue(raw)
+	if err != nil {
+		return err
+	}
+	kept, dropped, err := shrink(all, q.room()*3/4)
+	if err != nil {
+		return err
+	}
+	return q.replace(ctx, len(raw), kept, dropped)
+}
+
+// snapshot is the queue as it is now. Only its size is taken with the lock, so
+// that a hook need not wait. The caller has the lock for sending, with which
+// nothing but Add changes the queue.
+func (q Queue) snapshot(ctx context.Context) ([]byte, error) {
+	size, err := q.prepare(ctx)
+	if err != nil || size == 0 {
+		return nil, err
+	}
+	raw, err := userdir.ReadFile(q.path("queue.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	return raw[:min(size, int64(len(raw)))], nil
+}
+
+// prepare ends or undoes what was left by processes that were ended while they
+// changed the queue, and returns its size.
+func (q Queue) prepare(ctx context.Context) (size int64, err error) {
+	unlock, err := q.lock(ctx, "queue.lock")
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	if err := q.finishRoom(); err != nil {
+		return 0, err
+	}
+	// These are only written with the locks that are held here.
+	left := []string{q.path("queue.new")}
+	for _, file := range []string{"dropped.json", "dropped.new", "dropping.json", "sending.jsonl", "sent.json"} {
+		temporary, _ := filepath.Glob(q.path("." + file + "-*"))
+		left = append(left, temporary...)
+	}
+	for _, path := range left {
+		if err := userdir.Remove(path); err != nil {
+			return 0, err
+		}
+	}
+	return q.size(), nil
+}
+
+// replace puts lines in the place of the first bytes of the queue, which are
+// those of a snapshot, and adds dropped to the numbers. What the hooks added
+// since stays. If it is ended half way, the queue and the numbers are still those
+// of before, or both are the new ones (finishRoom).
+func (q Queue) replace(ctx context.Context, first int, lines []byte, dropped map[string]int) error {
+	f, err := os.OpenFile(q.path("queue.new"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(lines); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil { // most of the work, before the lock
+		return err
+	}
+	unlock, err := q.lock(ctx, "queue.lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	added, err := readFrom(q.path("queue.jsonl"), int64(first))
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(added); err != nil {
+		return err
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if len(dropped) > 0 {
+		if err := writeMap(q.path("dropped.new"), q.withDropped(dropped)); err != nil {
+			return err
+		}
+	}
+	if err := userdir.Rename(q.path("queue.new"), q.path("queue.jsonl")); err != nil {
+		return err
+	}
+	return q.finishRoom()
+}
+
+// finishRoom ends what replace began to put in place. The new numbers count once
+// queue.new has become the queue. It has to come before any other use of
+// dropped.json, with the lock of the queue. It leaves queue.new alone, which a
+// sync may be writing.
+func (q Queue) finishRoom() error {
+	if _, err := os.Stat(q.path("dropped.new")); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	_, err := os.Stat(q.path("queue.new"))
+	switch {
+	case err == nil:
+		return userdir.Remove(q.path("dropped.new"))
+	case errors.Is(err, fs.ErrNotExist):
+		return userdir.Rename(q.path("dropped.new"), q.path("dropped.json"))
+	}
+	return err
+}
+
+func readFrom(path string, at int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if _, err := f.Seek(at, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(f)
+}
+
+// shrink drops decisions until at most keep bytes are left, and counts them by
+// user.
+func shrink(all []queued, keep int64) (kept []byte, dropped map[string]int, err error) {
 	lines, size := make([][]byte, len(all)), int64(0)
 	for i, d := range all {
 		if lines[i], err = json.Marshal(d); err != nil {
-			return err
+			return nil, nil, err
 		}
 		size += int64(len(lines[i])) + 2
 	}
-	dropped := map[string]int{}
+	dropped = map[string]int{}
 	for worth := 0; worth <= 2 && size > keep; worth++ {
 		for i, d := range all {
 			if size > keep && lines[i] != nil && d.worth() == worth {
@@ -219,14 +365,11 @@ func (q Queue) shrink(keep int64) error {
 			out.WriteByte('\n')
 		}
 	}
-	// Counted first: too many is better than none.
-	if err := q.drop(dropped); err != nil {
-		return err
-	}
-	return userdir.WriteFile(q.path("queue.jsonl"), out.Bytes())
+	return out.Bytes(), dropped, nil
 }
 
-// Dropped is how many decisions did not fit, for Studio to be told once.
+// Dropped is how many decisions did not fit, or were refused on their own, for
+// Studio to be told once.
 type Dropped struct {
 	ID    string `json:"id"`
 	Count int    `json:"count"`
@@ -278,7 +421,7 @@ func (q Queue) split(all []queued) (ours, others []queued) {
 	return ours, others
 }
 
-// SendDropped gives the number of decisions that did not fit to send, if there
+// SendDropped gives the number of lost decisions to send, if there
 // are any: the same number with the same id until send returns nil.
 func (q Queue) SendDropped(ctx context.Context, send func(context.Context, Dropped) error) error {
 	unlock, err := q.onlySender(ctx)
@@ -313,6 +456,9 @@ func (q Queue) takeDropped(ctx context.Context, telling map[string]Dropped) erro
 		return err
 	}
 	defer unlock()
+	if err := q.finishRoom(); err != nil {
+		return err
+	}
 	waiting, moved := q.dropped("dropped.json"), false
 	for user, d := range waiting {
 		to := cmp.Or(user, q.tag())
@@ -330,17 +476,22 @@ func (q Queue) takeDropped(ctx context.Context, telling map[string]Dropped) erro
 	return writeMap(q.path("dropped.json"), waiting)
 }
 
-// drop counts decisions that did not fit, by user.
+// drop counts lost decisions, by user.
 func (q Queue) drop(more map[string]int) error {
-	if len(more) == 0 {
-		return nil
+	if err := q.finishRoom(); err != nil {
+		return err
 	}
+	return writeMap(q.path("dropped.json"), q.withDropped(more))
+}
+
+// withDropped are the numbers of dropped.json and more.
+func (q Queue) withDropped(more map[string]int) map[string]Dropped {
 	all := q.dropped("dropped.json")
 	for user, n := range more {
 		d := all[user]
 		all[user] = Dropped{ID: cmp.Or(d.ID, randomID()), Count: d.Count + n}
 	}
-	return writeMap(q.path("dropped.json"), all)
+	return all
 }
 
 // readQueue reads a file of decisions, without the lines that are damaged.
@@ -352,6 +503,10 @@ func readQueue(path string) ([]queued, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseQueue(raw)
+}
+
+func parseQueue(raw []byte) ([]queued, error) {
 	var out []queued
 	lines := bufio.NewScanner(bytes.NewReader(raw))
 	lines.Buffer(nil, len(raw)+1)
@@ -368,15 +523,23 @@ func writeQueue(path string, all []queued) error {
 	if len(all) == 0 {
 		return userdir.Remove(path)
 	}
+	lines, err := queueLines(all)
+	if err != nil {
+		return err
+	}
+	return userdir.WriteFile(path, lines)
+}
+
+func queueLines(all []queued) ([]byte, error) {
 	var out bytes.Buffer
 	for _, d := range all {
 		line, err := json.Marshal(d)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		out.Write(append(line, '\n'))
 	}
-	return userdir.WriteFile(path, out.Bytes())
+	return out.Bytes(), nil
 }
 
 // MaxBatch is how many decisions Studio takes at a time (toolrules.MaxBatch).
@@ -411,9 +574,8 @@ func (q Queue) Send(ctx context.Context, send func(context.Context, []Decision) 
 			err = fmt.Errorf("%w (and %d given up, which are refused also on their own)", err, lost)
 		}
 	}()
-	// An upload has half of what was refused, and twice what got through, but not
-	// again as much as was refused.
-	size, most := MaxBatch, MaxBatch
+	// An upload has half of what was refused, and twice what got through.
+	size := MaxBatch
 	for {
 		batch, last, err := q.next(ctx)
 		if err != nil {
@@ -427,18 +589,18 @@ func (q Queue) Send(ctx context.Context, send func(context.Context, []Decision) 
 				if err := q.sent(batch[:n]); err != nil {
 					return err
 				}
-				size = min(2*n, most)
+				size = min(2*n, MaxBatch)
 			case !errors.Is(err, ErrRefused):
 				return err
 			case n > 1:
-				size, most = n/2, n-1
+				size = n / 2
 				continue
 			default:
 				if batch, err = q.passOver(ctx, batch, send, err); err != nil {
 					return err
 				}
 				lost++
-				size, most = MaxBatch, MaxBatch
+				size = MaxBatch
 			}
 			batch = batch[n:]
 			if err := writeQueue(q.path("sending.jsonl"), batch); err != nil {
@@ -560,12 +722,11 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 	if rest = q.unique(rest); len(rest) >= MaxBatch {
 		return rest, false, nil
 	}
-	unlock, err := q.lock(ctx, "queue.lock")
+	raw, err := q.snapshot(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	defer unlock()
-	all, err := readQueue(q.path("queue.jsonl"))
+	all, err := parseQueue(raw)
 	if err != nil {
 		return nil, true, err
 	}
@@ -584,7 +745,11 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 	}
 	// If this fails, the decisions are in both files, and Studio stores them
 	// once.
-	if err := writeQueue(q.path("queue.jsonl"), others); err != nil {
+	lines, err := queueLines(others)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := q.replace(ctx, len(raw), lines, nil); err != nil {
 		return nil, false, err
 	}
 	return q.unique(all), last, nil
@@ -592,16 +757,15 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 
 // putBack moves others from sending.jsonl to the front of the queue, and leaves rest.
 func (q Queue) putBack(ctx context.Context, others, rest []queued) error {
-	unlock, err := q.lock(ctx, "queue.lock")
+	raw, err := q.snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	all, err := readQueue(q.path("queue.jsonl"))
+	lines, err := queueLines(others)
 	if err != nil {
 		return err
 	}
-	if err := writeQueue(q.path("queue.jsonl"), append(others, all...)); err != nil {
+	if err := q.replace(ctx, len(raw), append(lines, raw...), nil); err != nil {
 		return err
 	}
 	return writeQueue(q.path("sending.jsonl"), rest)

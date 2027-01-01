@@ -673,7 +673,7 @@ func TestReportLost_Postgres(t *testing.T) {
 		assert.Equal(t, []string{"tool_rule.decisions_lost tool rules 15", "tool_rule.decisions_lost tool rules 1", "tool_rule.decisions_lost tool rules 1000000"}, eventsOf(t, db))
 		var e models.ComplianceEvent
 		require.NoError(t, db.Order("id").First(&e).Error)
-		assert.Equal(t, "15 decisions about calls of codex are missing, because they did not fit in the queue on the machine (number reported by the client)", e.Description)
+		assert.Equal(t, "15 decisions about calls of codex are missing, because the machine could not keep or send them (number reported by the client)", e.Description)
 
 		at := now.Add(100 * time.Hour)
 		for i := range maxReports + 5 {

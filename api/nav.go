@@ -166,6 +166,7 @@ func adminNav(in navInputs) []NavItem {
 		// Through gateways, and what the vendors bill (TAS-116).
 		when(in.enterprise && in.readsAnalytics, page("developer-costs", "Developer costs", "/admin/developer-costs", r("vendor-usage"))),
 		when(in.enterprise, page("vendor-usage", "Vendor usage", "/admin/vendor-usage", r("vendor-usage"))),
+		when(in.enterprise, page("bypass-findings", "Bypass findings", "/admin/bypass-findings", r("vendor-usage"))),
 	))
 	mcpServers := page("mcp-servers", "MCP servers", "/admin/mcp-servers", r("mcp-servers"))
 	mcpServers.Exact = true

@@ -573,3 +573,30 @@ func TestLinkUserExternalIdentityUnresolvedIssuer(t *testing.T) {
 	_, err := svc.LinkUserExternalIdentity(hank.ID, issuer.ID, "00u-hank")
 	assert.ErrorContains(t, err, "does not resolve")
 }
+
+// Findings about a user go with them, and those about nobody stay.
+func TestDeleteUserDropsBypassFindings(t *testing.T) {
+	svc, _, _ := newTokenUserService(t, nil)
+	jo := newTokenUser(t, svc, "jo@example.com")
+	now := time.Now().UTC()
+	for actor, user := range map[string]uint{"jo@example.com": jo.ID, "other@example.com": 0, "": jo.ID} {
+		require.NoError(t, svc.DB.Create(&models.BypassFinding{Type: models.BypassNotOnGateway, Vendor: "anthropic", Actor: actor, UserID: user, FirstSeenAt: now, LastSeenAt: now}).Error)
+	}
+
+	stop := errors.New("stop")
+	require.NoError(t, svc.DB.Callback().Delete().Before("gorm:delete").Register("test:stop", func(tx *gorm.DB) {
+		if tx.Statement.Table == "users" {
+			_ = tx.AddError(stop)
+		}
+	}))
+	require.ErrorIs(t, svc.DeleteUser(jo), stop)
+	require.NoError(t, svc.DB.Callback().Delete().Remove("test:stop"))
+	var left []models.BypassFinding
+	require.NoError(t, svc.DB.Find(&left).Error)
+	assert.Len(t, left, 3)
+
+	require.NoError(t, svc.DeleteUser(jo))
+	require.NoError(t, svc.DB.Find(&left).Error)
+	require.Len(t, left, 1)
+	assert.Equal(t, "other@example.com", left[0].Actor)
+}

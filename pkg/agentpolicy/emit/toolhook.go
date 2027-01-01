@@ -80,7 +80,7 @@ func FailsClosed(p *agentpolicy.Policy) bool {
 func ToolHookWarnings(in Input, out *Output, without, failsClosedLater string) {
 	field := ToolRules
 	if in.Policy.ToolRules == nil {
-		field = "mcp.mode"
+		field = MCPMode
 	}
 	text := "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. "
 	const old = "With a tyk-ai that does not have the hook command, the agent blocks every tool call. "

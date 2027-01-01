@@ -2,7 +2,7 @@
   {
     "code": "unsupported",
     "field": "hooks.commands",
-    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook for tool rules."
+    "message": "The agent has no such setting. For Grok Build, AI Studio only installs the hook, for tool rules and for lists of MCP servers that only record."
   },
   {
     "code": "requires",

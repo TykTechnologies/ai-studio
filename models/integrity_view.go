@@ -39,6 +39,10 @@ type IntegrityAlertFilter struct {
 	Namespace, AgentType, Server, Name string
 	// NotWatched has also the open alerts for changes of tools that are not watched.
 	NotWatched bool
+	// SpanID selects the alerts that have this span of SpanAppID recorded for a
+	// session. Other calls of the session can have had the version too.
+	SpanAppID uint
+	SpanID    []byte
 }
 
 func (f IntegrityAlertFilter) of(db *gorm.DB) *gorm.DB {
@@ -53,6 +57,9 @@ func (f IntegrityAlertFilter) of(db *gorm.DB) *gorm.DB {
 	}
 	if f.Kind != "" {
 		q = q.Where("a.kind = ?", f.Kind)
+	}
+	if len(f.SpanID) > 0 {
+		q = q.Where("a.id IN (SELECT s.alert_id FROM integrity_alert_sessions s WHERE s.app_id = ? AND s.span_id = ?)", f.SpanAppID, f.SpanID)
 	}
 	if f.Namespace != "" {
 		q = q.Where("(p.namespace = ? OR f.namespace = ?)", f.Namespace, f.Namespace)

@@ -9,6 +9,7 @@ import SpanDrawer from "./SpanDrawer";
 import { usePermissions } from "../../context/PermissionsContext";
 import agentTracingService from "../../services/agentTracingService";
 import { detail, ids, spans } from "./testFixture";
+import { indexDecisions } from "./toolDecisionModel";
 
 jest.mock("../../services/agentTracingService");
 jest.mock("../../context/PermissionsContext", () => ({ usePermissions: jest.fn() }));
@@ -16,13 +17,14 @@ jest.mock("../../context/PermissionsContext", () => ({ usePermissions: jest.fn()
 beforeEach(() => {
   usePermissions.mockReturnValue({ can: () => false });
   agentTracingService.spanCalls.mockResolvedValue({ data: [], total_count: 0 });
+  agentTracingService.spanIntegrityAlerts.mockResolvedValue({ data: [], total_count: 0 });
 });
 
-const renderDrawer = () =>
+const renderDrawer = (props) =>
   render(
     <MemoryRouter>
       <ThemeProvider theme={testTheme}>
-        <SessionDetailProvider detail={detail()} spans={spans} resources={[]} initialState={{ drawerSpanId: ids.llm1 }}>
+        <SessionDetailProvider detail={detail()} spans={spans} resources={[]} initialState={{ drawerSpanId: ids.llm1 }} {...props}>
           <SpanDrawer />
         </SessionDetailProvider>
       </ThemeProvider>
@@ -128,4 +130,18 @@ describe("SpanDrawer request log row", () => {
     expect(await screen.findByText("Kind")).toBeInTheDocument();
     expect(screen.queryByText("Request log")).not.toBeInTheDocument();
   });
+});
+
+it("shows the integrity alerts and the tool rule decisions of a step", async () => {
+  usePermissions.mockReturnValue({ can: () => true });
+  agentTracingService.getSpan.mockResolvedValue({ span: spans[0], events: [], resources: [] });
+  agentTracingService.spanIntegrityAlerts.mockResolvedValue({
+    data: [{ id: 7, kind: "tool_definition", display_name: "search", status: "open", flags: ["tag_characters"] }],
+    total_count: 1,
+  });
+  const decision = { match: "step", span_id: ids.llm1, outcome: "deny", mode: "enforce", tool_kind: "shell", rule_id: "no-push", decided_at: "2026-10-20T10:00:00Z" };
+  renderDrawer({ decisions: indexDecisions({ data: [decision] }) });
+  expect(await screen.findByText("Tool or instruction file with an alert")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "search" })).toHaveAttribute("href", "/admin/integrity-alerts/7");
+  expect(screen.getByTestId("tool-decision")).toHaveTextContent("Rule no-push");
 });

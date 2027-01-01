@@ -2,6 +2,7 @@ package agenttracing
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -10,10 +11,11 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// Links finds the agent traces of coding sessions and of their calls, and the
-// other way round (TAS-156). It answers as Service does: ErrEnterpriseFeature in
-// Community Edition, ErrDisabled while tracing is off, and only what the Viewer
-// may see. The caller has checked the permissions for both.
+// Links finds the agent traces of coding sessions, of their calls and of
+// integrity alerts, and the other way round (TAS-156). It answers as Service
+// does: ErrEnterpriseFeature in Community Edition, ErrDisabled while tracing is
+// off, and only what the Viewer may see. The caller has checked the permissions
+// for both.
 type Links struct {
 	DB      *gorm.DB
 	Service Service
@@ -134,6 +136,69 @@ func (l Links) CallTraces(ctx context.Context, v Viewer, calls map[uint]time.Tim
 		}
 	}
 	return out, nil
+}
+
+// AlertTraces returns the trace step of each session of an integrity alert, by
+// its place in sessions: the call recorded as having had the version, or why
+// there is none. Sessions of Apps that the Viewer may not see are left out.
+func (l Links) AlertTraces(ctx context.Context, v Viewer, sessions []models.IntegrityAlertSession) (map[int]CallTrace, error) {
+	db, scope, err := l.open(ctx, v)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		app  uint
+		span string
+	}
+	var apps []uint
+	var spans [][]byte
+	for _, s := range sessions {
+		if len(s.SpanID) > 0 && scope.Has(s.AppID) {
+			apps, spans = append(apps, s.AppID), append(spans, s.SpanID)
+		}
+	}
+	found := map[key]string{}
+	if len(spans) > 0 {
+		var rows []models.AgentTraceSpan
+		if err := db.Select("app_id", "span_id", "session_id").Where("app_id IN ? AND span_id IN ?", apps, spans).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			found[key{r.AppID, string(r.SpanID)}] = r.SessionID
+		}
+	}
+	out := make(map[int]CallTrace, len(sessions))
+	for i, s := range sessions {
+		if !scope.Has(s.AppID) {
+			continue
+		}
+		session := found[key{s.AppID, string(s.SpanID)}]
+		switch {
+		case len(s.SpanID) == 0:
+			out[i] = CallTrace{Missing: TraceNotTraced}
+		case session != "":
+			out[i] = CallTrace{SessionID: session, SpanID: hex.EncodeToString(s.SpanID)}
+		case l.expired(s.SeenAt):
+			out[i] = CallTrace{Missing: TraceExpired}
+		default:
+			out[i] = CallTrace{Missing: TraceUnavailable}
+		}
+	}
+	return out, nil
+}
+
+// SpanAlerts returns the integrity alerts that have the span recorded for a
+// session, the last seen first, and how many there are. Without alerts, the call
+// can still have had a version with one: only one call of a session is recorded.
+func (l Links) SpanAlerts(ctx context.Context, v Viewer, appID uint, spanID []byte, limit int) ([]models.IntegrityAlertView, int64, error) {
+	db, scope, err := l.open(ctx, v)
+	if err != nil {
+		return nil, 0, err
+	}
+	if _, err := models.GetAgentTraceSpan(db, scope, appID, spanID); err != nil {
+		return nil, 0, notFound(err)
+	}
+	return models.ListIntegrityAlerts(db, models.IntegrityAlertFilter{SpanAppID: appID, SpanID: spanID, NotWatched: true}, 0, limit)
 }
 
 // ToolStep is a span that stands for a tool call.

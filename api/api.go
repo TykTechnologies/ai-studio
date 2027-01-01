@@ -30,6 +30,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/services/bypassfindings"
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/marketplace_management"
 	"github.com/TykTechnologies/midsommar/v2/services/performance"
@@ -100,6 +101,8 @@ type API struct {
 	// toolRules serves the signed tool rules (toolRuleBundles).
 	toolRulesOnce sync.Once
 	toolRules     *toolrules.Bundles
+	// unverifiableCounts are the calls that listUnverifiableCalls shows.
+	unverifiableCounts bypassfindings.UnverifiableCounts
 	// frontend holds the built admin UI, rooted at its build directory.
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
@@ -395,6 +398,7 @@ func (a *API) Shutdown(ctx context.Context) error {
 	server := a.server
 	a.serverMu.Unlock()
 
+	a.unverifiableCounts.Stop()
 	if server != nil {
 		logger.Info("Shutting down API server...")
 		if err := server.Shutdown(ctx); err != nil {
@@ -1276,6 +1280,9 @@ func (a *API) setupRoutes() error {
 	v1.POST("/vendor-identities/:vendor/import", authz.Write("vendor-usage"), a.importVendorIdentities)
 	v1.PUT("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.setVendorIdentity)
 	v1.DELETE("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.deleteVendorIdentity)
+	v1.GET("/bypass-findings", authz.Read("vendor-usage"), requireBypassFindings, a.listBypassFindings)
+	v1.GET("/bypass-findings/unverifiable-calls", authz.Read("vendor-usage"), requireBypassFindings, a.listUnverifiableCalls)
+	v1.PUT("/bypass-findings/:id/status", authz.Write("vendor-usage"), requireBypassFindings, a.setBypassFindingStatus)
 
 	// Retention (TAS-108). The runs' error texts hold SQL for a repair.
 	v1.GET("/retention-settings", authz.FullAdmin, a.getRetentionSettings)

@@ -105,12 +105,15 @@ const Select = ({ field, value, onChange }) => {
   const options = field.options.map(([id, name]) =>
     !isEnterprise && field.enterprise?.includes(id) ? [id, `${name} (Enterprise)`, true] : [id, name],
   );
+  // initial is what a missing value means.
+  const shown = value ?? field.initial;
   return (
     <Choice
       label={field.label}
-      options={value === undefined ? [["", ""], ...options] : options}
-      value={value ?? ""}
-      onChange={onChange}
+      helperText={field.help}
+      options={shown === undefined ? [["", ""], ...options] : options}
+      value={shown ?? ""}
+      onChange={(next) => onChange(next === field.initial ? undefined : next)}
       fullWidth
     />
   );
