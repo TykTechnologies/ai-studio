@@ -144,7 +144,7 @@ func TestRead_LargeAmounts_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []string{"2026-12-03  JPY 9.3e+06", "2026-12-03  IDR 6e+09"}, lines(rows))
 	})
-	for _, impossible := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+	for _, impossible := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1e305} {
 		assert.Zero(t, gatewayNanos(impossible))
 	}
 }

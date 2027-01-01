@@ -192,12 +192,13 @@ func (b *builder) of(user uint, who Nobody) *Costs {
 }
 
 // gatewayNanos converts a cost of the chat records, or a sum of them. An edge's can
-// be anything.
+// be anything; what no sum could hold counts as 0.
 func gatewayNanos(cost float64) float64 {
-	if math.IsNaN(cost) || math.IsInf(cost, 0) {
+	n := math.Round(cost * 1e5)
+	if !(math.Abs(n) < 1e300) { // NaN too
 		return 0
 	}
-	return math.Round(cost * 1e5)
+	return n
 }
 
 func (b *builder) gateway() error {
@@ -567,6 +568,10 @@ func (m *monthUsers) share(p models.VendorSeatPrice, day time.Time, amount int64
 	return out
 }
 
+// maxRowNanos is about the most that an int64 holds. What someone costs in a day is
+// far below it in any currency.
+const maxRowNanos = 9.2e18
+
 // UserRows returns what makes up a live user's costs in [from, to), newest first.
 // It is a few lines for each day at most.
 func UserRows(db *gorm.DB, user *models.User, from, to, today time.Time) ([]Row, error) {
@@ -576,7 +581,7 @@ func UserRows(db *gorm.DB, user *models.User, from, to, today time.Time) ([]Row,
 	}
 	var out []Row
 	for _, s := range spent {
-		nanos := int64(gatewayNanos(s.Cost)) // of one person and day
+		nanos := int64(max(min(gatewayNanos(s.Cost), maxRowNanos), -maxRowNanos))
 		out = append(out, Row{Day: models.UTCDay(s.Day), Currency: s.Currency, Requests: &s.Requests, Nanos: &nanos})
 	}
 	mine, err := vendorusage.OfUser(db, user)
