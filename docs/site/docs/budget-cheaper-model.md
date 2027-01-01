@@ -12,7 +12,14 @@ It works for the budgets of Apps, model providers, teams, projects, project memb
 
 ## Before you turn it on
 
-**Upgrade your Microgateways first.** A Microgateway before 2.4.0, or a Community Edition build, can't switch models. It refuses the requests of a used-up budget instead. The form names connected Microgateways that do this. AI Studio's own gateway can switch.
+**Upgrade your Microgateways first, and use Enterprise builds.** Others can't switch models:
+
+| Microgateway | What happens when a budget is used up |
+|---|---|
+| Community Edition, any version | **Nothing is refused or switched.** It enforces no budgets or session caps, so requests go on with the model they ask for, also past the hard limit |
+| Enterprise Edition before 2.4.0 | Requests are refused, except that budgets of users and agent types, and session caps, are not enforced. Before 2.3, budgets of model providers are not enforced either |
+
+The form names connected Microgateways that can't switch. AI Studio's own gateway can switch for budgets; session caps work on Microgateways only.
 
 **Choose the cheaper model with care.** It must:
 
@@ -45,13 +52,15 @@ The response names the model in `X-Tyk-Served-Model`. The analytics record the c
 
 These requests are refused once the budget is used up:
 
-- requests that don't generate text, such as embeddings, images, audio and batches;
+- requests that don't generate text, such as embeddings, images, audio and batches. Requests that only count tokens can switch;
 - Bedrock's and Google's own OpenAI-compatible paths;
 - Azure's deployment paths (`/openai/deployments/{name}/...`). Azure's `/openai/v1` can switch.
 
 ### Plugins, filters and rate limits
 
 Plugins that run before or during authentication see the model that the client asked for, and are not asked again. Everything after them sees the cheaper model: allowed models, post-auth plugins, filters, rate limits and budgets.
+
+**If such a plugin decides which models may be used,** it doesn't check the cheaper model. Choose one that it would allow, or make the check in a post-auth plugin.
 
 ## If the cheaper model refuses the request
 
@@ -70,7 +79,7 @@ AI Studio reads a price of 0 as "no price". To use a free model, for example one
 
 ## Follow what happens
 
-The switches are in the [compliance events](./compliance-events.md):
+AI Studio records the switches as [compliance events](./compliance-events.md), of these types:
 
 | Event | Meaning |
 |---|---|
