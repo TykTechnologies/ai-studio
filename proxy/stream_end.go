@@ -116,9 +116,10 @@ const hdrInternalStreamEnd = "X-Tyk-Internal-Stream-End"
 type hopEnd struct {
 	// buffered: the outer hop's client waits for the whole answer (limitStream).
 	buffered  bool
-	attempt   *streamAttempt // the outer hop's, nil if that is no streamed bridge
-	end       atomic.Value   // streamEnd
-	cancelled atomic.Int64   // when the inner hop's request was cancelled, in Unix nanoseconds
+	attempt   *streamAttempt             // the outer hop's, nil if that is no streamed bridge
+	end       atomic.Value               // streamEnd
+	cancelled atomic.Int64               // when the inner hop's request was cancelled, in Unix nanoseconds
+	served    atomic.Pointer[llmAttempt] // slug and model, when a budget changed the model
 }
 
 func (h *hopEnd) get() streamEnd {
@@ -163,6 +164,14 @@ func withHopEnd(r *http.Request) *http.Request {
 	hop := v.(*hopEnd)
 	context.AfterFunc(r.Context(), func() { hop.cancelled.CompareAndSwap(0, time.Now().UnixNano()) })
 	return r.WithContext(context.WithValue(r.Context(), hopEndKey{}, hop))
+}
+
+// tellServedModel tells the outer hop, if there is one, which model r gets
+// instead of the one it asked for. Call it before the answer begins.
+func tellServedModel(r *http.Request, model string) {
+	if hop, _ := r.Context().Value(hopEndKey{}).(*hopEnd); hop != nil {
+		hop.served.Store(&llmAttempt{slug: llmSlugOf(r), model: model})
+	}
 }
 
 // tellOuterHop tells the outer hop, if there is one, that the answer to r is

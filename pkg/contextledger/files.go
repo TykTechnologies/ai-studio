@@ -92,6 +92,10 @@ type File struct {
 // that the agent read: it is an instruction file only if the session had it.
 func (f *File) Partial() bool { return slices.Contains(f.Flags, FlagPartial) }
 
+// Text is the content as Key.File takes it, for a reader who may see what the call
+// had.
+func (f *File) Text() string { return f.body }
+
 // File is the hash of f's content, the same in every checkout.
 func (k *Key) File(f *File) Hash {
 	kind := ""

@@ -96,7 +96,8 @@ func (x *sessionTest) spend(of budget.Session, dollars float64) {
 }
 
 func (x *sessionTest) refused(of budget.Session) bool {
-	return x.svc.CheckSessionCap(context.Background(), of) != nil
+	_, err := x.svc.CheckSessionCap(context.Background(), of)
+	return err != nil
 }
 
 func projectCap(amount float64) budget.SessionCapData {
@@ -116,7 +117,7 @@ func TestSessionCaps_StopOnlyTheSession(t *testing.T) {
 	x.spend(a, 0.6)
 	require.False(t, x.refused(a))
 	x.spend(a, 0.6)
-	err := x.svc.CheckSessionCap(context.Background(), a)
+	_, err := x.svc.CheckSessionCap(context.Background(), a)
 	assert.EqualError(t, err, "budget exceeded: session spend cap exceeded")
 	var refusal *budget.Refusal
 	require.ErrorAs(t, err, &refusal)
@@ -133,7 +134,7 @@ func TestSessionCaps_StopOnlyTheSession(t *testing.T) {
 	assert.False(t, x.refused(a), "the cap is removed")
 }
 
-// The lower one of the project's and the agent type's cap counts.
+// The lowest cap of a session's project and agent type, for its class.
 func TestSessionCaps_Lowest(t *testing.T) {
 	caps := budget.NewSessionCaps([]budget.SessionCapData{
 		{Scope: "project", ScopeID: "7", Amount: 5}, {Scope: "project", ScopeID: "9", Amount: 2},
@@ -168,6 +169,15 @@ func TestSessionCaps_Lowest(t *testing.T) {
 		got, ok := caps.Lowest(c.of)
 		assert.Equal(t, c.want, got.Amount, name)
 		assert.Equal(t, c.want != 0, ok, name)
+	}
+
+	switches := budget.SessionCapData{Scope: "project", ScopeID: "7", Amount: 2, BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionDowngrade}}
+	refuses := budget.SessionCapData{Scope: "agent_type", ScopeID: "codex", Amount: 2}
+	for range 2 {
+		got, _ := budget.NewSessionCaps([]budget.SessionCapData{switches, refuses}, nil).Lowest(budget.Session{ProjectID: 7, AgentType: "codex"})
+		assert.Empty(t, got.Action, "of the same amount, the one that refuses")
+		switches.BudgetExhaustion, refuses.BudgetExhaustion = refuses.BudgetExhaustion, switches.BudgetExhaustion
+		switches.Scope, switches.ScopeID, refuses.Scope, refuses.ScopeID = refuses.Scope, refuses.ScopeID, switches.Scope, switches.ScopeID
 	}
 }
 
@@ -355,6 +365,103 @@ func TestSessionCaps_ClassNeverRaisesTheCap(t *testing.T) {
 	assert.Positive(t, compared, "seed %d", seed)
 }
 
+// A cap that wants a cheaper model passes the session and those below it on, until its
+// hard limit, which goes by the spend of the session that has the cap. A cap that
+// refuses holds over it.
+func TestSessionCaps_Downgrade(t *testing.T) {
+	x := newSessionTest(t, setupEdgeSyncTestDB(t))
+	hard := 2.0
+	cheaper := budget.SessionCapData{Scope: models.SessionCapAgentType, ScopeID: "claude_code", Amount: 1,
+		BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small", HardLimit: &hard}}
+	root := budget.Session{AppID: 1, UserID: 5, ID: "root", ProjectID: 7, AgentType: "claude_code"}
+	child := budget.Session{AppID: 1, UserID: 5, ID: "child", ParentID: "root", ProjectID: 7, AgentType: "claude_code"}
+	passed := func(of budget.Session) []*budget.Refusal {
+		t.Helper()
+		list, err := x.svc.CheckSessionCap(context.Background(), of)
+		require.NoError(t, err)
+		return list
+	}
+
+	x.caps(cheaper, projectCap(1.5))
+	x.spend(root, 0.9)
+	assert.Empty(t, passed(child))
+	x.spend(child, 0.2)
+	for _, s := range []budget.Session{root, child} {
+		list := passed(s)
+		require.Len(t, list, 1, s.ID)
+		assert.True(t, list[0].Downgrades())
+		assert.Equal(t, "small", list[0].Model)
+		assert.Equal(t, "agent_type:claude_code", list[0].SessionCap)
+	}
+	x.spend(child, 0.5)
+	assert.True(t, x.refused(root), "the project's cap refuses")
+	assert.True(t, x.refused(child))
+
+	x.caps(cheaper)
+	x.spend(child, 0.3)
+	assert.Len(t, passed(child), 1, "both sessions are at the same cap")
+	x.spend(root, 0.2)
+	assert.True(t, x.refused(root), "at the hard limit")
+	assert.True(t, x.refused(child), "the session above it is")
+}
+
+// Each cap acts by itself when it is reached: the model is switched until a cap that
+// refuses is reached, whichever is lower. At the same amount, refusing wins.
+func TestSessionCaps_SwitchAndRefuse(t *testing.T) {
+	hard := 9.0
+	s := inProject(1, 5, "one")
+	s.AgentType, s.Autonomy = "claude_code", "autonomous"
+	project := budget.SessionCapData{Scope: models.SessionCapProject, ScopeID: "7"}
+	for name, other := range map[string]budget.SessionCapData{
+		"project and agent type":             {Scope: models.SessionCapAgentType, ScopeID: "claude_code"},
+		"every session and its class":        {Scope: models.SessionCapProject, ScopeID: "7", AutonomyClass: "autonomous"},
+		"project and the agent type's class": {Scope: models.SessionCapAgentType, ScopeID: "claude_code", AutonomyClass: "autonomous"},
+	} {
+		for _, swap := range []bool{false, true} {
+			switching, refusing := project, other
+			if swap {
+				switching, refusing = other, project
+			}
+			switching.BudgetExhaustion = models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small", HardLimit: &hard}
+			refusing.BudgetExhaustion = models.BudgetExhaustion{Action: models.BudgetActionBlock}
+			for _, c := range []struct {
+				order              string
+				switchAt, refuseAt float64
+				want               [3]string // at 0.5, 1.5 and 2.5
+			}{
+				{"the switch is lower", 1, 2, [3]string{"", "switch", "refuse"}},
+				{"the refusal is lower", 2, 1, [3]string{"", "refuse", "refuse"}},
+				{"the same amount", 1, 1, [3]string{"", "refuse", "refuse"}},
+			} {
+				x := newSessionTest(t, setupEdgeSyncTestDB(t))
+				switching.Amount, refusing.Amount = c.switchAt, c.refuseAt
+				p := BudgetSyncPayload{SessionCapsIncluded: true}
+				for _, one := range []budget.SessionCapData{switching, refusing} {
+					if one.AutonomyClass == "" {
+						p.SessionCaps = append(p.SessionCaps, one)
+					} else {
+						p.SessionClassCaps = append(p.SessionClassCaps, one)
+					}
+				}
+				x.seq = uint64(time.Now().UnixNano())
+				x.sync(p)
+				for i, want := range c.want {
+					x.spend(s, []float64{0.5, 1, 1}[i])
+					got := ""
+					list, err := x.svc.CheckSessionCap(context.Background(), s)
+					if err != nil {
+						got = "refuse"
+					} else if len(list) > 0 {
+						got = "switch"
+						assert.Equal(t, "small", list[0].Model)
+					}
+					assert.Equal(t, want, got, "%s, swapped %v, %s, step %d", name, swap, c.order, i)
+				}
+			}
+		}
+	}
+}
+
 // Without a session or a verified user there is no cap, and nothing counts.
 func TestSessionCaps_NoSessionOrUser(t *testing.T) {
 	x := newSessionTest(t, setupEdgeSyncTestDB(t))
@@ -377,6 +484,9 @@ func TestSessionCaps_NoSessionOrUser(t *testing.T) {
 		x.spend(s, 9)
 		assert.False(t, x.refused(s), "no "+name)
 		assert.Equal(t, before+1, counted("no_"+name), name)
+		_, err := x.svc.CheckSessionCap(budget.WithoutCount(context.Background()), s)
+		require.NoError(t, err)
+		assert.Equal(t, before+1, counted("no_"+name), "%s: a check before the one that decides", name)
 		s.ProjectID = 8
 		assert.False(t, x.refused(s))
 		assert.Equal(t, before+1, counted("no_"+name), "%s: no cap for it, so nothing is skipped", name)

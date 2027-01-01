@@ -62,7 +62,9 @@ func TestUpdateBudgetBehaviour_RefusesInvalid(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	s, ctx := NewService(db), context.Background()
 	limit := func(f float64) func(*models.BudgetBehaviour) {
-		return func(b *models.BudgetBehaviour) { b.HardLimit = &f }
+		return func(b *models.BudgetBehaviour) {
+			b.BudgetExhaustion = models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small", HardLimit: &f}
+		}
 	}
 	thresholds := func(ts ...int) func(*models.BudgetBehaviour) {
 		return func(b *models.BudgetBehaviour) { b.Thresholds = ts }
@@ -84,12 +86,19 @@ func TestUpdateBudgetBehaviour_RefusesInvalid(t *testing.T) {
 		"mode of a project":  {project, mode(models.BudgetModeEnforce), models.ErrBudgetModeScope.Error()},
 		"action":             {app, func(b *models.BudgetBehaviour) { b.Action = "compact" }, `action "compact" must be`},
 		"no action":          {app, func(b *models.BudgetBehaviour) { b.Action = "" }, `action "" must be`},
-		"hard limit 0":       {app, limit(0), "the hard limit must be more than 0"},
-		"hard limit below 0": {app, limit(-1), "the hard limit"},
-		"hard limit NaN":     {app, limit(math.NaN()), "the hard limit"},
-		"hard limit +Inf":    {app, limit(math.Inf(1)), "the hard limit"},
-		"hard limit -Inf":    {app, limit(math.Inf(-1)), "the hard limit"},
-		"scope":              {"chat", thresholds(50), `unknown kind of budget "chat"`},
+		"hard limit 0":       {app, limit(0), "a hard limit above 0"},
+		"hard limit below 0": {app, limit(-1), "a hard limit above 0"},
+		"hard limit NaN":     {app, limit(math.NaN()), "a hard limit above 0"},
+		"hard limit +Inf":    {app, limit(math.Inf(1)), "a hard limit above 0"},
+		"hard limit -Inf":    {app, limit(math.Inf(-1)), "a hard limit above 0"},
+		"no hard limit": {app, func(b *models.BudgetBehaviour) {
+			b.BudgetExhaustion = models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small"}
+		}, "a hard limit above 0"},
+		"no model": {app, func(b *models.BudgetBehaviour) {
+			five := 5.0
+			b.BudgetExhaustion = models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: " ", HardLimit: &five}
+		}, "needs the model to use instead"},
+		"scope": {"chat", thresholds(50), `unknown kind of budget "chat"`},
 	}
 	refused := func(name, when string, id uint) {
 		tc := cases[name]
@@ -315,10 +324,13 @@ func TestBudgetRefusal(t *testing.T) {
 func TestUpdateBudgetBehaviour_Concurrent_Postgres(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 8)
 	s, ctx := NewService(db), context.Background()
+	limit := 5.0
 	changes := []func(*models.BudgetBehaviour){
 		func(b *models.BudgetBehaviour) { b.Thresholds = []int{50} },
 		func(b *models.BudgetBehaviour) { b.Mode = models.BudgetModeLogOnly },
-		func(b *models.BudgetBehaviour) { b.Model = "small" },
+		func(b *models.BudgetBehaviour) {
+			b.BudgetExhaustion = models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small", HardLimit: &limit}
+		},
 	}
 	for id := uint(1); id <= 10; id++ {
 		for _, err := range pgtest.Concurrently(len(changes), func(i int) error {
@@ -333,4 +345,61 @@ func TestUpdateBudgetBehaviour_Concurrent_Postgres(t *testing.T) {
 		assert.Equal(t, models.BudgetModeLogOnly, b.Mode)
 		assert.Equal(t, "small", b.Model)
 	}
+}
+
+// The hard limit of a downgrade is above the budget, of every kind.
+func TestUpdateBudgetBehaviour_Downgrade_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.InitModels(db))
+		s, ctx := NewService(db), context.Background()
+		ten := 10.0
+		p := &models.Project{Name: "P", BudgetCode: "P-1", MonthlyBudget: &ten}
+		require.NoError(t, db.Create(p).Error)
+		owner := &models.User{Email: "o@x.io", Name: "o"}
+		require.NoError(t, db.Create(owner).Error)
+		cred := &models.Credential{KeyID: "k", Secret: "s"}
+		require.NoError(t, db.Create(cred).Error)
+		app := &models.App{Name: "a", MonthlyBudget: &ten, UserID: owner.ID, CredentialID: cred.ID}
+		require.NoError(t, db.Create(app).Error)
+		free := &models.App{Name: "free", UserID: owner.ID, CredentialID: cred.ID}
+		require.NoError(t, db.Create(free).Error)
+		member := &models.ProjectMember{ProjectID: p.ID, Kind: models.ProjectMemberKindAgent, AppID: &app.ID}
+		require.NoError(t, db.Create(member).Error)
+		llm := &models.LLM{Name: "l", Vendor: models.OPENAI, MonthlyBudget: &ten}
+		require.NoError(t, db.Create(llm).Error)
+		team := &models.TeamBudget{GroupID: 7, MonthlyBudget: &ten}
+		require.NoError(t, db.Create(team).Error)
+		user := &models.IdentityBudget{Scope: models.IdentityBudgetUser, Key: "5", Amount: 10}
+		require.NoError(t, db.Create(user).Error)
+		set := func(scope models.BudgetScope, id uint, limit float64) (models.BudgetBehaviour, error) {
+			return s.UpdateBudgetBehaviour(ctx, scope, id, func(b *models.BudgetBehaviour) {
+				b.BudgetExhaustion = models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: " small ", HardLimit: &limit}
+			})
+		}
+		assert.False(t, s.AnyBudgetDowngrades())
+		for scope, id := range map[models.BudgetScope]uint{
+			models.BudgetScopeApp: app.ID, models.BudgetScopeLLM: llm.ID, models.BudgetScopeProject: p.ID,
+			models.BudgetScopeProjectMember: member.ID, models.BudgetScopeTeam: 7, models.BudgetScopeIdentity: user.ID,
+		} {
+			_, err := set(scope, id, 10)
+			assert.ErrorIs(t, err, ErrInvalidBudgetBehaviour, scope)
+			assert.ErrorContains(t, err, "higher than the budget", scope)
+			b, err := set(scope, id, 10.5)
+			require.NoError(t, err, scope)
+			assert.Equal(t, "small", b.Model)
+		}
+		_, err := set(models.BudgetScopeApp, free.ID, 1)
+		require.NoError(t, err, "without an amount")
+		assert.True(t, s.AnyBudgetDowngrades())
+
+		// Other settings can change while a raised budget is over the hard limit.
+		require.NoError(t, db.Model(app).Update("monthly_budget", 50).Error)
+		b, err := s.UpdateBudgetBehaviour(ctx, models.BudgetScopeApp, app.ID, func(b *models.BudgetBehaviour) { b.Thresholds = []int{50} })
+		require.NoError(t, err)
+		assert.Equal(t, models.BudgetActionDowngrade, b.Action)
+
+		require.NoError(t, db.Where("1 = 1").Delete(&models.BudgetBehaviour{}).Error)
+		s.ClearBudgetBehaviours()
+		assert.False(t, s.AnyBudgetDowngrades())
+	})
 }

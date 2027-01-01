@@ -151,6 +151,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer resp.Body.Close()
+	p.refuseSwitched(w, r, llm, app, resp)
 
 	hooks := p.responseHookManager != nil && p.hasResponseHooks()
 	if resp.StatusCode != http.StatusOK {

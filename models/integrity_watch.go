@@ -33,41 +33,40 @@ func watchKeyOf(p *ToolDefinitionPin) watchKey {
 }
 
 // SetIntegrityToolWatch says whether changes of the tool that a version is of
-// open alerts from now on. It returns the row, and whether that is a change: if
-// not, the row is as it was, with ChangedBy 0 if there is none.
-func SetIntegrityToolWatch(db *gorm.DB, versionID uint, watched bool, by uint, now time.Time) (w IntegrityToolWatch, changed bool, err error) {
+// open alerts from now on. It returns what was so before and what is now, with
+// ChangedBy 0 for a tool that nobody changed. Without a change both are the same.
+func SetIntegrityToolWatch(db *gorm.DB, versionID uint, watched bool, by uint, now time.Time) (before, after IntegrityToolWatch, err error) {
 	err = db.Transaction(func(tx *gorm.DB) error {
 		var p ToolDefinitionPin
 		if err := tx.Take(&p, versionID).Error; err != nil {
 			return err
 		}
-		w = IntegrityToolWatch{Namespace: p.Namespace, AgentType: p.AgentType, Server: p.Server, Tool: p.Tool,
-			Watched: true}
-		key := tx.Where("namespace = ? AND agent_type = ? AND server = ? AND tool = ?", p.Namespace, p.AgentType, p.Server, p.Tool).Session(&gorm.Session{})
-		var rows []IntegrityToolWatch
-		if err := key.Limit(1).Find(&rows).Error; err != nil {
+		tool := watchKeyOf(&p)
+		watches, err := toolWatches(tx, []watchKey{tool})
+		if err != nil {
 			return err
 		}
-		if len(rows) > 0 {
-			w = rows[0]
-		}
-		if w.Watched == watched {
+		before, after = *watches[tool], *watches[tool]
+		if before.Watched == watched {
 			return nil
 		}
-		w.Watched, w.ChangedBy, w.ChangedAt = watched, by, now.UTC()
+		after.Watched, after.ChangedBy, after.ChangedAt = watched, by, now.UTC()
 		// Of administrators who do the same at once, only the first one changes it.
 		res := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "namespace"}, {Name: "agent_type"}, {Name: "server"}, {Name: "tool"}},
 			DoUpdates: clause.AssignmentColumns([]string{"watched", "changed_by", "changed_at"}),
 			Where:     clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "integrity_tool_watches.watched <> excluded.watched"}}},
-		}).Create(&w)
-		if changed = res.RowsAffected > 0; changed || res.Error != nil {
+		}).Create(&after)
+		if res.Error != nil || res.RowsAffected > 0 {
 			return res.Error
 		}
-		w = IntegrityToolWatch{}
-		return key.Take(&w).Error
+		if watches, err = toolWatches(tx, []watchKey{tool}); err != nil {
+			return err
+		}
+		before, after = *watches[tool], *watches[tool]
+		return nil
 	})
-	return w, changed && err == nil, err
+	return before, after, err
 }
 
 // notWatched are the tools of pins that are not watched.

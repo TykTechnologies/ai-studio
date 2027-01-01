@@ -450,8 +450,8 @@ func (s *NotificationService) Send(notification *models.Notification) error {
 // happens when that ID exists, deleted records included), and emails its
 // content unless skipEmail is set. Unlike NotifyWithOptions it adds no
 // suffix to the ID and does not choose recipients: the caller decides who
-// receives what and leaves out service accounts (spend anomaly
-// notifications, cost_anomaly:<event_id>:<user_id>). It is one insert that
+// receives what and leaves out service accounts (such as
+// NotifyUnexpectedAgentTypes). It is one insert that
 // skips an existing ID; created reports whether it recorded n. Markup is
 // stripped from the title and content as in NotifyWithOptions.
 func (s *NotificationService) SendOne(n *models.Notification, skipEmail bool) (created bool, err error) {

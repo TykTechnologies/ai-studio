@@ -57,6 +57,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/services/agentintegrity"
 	"github.com/TykTechnologies/midsommar/v2/services/developercosts"
 	"github.com/TykTechnologies/midsommar/v2/services/edition"
 	_ "github.com/TykTechnologies/midsommar/v2/services/grpc" // Registers the AIStudioManagementServer factory
@@ -254,6 +255,8 @@ type Studio struct {
 	// on the leader, until stopRetention.
 	retention     *retention.Service
 	stopRetention func()
+	// stopGovernanceEvents stops the events of coding-agent governance.
+	stopGovernanceEvents func()
 	// stopToolDecisions stops the retention of tool decisions.
 	stopToolDecisions func()
 	// stopVendorUsage stops the import of what vendors report.
@@ -1071,6 +1074,11 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 		email:    s.conf.SMTPServer != "",
 		audit:    service.Audit,
 	})
+	var mailer agentintegrity.Mailer // a nil service would not be a nil Mailer
+	if s.notifications != nil && s.conf.SMTPServer != "" {
+		mailer = s.notifications
+	}
+	s.stopGovernanceEvents = startGovernanceEvents(s.db, bus, s.nodeID, mailer)
 	s.performance = performance.NewRoller(s.db, s.conf.Performance)
 	s.performance.Start()
 	var err error
@@ -1228,6 +1236,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	}
 	s.edgePayloads.stop()
 	s.spendAnomalies.stop()
+	if s.stopGovernanceEvents != nil {
+		s.stopGovernanceEvents()
+	}
 	// Before the cluster: the leader lease gates the roller's writes.
 	s.performance.Stop()
 	if s.stopWhatIf != nil {

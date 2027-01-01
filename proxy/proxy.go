@@ -1423,6 +1423,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		// ModifyResponse runs on this goroutine, before the deferred duration
 		// observation, so recording the upstream status here is race-free.
 		ModifyResponse: func(resp *http.Response) error {
+			p.refuseSwitched(w, r, llm, app, resp)
 			chain.rewriteResponse(resp)
 			respStatus = resp.StatusCode
 			if err := setTokensUsedHeader(resp, string(llm.Vendor), p.config.maxResponseBytes()); err != nil {
@@ -2480,6 +2481,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	defer resp.Body.Close()
 	decodeStream(resp) // first: the rewrite needs a plain body
+	p.refuseSwitched(w, r, llm, app, resp)
 	chain.rewriteResponse(resp)
 
 	// An upstream may ignore stream:true and answer with one JSON object

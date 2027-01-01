@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -39,7 +38,7 @@ var copilot = Vendor{
 	KeyHelp: "A personal access token of GitHub that may read the organization's Copilot metrics: a fine-grained one (github_pat_…) with that permission, or a classic one (ghp_…). " +
 		"The organization has to allow Copilot usage metrics in its policies.",
 	Notes: []string{
-		"This connector has not been checked with a live organization. It was made from GitHub's documentation and recorded answers.",
+		"The connection is checked with a live GitHub organization. The amounts follow GitHub's documentation and have not yet been compared with real Copilot use.",
 		"GitHub reports user names, not email addresses. Say below which Studio user each of them is.",
 		"The cost of a user's day is in GitHub's AI credits, not in money, and is not what GitHub invoices. Seats are not in it.",
 		"What GitHub bills is read only if you turn that on. GitHub bills the organization, not its users: Studio divides each day's seat costs equally among the seat holders, and the cost of AI credits by the credits each user used. Amounts are after discounts. GitHub names no currency; they are stored as US dollars.",
@@ -83,6 +82,46 @@ type copilotUser struct {
 			Output value[int64] `json:"output_tokens_sum"`
 		}] `json:"token_usage"`
 	}] `json:"totals_by_client"`
+	copilotFlags
+}
+
+// copilotFlags say which features someone used, also where GitHub counts nothing
+// for it. used_copilot_code_review_passive is not one of them: Copilot reviewed
+// something of theirs, and they did nothing.
+type copilotFlags struct {
+	Agent       value[bool] `json:"used_agent"`
+	Chat        value[bool] `json:"used_chat"`
+	CLI         value[bool] `json:"used_cli"`
+	App         value[bool] `json:"used_copilot_app"`
+	BYOK        value[bool] `json:"used_local_byok"`
+	CodingAgent value[bool] `json:"used_copilot_coding_agent"` // the earlier name of the next one
+	CloudAgent  value[bool] `json:"used_copilot_cloud_agent"`
+	CodeReview  value[bool] `json:"used_copilot_code_review_active"`
+	VSCode      value[bool] `json:"used_vscode_agent"` // left out for most users
+}
+
+// products returns a product for each feature that was used.
+func (f copilotFlags) products(s *shape) []string {
+	f.VSCode.set = true
+	var out []string
+	for _, p := range []struct {
+		name string
+		used bool
+	}{
+		{"agent", must(s, f.Agent, "used_agent")},
+		{"chat", must(s, f.Chat, "used_chat")},
+		{"cli", must(s, f.CLI, "used_cli")},
+		{"app", must(s, f.App, "used_copilot_app")},
+		{"byok", optional(s, f.BYOK, "used_local_byok")},
+		{"cloud_agent", must(s, f.CodingAgent, "used_copilot_coding_agent") || must(s, f.CloudAgent, "used_copilot_cloud_agent")},
+		{"code_review", optional(s, f.CodeReview, "used_copilot_code_review_active")},
+		{"vscode_agents", optional(s, f.VSCode, "used_vscode_agent")},
+	} {
+		if p.used {
+			out = append(out, copilotProduct+"_"+p.name)
+		}
+	}
+	return out
 }
 
 // fetchCopilot reads a day's report and, if the connector may, its costs.
@@ -154,7 +193,7 @@ func copilotRows(out []models.VendorUsageDay, seen map[int64]bool, file []byte, 
 		if login == "" || strings.Contains(login, accountMark) {
 			s.fail("user_login is not a user name")
 		}
-		row := models.VendorUsageDay{Product: copilotProduct, ActorType: models.VendorActorUser, Actor: fit(accountActor(login, id)), Currency: creditsCurrency}
+		row := models.VendorUsageDay{ActorType: models.VendorActorUser, Actor: fit(accountActor(login, id)), Currency: creditsCurrency}
 		count := func(f value[int64], name string) int64 {
 			n := must(s, f, name)
 			if n < 0 || n > 1e15 {
@@ -175,17 +214,22 @@ func copilotRows(out []models.VendorUsageDay, seen map[int64]bool, file []byte, 
 		}
 		credits := number(s, must(s, u.Credits, "ai_credits_used"), "ai_credits_used")
 		prompts := count(u.Prompts, "user_initiated_interaction_count")
+		products := []string{copilotProduct}
+		if len(clients) == 0 && prompts == 0 && credits.Sign() == 0 {
+			// None for a user without use. Otherwise they have the 0 credits that
+			// GitHub reports, and no other amount.
+			products = u.products(s)
+		}
 		if s.err != nil {
 			return nil, s.err
-		}
-		if len(clients) == 0 && prompts == 0 && credits.Cmp(new(big.Rat)) == 0 {
-			continue // a user without use
 		}
 		var err error
 		if row.CostNanos, err = nanos(credits); err != nil {
 			return nil, err
 		}
-		out = append(out, row)
+		for _, row.Product = range products {
+			out = append(out, row)
+		}
 	}
 	return out, nil
 }

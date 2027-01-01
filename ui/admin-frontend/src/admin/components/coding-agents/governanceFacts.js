@@ -83,6 +83,7 @@ const Cap = ({ session, cap }) => (
       </span>
     </Tooltip>
     {cap.autonomy_class === "autonomous" && <Line>For autonomous sessions</Line>}
+    {cap.on_exhaustion?.action === "downgrade" && <Line>Then a cheaper model, {cap.on_exhaustion.model}</Line>}
     {session.incomplete && <Line>Used: no longer known, because old calls are deleted</Line>}
   </>
 );

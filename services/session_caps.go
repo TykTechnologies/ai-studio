@@ -42,7 +42,7 @@ func (s *Service) SessionCapFor(ctx context.Context, of budget.Session) (*budget
 	}
 	caps := make([]budget.SessionCapData, len(rows))
 	for i, r := range rows {
-		caps[i] = budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount, AutonomyClass: string(r.AutonomyClass)}
+		caps[i] = budget.SessionCapData{Scope: r.Scope, ScopeID: r.ScopeID, Amount: r.Amount, AutonomyClass: string(r.AutonomyClass), BudgetExhaustion: r.BudgetExhaustion}
 	}
 	lowest, ok := budget.NewSessionCaps(caps, nil).Lowest(of)
 	if !ok {
@@ -63,7 +63,7 @@ func (s *Service) SetSessionCaps(ctx context.Context, scope, scopeID string, cap
 		}
 		classes[c.AutonomyClass] = true
 		rows[i] = models.SessionCap{Scope: scope, ScopeID: scopeID, AutonomyClass: c.AutonomyClass, Amount: c.Amount,
-			BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionBlock}}
+			BudgetExhaustion: c.BudgetExhaustion}
 		if err := rows[i].Validate(); err != nil {
 			return nil, nil, err
 		}

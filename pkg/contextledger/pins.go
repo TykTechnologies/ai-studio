@@ -247,3 +247,7 @@ func TextFlags(text string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// Text is the definition as Pin takes it. It is content, for a reader who may see
+// what the call had.
+func (d Definition) Text() string { return d.body }

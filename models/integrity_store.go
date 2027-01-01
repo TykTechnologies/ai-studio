@@ -301,7 +301,9 @@ func callerOf(c *LedgerCallRows) IntegrityCaller {
 // an alert for each version nobody approved when the tool has an approved one in
 // its namespace and is watched (IntegrityToolWatch), or when the version is
 // flagged. A version has one alert; every further session that has it is added to
-// that. An App opens only so many a day (IntegrityAlertLimit).
+// that, except those of a version without flags while its tool is not watched:
+// they are not added later either. An App opens only so many a day
+// (IntegrityAlertLimit).
 //
 // Several replicas store batches with the same versions at once. All of them
 // lock rows in one order: versions, the Apps' limits, alerts, sessions, each

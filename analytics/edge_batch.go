@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/agentintegrity"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -173,6 +174,11 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			}
 			if fileAlerts, err = storeInstructionFiles(tx, b.LedgerCalls, now); err != nil {
 				return err
+			}
+			for _, opened := range []models.IntegrityOpened{alerts, fileAlerts} {
+				if err := agentintegrity.Record(tx, opened, now); err != nil {
+					return err
+				}
 			}
 			h.requestLedgerRolls(tx, storedRecords(b.ChatRecords), b.LedgerCalls, now)
 			// SQLite can roll the transaction back by itself, on a full disk for

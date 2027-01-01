@@ -53,6 +53,8 @@ describe("governanceFacts", () => {
 
   it("says when the cap is the one for autonomous sessions", () => {
     expect(texts({ session_cap: { amount: 2, autonomy_class: "autonomous" } })["Session cap"]).toBe("$1.50 of $2.00For autonomous sessions");
+    const on = { action: "downgrade", model: "small", hard_limit: 9 };
+    expect(texts({ session_cap: { amount: 2, on_exhaustion: on } })["Session cap"]).toBe("$1.50 of $2.00Then a cheaper model, small");
   });
 
   it("gives no amount used once calls of the session are deleted", () => {

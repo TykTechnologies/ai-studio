@@ -187,3 +187,57 @@ describe("budget mode", () => {
     expect(screen.queryByTestId("budget-alert-thresholds-mode")).toBeNull();
   });
 });
+
+describe("switching to a cheaper model", () => {
+  beforeEach(() => jest.clearAllMocks());
+  const of = (on_exhaustion, more = {}) => {
+    const s = settings([]);
+    Object.assign(s.data.data, { on_exhaustion, downgrade_available: true, mode: "enforce", mode_available: true }, more);
+    return s;
+  };
+  const select = () => screen.findByTestId("budget-alert-thresholds-mode");
+  const fill = (id, value) => fireEvent.change(screen.getByTestId(`budget-alert-thresholds-mode-${id}`), { target: { value } });
+  const small = { action: "downgrade", model: "small", hard_limit: 20 };
+
+  it("needs a model and a hard limit, and saves them", async () => {
+    apiClient.get.mockResolvedValue(of({ action: "block" }));
+    render(<Host />);
+    expect(await select()).toHaveValue("enforce");
+    fireEvent.change(await select(), { target: { value: "downgrade" } });
+    expect(alerts.error).toBe("Enter the cheaper model.");
+    fill("model", " small ");
+    expect(alerts.error).toBe("Enter a hard limit above the budget.");
+    await act(async () => expect(await alerts.save()).toBe("Enter a hard limit above the budget."));
+    fill("hard-limit", "20");
+    apiClient.patch.mockResolvedValue(of(small));
+    await act(async () => expect(await alerts.save()).toBeNull());
+    expect(apiClient.patch).toHaveBeenCalledTimes(1);
+    expect(apiClient.patch).toHaveBeenCalledWith("/apps/3/budget-settings", { on_exhaustion: small });
+    expect(await select()).toHaveValue("downgrade");
+    expect(alerts.dirty).toBe(false);
+
+    apiClient.patch.mockResolvedValue(of({ action: "block" }));
+    fireEvent.change(await select(), { target: { value: "enforce" } });
+    await act(async () => expect(await alerts.save()).toBeNull());
+    expect(apiClient.patch).toHaveBeenLastCalledWith("/apps/3/budget-settings", { on_exhaustion: { action: "block" } });
+  });
+
+  it("keeps the choice in log-only mode", async () => {
+    apiClient.get.mockResolvedValue(of(small));
+    render(<Host />);
+    fireEvent.change(await select(), { target: { value: "log_only" } });
+    expect(screen.queryByTestId("budget-alert-thresholds-mode-model")).toBeNull();
+    apiClient.patch.mockResolvedValue(of(small, { mode: "log_only" }));
+    await act(async () => expect(await alerts.save()).toBeNull());
+    expect(apiClient.patch).toHaveBeenCalledWith("/apps/3/budget-settings", { mode: "log_only" });
+  });
+
+  it("is there for a budget without a mode, and names Microgateways that refuse instead", async () => {
+    apiClient.get.mockResolvedValue(
+      of(small, { mode: undefined, mode_available: false, some_edges_without_budget_downgrade: true, edges_without_budget_downgrade: [{ edge_id: "eu-1" }] }),
+    );
+    render(<Host />);
+    expect(await select()).toHaveValue("downgrade");
+    expect(screen.getByTestId("budget-alert-thresholds-mode-no-downgrade-edges")).toHaveTextContent("eu-1");
+  });
+});

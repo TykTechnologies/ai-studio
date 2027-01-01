@@ -119,7 +119,7 @@ func (p *Proxy) bedrockChatCompletionAttempt(ctx context.Context, r *http.Reques
 
 	// Convert Converse response to OpenAI format. The model echoed is the one
 	// that answered.
-	respBody, err := json.Marshal(converseOutputToOpenAI(output, a.model))
+	respBody, err := json.Marshal(converseOutputToOpenAI(output, relay.servedModel(a.model)))
 	if err != nil {
 		return nil, relay, attemptFailure{err: fmt.Errorf("failed to marshal response: %w", err), status: http.StatusInternalServerError, hasStatus: true}
 	}
@@ -175,7 +175,7 @@ func (p *Proxy) bedrockStreamAttempt(
 	}
 	defer stream.Close()
 
-	committed, ended, answer, err := p.bedrockPumpStream(attempt, w, flusher, r, relay, stream, a.model, completionID, created)
+	committed, ended, answer, err := p.bedrockPumpStream(attempt, w, flusher, r, relay, stream, relay.servedModel(a.model), completionID, created)
 	if err != nil {
 		return committed, nil, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), attempt).withLoopback(relay)
 	}

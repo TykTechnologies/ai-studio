@@ -159,7 +159,7 @@ func (p *Proxy) planFailover(primary *models.LLM, requestedModel string, r *http
 			continue
 		}
 		if app != nil && p.budgetService != nil {
-			if _, _, err := p.budgetService.CheckBudget(app, conf); err != nil {
+			if err := p.budgetsAllow(app, conf, t.Model); err != nil {
 				// Advisory only; the inner hop's check is the one that counts.
 				skip(i, t, "budget exceeded: "+err.Error())
 				continue

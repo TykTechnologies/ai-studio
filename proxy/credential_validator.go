@@ -523,6 +523,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 		if r, refused = cv.checkAgentType(w, r); refused {
 			return
 		}
+		r = cv.p.downgrade(w, r, agent, match) // without post-auth plugins
 		next.ServeHTTP(leaveAuthPhase(w, r))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

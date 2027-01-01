@@ -367,3 +367,43 @@ func TestRecordEdgeBatch_SQLiteErrors(t *testing.T) {
 		}
 	}
 }
+
+// The events about alerts are written with them: none is lost, and a batch that
+// is sent again adds none.
+func TestRecordEdgeBatch_IntegrityEvents_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		if e == pgtest.Postgres {
+			for _, name := range []string{"ledger_calls", "ledger_blocks"} {
+				require.NoError(t, db.Exec("CREATE TABLE "+name+"_all PARTITION OF "+name+" DEFAULT").Error)
+			}
+		}
+		id, err := uuid.NewV7()
+		require.NoError(t, err)
+		hash := bytes.Repeat([]byte{1}, 16)
+		b := testEdgeBatch("k1")
+		b.LedgerCalls = []*models.LedgerCallRows{{
+			Call: &models.LedgerCall{CallID: id[:], CalledAt: time.Now().UTC(), AppID: 1, SessionID: "s", EdgeNamespace: &edgeNamespace, WireFormat: contextledger.FormatAnthropic,
+				KeyID: 1, StaticCallID: id[:], StaticSet: hash, StaticDigest: hash, ChainHash: hash, SettingsDigest: hash},
+			Tools: []models.ToolSighting{{Tool: "find", HashVersion: 1, Hash: hash, Flags: []string{contextledger.FlagTags}}, {Tool: "read", HashVersion: 1, Hash: hash}},
+			Files: []models.FileSighting{{Name: "a.md", HashVersion: 1, Hash: hash, PathHash: hash, Flags: []string{contextledger.FlagTags}, Confidence: "high"}},
+		}}
+		require.NoError(t, db.Migrator().RenameTable("governance_outbox", "away"))
+		_, err = h.RecordEdgeBatch(t.Context(), b)
+		require.Error(t, err)
+		var alerts int64
+		require.NoError(t, db.Model(&models.IntegrityAlert{}).Count(&alerts).Error)
+		assert.Zero(t, alerts, "no alert without its event: the edge sends the batch again")
+		require.NoError(t, db.Migrator().RenameTable("away", "governance_outbox"))
+
+		for range 2 {
+			_, err = h.RecordEdgeBatch(t.Context(), b)
+			require.NoError(t, err)
+			var ids, subjects []uint
+			require.NoError(t, db.Model(&models.IntegrityAlert{}).Order("id").Pluck("id", &ids).Error)
+			require.NoError(t, db.Model(&models.GovernanceOutbox{}).Order("subject_id").Pluck("subject_id", &subjects).Error)
+			assert.Len(t, ids, 2)
+			assert.Equal(t, ids, subjects)
+		}
+	})
+}

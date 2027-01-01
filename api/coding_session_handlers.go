@@ -345,7 +345,8 @@ func (a *API) codingSessionGovernance(c *gin.Context, unit *models.WorkUnit) (Co
 	}
 	limit, err := a.service.SessionCapFor(c.Request.Context(), budget.Session{ProjectID: projectID, AgentType: unit.AgentType, Autonomy: string(autonomy)})
 	if limit != nil {
-		out.SessionCap = &SessionCap{Amount: limit.Amount, AutonomyClass: limit.AutonomyClass}
+		sessionCap := newSessionCap(limit.Amount, limit.AutonomyClass, limit.BudgetExhaustion)
+		out.SessionCap = &sessionCap
 	}
 	return out, err
 }
