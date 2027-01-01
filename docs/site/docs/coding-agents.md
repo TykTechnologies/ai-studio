@@ -221,6 +221,7 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 - [Sign In from Coding Tools](./coding-agent-sign-in.md) (Enterprise)
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md)
 - [Coding Agent Policies](./coding-agent-policies.md)
+- [Integrity Alerts](./coding-agent-integrity-alerts.md) (Enterprise): changed tool definitions, and tools and instruction files that hide text
 - [Cost by Repository](./coding-agent-repository-cost.md)
 - [Vendor Usage](./coding-agent-vendor-usage.md) (Enterprise): import what vendors report about agents that don't use AI Studio
 - [Context Cost and Insights](./coding-agent-context-cost.md) (Enterprise): what the context of a session cost, and where money was probably wasted
