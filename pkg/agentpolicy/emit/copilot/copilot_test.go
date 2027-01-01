@@ -213,6 +213,18 @@ func TestGateway(t *testing.T) {
 	assert.ErrorContains(t, err, "cannot be sent in a header")
 }
 
+// Nothing locks the gateway for Copilot, so the administrator confirms it.
+func TestLockedGateway(t *testing.T) {
+	const field emit.Field = "gateway.base_urls.openai_responses"
+	gateway := func(enforcement string) string {
+		return `"gateway":{"enforcement":"` + enforcement + `","base_urls":{"openai_responses":"https://gw/v1"}}`
+	}
+	assert.Contains(t, mustCompile(t, emit.Machine, gateway("lock")).warnings[field], emit.WarnExposes)
+	assert.NotContains(t, mustCompile(t, emit.Machine, gateway("default")).warnings[field], emit.WarnExposes)
+	assert.NotContains(t, mustCompile(t, emit.User, gateway("lock")).warnings[field], emit.WarnExposes)
+	assert.NotContains(t, mustCompile(t, emit.Machine, `"mcp":{"deny":[{"name":"a"}]}`).warnings, field)
+}
+
 // A managed default that is not in the user's providers.json stops the client.
 func TestManagedModel(t *testing.T) {
 	r := mustCompile(t, emit.Machine, gw+`,"models":{"default":"m"}`)

@@ -509,7 +509,6 @@ func TestPolicyConfirmation_OpenCodeGateway(t *testing.T) {
 		for _, w := range ws {
 			if w.Code == emit.WarnExposes {
 				out = append(out, w.Field)
-				assert.Contains(t, w.Message, "not locked")
 				assert.Contains(t, w.Message, "another address")
 			}
 		}
@@ -532,7 +531,18 @@ func TestPolicyConfirmation_OpenCodeGateway(t *testing.T) {
 				Policy: policy, AgentType: agentType, Delivery: policyDelivery(agentType),
 				AgentSlug: models.AgentTypeSlug(agentType), StudioURL: exampleStudio, SignInURL: exampleSignIn(agentType),
 			})
-			if agentType != models.AgentTypeOpenCode {
+			switch agentType {
+			case models.AgentTypeOpenCode:
+			case models.AgentTypeCopilot:
+				// The policy's gateway is not in the settings at all.
+				var want []emit.Field
+				if tc.gateway == "lock" {
+					want = []emit.Field{gateway}
+				}
+				assert.Equal(t, want, exposed(r.Warnings), "%s, %+v", agentType, tc)
+				assert.Equal(t, want, exposed(r.NotEnforced), "%s, %+v", agentType, tc)
+				continue
+			default:
 				assert.Empty(t, exposed(r.Warnings), agentType)
 				continue
 			}

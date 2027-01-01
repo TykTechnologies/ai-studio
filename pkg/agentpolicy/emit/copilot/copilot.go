@@ -103,10 +103,6 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		noServers   = "Copilot takes lists of MCP servers only from settings that an administrator installs."
 		noTelemetry = "Copilot takes telemetry settings only from settings that an administrator installs, or from environment variables."
 	)
-	mode := emit.NoMCPMode("Copilot does not run the hook that records them.")
-	if d == emit.User {
-		mode = emit.NoMCPMode("Only an administrator can install the hook that records them.")
-	}
 	// The user cannot loosen a managed sandbox, but in their own settings it
 	// is a default like any other.
 	hosts := emit.Capability{Support: emit.LockOnly}
@@ -124,7 +120,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"models.default":                     {Support: emit.DefaultOnly},
 		"mcp.allow":                          managed(emit.LockOnly, noServers),
 		"mcp.deny":                           managed(emit.LockOnly, noServers),
-		"mcp.mode":                           mode,
+		"mcp.mode":                           emit.NoMCPMode("Copilot does not run the hook that records them."),
 		"mcp.required":                       user("Copilot CLI sets up MCP servers only from the user's own files and from plugins."),
 		"permissions.allow":                  managed(emit.LockOnly, noRules),
 		"permissions.ask":                    managed(emit.LockOnly, noRules),
@@ -154,6 +150,8 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 			return err
 		}
 		c.required()
+	} else if used := c.used(); len(used) > 0 && c.Locks(c.policy.Gateway.Section) {
+		c.out.Warn(emit.WarnExposes, used[0].field(), "The policy locks the gateway, but Copilot reads it only from the user's own settings: users can send their prompts to another address, or to GitHub. Limit the hosts that developer machines can reach.")
 	}
 	c.defaultModel()
 	c.sandbox()
