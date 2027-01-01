@@ -176,15 +176,8 @@ func ownCall(rec *models.LLMChatRecord) bool {
 	return rec.InteractionType.OwnCall()
 }
 
-// DeclaredAgentTypeID is the catalog id of an agent type id that a client
-// declared. It may have '-' or '.', which catalog ids do not have: it belongs
-// to the type it would be discovered as. It is "" for an id that names no type.
-func DeclaredAgentTypeID(id string) string {
-	if t, ok := authidentity.ParseAgentType(id); !ok || t.ID != id {
-		return ""
-	}
-	return models.DiscoveredAgentTypeID(id)
-}
+// DeclaredAgentTypeID is models.DeclaredAgentTypeID.
+func DeclaredAgentTypeID(id string) string { return models.DeclaredAgentTypeID(id) }
 
 // lookup finds the record's agent type in the catalog, a declared one also by
 // its DeclaredAgentTypeID. The record keeps the id as it was sent. The id is
