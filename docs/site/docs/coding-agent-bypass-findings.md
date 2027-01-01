@@ -12,7 +12,7 @@ Findings block nothing. To stop an agent, take away the person's seat or key at 
 |---|---|
 | The findings **Not on the gateway** and **Unknown key** | A [connector](./coding-agent-vendor-usage.md) for each vendor |
 | The finding **No verified policy** | Developers who [sign in from their coding tool](./coding-agent-sign-in.md), and a published [policy](./coding-agent-policies.md) that applies to them |
-| The finding **Version not accepted** | A [version rule](./coding-agents.md#version-rules) for the agent type, and calls that name their user, such as those with a sign-in |
+| The finding **Version not accepted** | A [version rule](./coding-agents.md#version-rules) for the agent type, and calls with a verified user, such as those with a sign-in |
 | To see the page | The permission `vendor-usage` read |
 | To change a finding's status | The permission `vendor-usage` write |
 
@@ -105,7 +105,7 @@ Both say what was found, the vendor, the agent type and the user's ID. Neither c
 ## Limits
 
 - **Only vendors with a connector are compared,** and each vendor [leaves something out](./coding-agent-vendor-usage.md#what-each-vendor-reports).
-- **One call covers the day.** Somebody who makes a call through the gateway isn't reported as **Not on the gateway** for that day.
+- **One call covers the day.** After a single call that [counts for the agent](#how-not-on-the-gateway-is-decided), somebody isn't reported as **Not on the gateway** for that day, however much they used the vendor directly.
 - **A client can hide from its vendor which program it is.** The vendor then doesn't report it as a coding agent.
 - **Version rules need a version.** A call without one is never flagged.
 
