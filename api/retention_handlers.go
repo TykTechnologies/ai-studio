@@ -46,6 +46,9 @@ type RetentionDatasetSettings struct {
 	// empty when it is only the shortest there is.
 	MinimumDays  int      `json:"minimum_days"`
 	MinimumSetBy []string `json:"minimum_set_by"`
+	// ConfirmBelowDays is the period below which a new one needs confirm, null when
+	// each does.
+	ConfirmBelowDays *int `json:"confirm_below_days"`
 	// Warnings are for all periods; the preview has those of one.
 	Warnings    []RetentionWarning `json:"warnings"`
 	ConfirmedAt *time.Time         `json:"confirmed_at"`
@@ -262,16 +265,16 @@ func (a *API) retentionDatasets(c *gin.Context, svc *retention.Service, periods 
 	if err != nil {
 		return nil, err
 	}
-	runs, err := svc.LastRuns(c.Request.Context())
-	if err != nil {
-		return nil, err
-	}
 	out := make([]RetentionDatasetSettings, 0, len(periods))
 	for _, p := range periods {
+		runs, err := svc.LastRuns(c.Request.Context(), p.Dataset)
+		if err != nil {
+			return nil, err
+		}
 		d := RetentionDatasetSettings{
 			Dataset: p.Dataset, RetentionDays: p.RetentionDays, DaysInEffect: p.InEffect,
 			MinimumDays: p.Limits.Minimum, MinimumSetBy: []string{}, Warnings: retentionWarnings(p.Limits.Warnings),
-			ConfirmedAt: p.ConfirmedAt, UpdatedAt: utcOrNil(p.UpdatedAt), UpdatedBy: p.UpdatedBy, LastRuns: retentionRuns(runs[p.Dataset]),
+			ConfirmBelowDays: p.ConfirmBelow, ConfirmedAt: p.ConfirmedAt, UpdatedAt: utcOrNil(p.UpdatedAt), UpdatedBy: p.UpdatedBy, LastRuns: retentionRuns(runs),
 		}
 		for _, consumer := range p.Limits.SetBy {
 			d.MinimumSetBy = append(d.MinimumSetBy, string(consumer))

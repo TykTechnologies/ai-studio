@@ -156,8 +156,18 @@ func (s *Service) Save(ctx context.Context, c Change) (Saved, error) {
 // needsConfirmation says whether a period of days can delete more than the setting
 // before did.
 func needsConfirmation(before models.RetentionSetting, days int) bool {
+	below := confirmBelow(before)
+	return below == nil || days < *below
+}
+
+// confirmBelow is the period below which a new one has to be confirmed; nil when
+// each has to be.
+func confirmBelow(before models.RetentionSetting) *int {
 	kept, ok := daysInEffect(before, 0)
-	return !ok || days < kept || before.Dataset == models.RetentionComplianceEvents
+	if !ok || before.Dataset == models.RetentionComplianceEvents {
+		return nil
+	}
+	return &kept
 }
 
 // allowed returns the limits of a data set, and ErrInvalid for a period that can't
