@@ -105,7 +105,7 @@ The default Viewer, Editor and Auditor roles do not include `trace-content:read`
 
 End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user`, `on_behalf_of` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. So someone with only `traces:read` who already knows a person's id, email address or session id can find that person's sessions and pseudonym. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
 
-A pseudonym can also be connected to a person by someone who has `analytics:read` or `proxy-logs:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, and for which built-in roles can.
+A pseudonym can also be connected to a person by someone who has `analytics:read`, `proxy-logs:read` or `tool-decisions:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, for other possible ways, and for which built-in roles can.
 
 ### Content access needs the audit trail
 
