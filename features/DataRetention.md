@@ -31,7 +31,7 @@ The leader deletes chat records, proxy logs and compliance events that are older
 - **The cutoff is a UTC midnight.** Each `DELETE` checks the setting and the minimum again, so a longer period takes effect at once.
 - **The minimum** is the longest need of the readers in `limits.go`. It is applied when a period is saved and in every pass.
 - **Saving** (`Service.Save`, `PUT /retention-settings/{dataset}`, full administrators) needs the `updated_at` that was read, and answers 409 if the setting was changed since. Left-out fields are refused, as `null` means "keep everything".
-- **A confirmation** is needed when a period can delete more than before, and for every period for compliance events, as nothing of them stays. `needsConfirmation` is in `settings.go`, and again in `components/retention/text.js`: change both.
+- **A confirmation** is needed when a period can delete more than before, and for every period for compliance events, as nothing of them stays. The server decides (`needsConfirmation` in `settings.go`). The copy in `components/retention/text.js` only decides whether the page asks first: if it doesn't ask when it should, the server refuses to save.
 - **Changes are audited** (Enterprise) with the setting before and after, through `audit.ReportChange`.
 - **Nothing is deleted** while a live replica has no `policy_format` in `cluster_nodes` (older than 2.4), or while a clock is in doubt.
 

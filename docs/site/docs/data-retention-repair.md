@@ -30,7 +30,7 @@ The message names the most likely cause. Two problems on one day can look like a
 
 ## 1. Read the numbers
 
-The statements in this step only read, so AI Studio can keep running. Use `psql` on the primary, or the `sqlite3` shell. Set the day of the message first:
+The statements in this step only read, so AI Studio can keep running. Use `psql` on the primary, or the `sqlite3` shell. On SQLite, they read the whole table. With millions of records that can take minutes and slow AI Studio down, so choose a quiet time. Set the day of the message first:
 
 ::: code-group
 ```text [PostgreSQL]
@@ -213,10 +213,11 @@ Back up the whole database. On SQLite, stop AI Studio and copy the database file
 On PostgreSQL, a second dump of the four tables is easier to read if you need to look something up later:
 
 ```bash
-pg_dump --data-only -t llm_chat_records -t usage_daily -t usage_daily_state -t repository_usage_daily "$DATABASE_URL" > before-repair.sql
+umask 077
+pg_dump --data-only -t llm_chat_records -t usage_daily -t usage_daily_state -t repository_usage_daily -f before-repair.sql
 ```
 
-It can be large. It is complete if it ends with "PostgreSQL database dump complete".
+`pg_dump` takes the connection from `PGHOST`, `PGUSER`, `PGDATABASE` and a [password file](https://www.postgresql.org/docs/current/libpq-pgpass.html), so that no password is in the command. The file has the usage of single users: `umask 077` lets only you read it, and you should delete it when you no longer need it. It can be large. It is complete if "PostgreSQL database dump complete" is among its last lines.
 
 ## 4. Release the day
 
@@ -493,6 +494,8 @@ Send:
 5. Your edition, version and database, and whether you have a recent backup.
 6. The output of [step 1](#_1-read-the-numbers), and of the statement below. It has counts, costs, and the names or IDs of Apps, users, teams, projects and models, but no content of chats.
 7. Which release you have run already, if any.
+
+Names, user IDs and costs are in that output. Send it only the way your support agreement provides for, and replace names that aren't needed. Never send the backup or `before-repair.sql`.
 
 If the message says that the total is too low, say that it is **urgent**.
 

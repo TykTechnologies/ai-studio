@@ -191,7 +191,11 @@ Below that, the page shows how many days of chat records have a daily total, and
 | `GET /api/v1/retention-runs` | Full administrators | The last runs with what they deleted, and their errors: 20, or up to 100 with `limit`. `dataset` shows only one kind |
 | `GET /api/v1/retention-removed` | Any administrator | From before which day records were deleted |
 
-The preview counts up to 1,000,000 records and stops after 2 seconds. `records` is `null` if that wasn't enough.
+In the answer of the preview:
+
+- **`records`** is how many records would be deleted, counted up to 1,000,000. If `more_records` is `true`, there are more than that. It is `null` if counting took longer than 2 seconds.
+- **`up_to`** is `true` if some of the chat records counted can stay for now, as their day [needs a repair](#a-day-needs-a-repair) or is being deleted already.
+- **`cutoff`** is the time before which records go, `oldest` the time of the oldest of them (`null` if there is none, or if it wasn't found in time), and `warnings` what shows less with this period.
 
 A run has one of these results:
 
@@ -231,9 +235,24 @@ If the message says `was not sealed … The next pass tries again`, there is not
 
 | The message contains | What to do |
 |---|---|
-| `the ids of new ones can't be relied on` | The message names the reason, and in most cases the SQL command that repairs it. This happens after `llm_chat_records` was restored or rebuilt on its own. Make a backup, then run the command as given. It never lowers the counter |
+| `the ids of new ones can't be relied on` | The message names the reason, and in most cases the SQL command that repairs it. This happens after `llm_chat_records` was restored or rebuilt on its own. Make a backup. Read the command before you run it: it must only change the ID counter of `llm_chat_records` (`ALTER SEQUENCE`, `setval` or `sqlite_sequence`). Then run it without changing it. It never lowers the counter |
 | `the ids of new ones can't be relied on: the database server restarted or changed` | Nothing. The next pass tries again |
-| `a transaction that writes chat records is still open` | Look for a session in PostgreSQL that has had a transaction open for more than two minutes (`pg_stat_activity`), and end it |
+| `a transaction that writes chat records is still open` | [Find the session](#find-an-open-transaction) that has had it open for more than two minutes, and end it |
+
+#### Find an open transaction
+
+Run this with `psql` on the primary. It lists the sessions that have written to `llm_chat_records` and not finished, the oldest first. The one to look for has the `virtualtransaction` that is in the message, for example `3/1234`:
+
+```sql
+SELECT l.virtualtransaction, a.pid, a.application_name, a.state, a.xact_start, left(a.query, 100) AS query
+FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+WHERE l.locktype = 'relation' AND l.mode = 'RowExclusiveLock' AND l.granted
+  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+  AND l.relation = CAST('llm_chat_records' AS regclass)
+ORDER BY a.xact_start;
+```
+
+AI Studio's own sessions are in it too, usually for a moment only. Check what that session does before you end it, if possible in the program it belongs to. `SELECT pg_terminate_backend(pid)` ends it from PostgreSQL. Everything its transaction has done is then undone.
 
 ### Expired chat records that were not deleted
 
@@ -322,6 +341,8 @@ While it deleted, a cost report over 7 days took about 20% longer.
 
 AI Studio can start to delete as soon as it runs. If you restore a database to get deleted records back, change the periods in it **before you start the first replica**.
 
+**These statements go around AI Studio:** nothing asks for a confirmation, and the change isn't in the audit trail. Note who changed what, when and why.
+
 1. Keep a copy of the backup. Stop all replicas, and don't start any on the restored database yet. One that still runs deletes by the restored periods within ten minutes.
 2. Look at the periods, with `psql` or the `sqlite3` shell:
 
@@ -354,7 +375,7 @@ AI Studio can start to delete as soon as it runs. If you restore a database to g
 What this doesn't do:
 
 - **Chat records that arrived late are still deleted.** If their day, or a later one, already has its daily total, AI Studio adds them to the total of their day and deletes them, even without a period. It does that right after the start. Their usage and cost stay in the daily total, but the record itself is gone. Look for those in the copy of the backup.
-- **The change isn't in the audit trail,** as the trail doesn't see what is changed in the database directly. Note yourself who changed what, and why. Runs that delete records are still recorded.
+- **The change isn't in the audit trail,** as the trail doesn't see what is changed in the database directly. Runs that delete records are still recorded.
 - **Nothing checks the change.** AI Studio doesn't ask for the confirmation that a period for compliance events needs: a longer period keeps the earlier confirmation. So use SQL only to switch a period off or to make it longer. Set a new or shorter one in AI Studio.
 
 ## See also

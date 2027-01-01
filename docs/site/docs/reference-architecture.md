@@ -364,7 +364,7 @@ Watch at least:
 | Edge data volume usage, `microgateway_sqlite_db_bytes` | infrastructure and edge metrics | Local database growth (see [Node shape](#node-shape)) |
 | `microgateway_overload_shedding`, `microgateway_overload_rejected_memory_total` | edge metrics | The edge is refusing requests to protect its memory: add capacity |
 | `microgateway_analytics_writer_events_dropped_total` | edge metrics | Local analytics rows dropped because the writer's queue was full (0 throughout the benchmark) |
-| PostgreSQL storage and analytics table sizes | database metrics | Analytics growth; prune on schedule |
+| PostgreSQL storage and analytics table sizes | database metrics | Analytics growth; set a [retention period](./data-retention.md) |
 | `aistudio_policy_blocks_total` | edge metrics | Budget, filter and access blocks |
 
 ## Deployment checklist
