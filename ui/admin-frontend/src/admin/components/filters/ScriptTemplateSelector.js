@@ -19,7 +19,7 @@ const TEMPLATES = {
     {
       id: "library-block-secrets",
       name: "Built-in library: block credentials",
-      description: "Block requests carrying API keys, tokens or private keys, using tyk.detect",
+      description: "Block requests with API keys, tokens or private keys in user messages, using tyk.detect",
       script: `// Block requests that carry credentials, using the built-in pattern library.
 // tyk.detect(text, categories) returns one finding per match: detector,
 // category, label, severity and the span. Categories: secrets, pii,
