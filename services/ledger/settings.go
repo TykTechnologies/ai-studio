@@ -12,7 +12,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 const (
@@ -92,13 +91,7 @@ func Save(db *gorm.DB, enabled bool, retentionDays int, more Optional) (before, 
 		return before, after, fmt.Errorf("%w: retention_days must be between 1 and %d%s", ErrInvalidSettings, limit, where)
 	}
 	err = db.Transaction(func(tx *gorm.DB) error {
-		// The row has to exist to be locked, so that before is what this
-		// save replaces also when two run at once.
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&models.LedgerSettings{ID: 1, RetentionDays: min(defaultRetentionDays, MaxRetentionDays(tx))}).Error; err != nil {
-			return err
-		}
-		if before, err = Settings(forUpdate(tx)); err != nil {
+		if before, err = lockedSettings(tx); err != nil {
 			return err
 		}
 		set := map[string]any{"enabled": enabled, "retention_days": retentionDays}

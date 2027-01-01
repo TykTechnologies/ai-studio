@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -83,7 +84,7 @@ func TestApproveIntegrityVersion_Postgres(t *testing.T) {
 		assert.EqualValues(t, 3, w.see(i, now, w.call("b", 2, now), w.call("b", 3, now), there))
 
 		id, at := w.version(i, 2), now.Add(time.Minute)
-		approved, err := models.ApproveIntegrityVersion(i.db, w.kind, id, admin, at)
+		approved, err := models.ApproveIntegrityVersion(i.db, w.kind, id, nil, admin, at)
 		require.NoError(t, err)
 		assert.True(t, approved)
 		v := w.status(i, id)
@@ -112,14 +113,14 @@ func TestApproveIntegrityVersion_Postgres(t *testing.T) {
 		assert.NotContains(t, open, false)
 
 		// Once more: it says who approved it first.
-		approved, err = models.ApproveIntegrityVersion(i.db, w.kind, id, admin+1, later)
+		approved, err = models.ApproveIntegrityVersion(i.db, w.kind, id, nil, admin+1, later)
 		require.NoError(t, err)
 		assert.False(t, approved)
 		assert.Equal(t, admin, w.status(i, id).ApprovedBy)
 
-		_, err = models.ApproveIntegrityVersion(i.db, w.kind, 12345, admin, later)
+		_, err = models.ApproveIntegrityVersion(i.db, w.kind, 12345, nil, admin, later)
 		assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
-		_, err = models.ApproveIntegrityVersion(i.db, "other", id, admin, later)
+		_, err = models.ApproveIntegrityVersion(i.db, "other", id, nil, admin, later)
 		assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	})
 }
@@ -133,12 +134,12 @@ func TestApproveIntegrityVersion_PathAgain(t *testing.T) {
 	now := time.Now().UTC()
 	w.prepare(i, now)
 	id := w.version(i, 2)
-	_, err := models.ApproveIntegrityVersion(db, w.kind, id, admin, now)
+	_, err := models.ApproveIntegrityVersion(db, w.kind, id, nil, admin, now)
 	require.NoError(t, err)
 	for n := range 2 {
 		at := now.Add(time.Duration(n+1) * time.Minute)
 		assert.EqualValues(t, 1, w.see(i, at, w.call(string(rune('p'+n)), 2, at, contextledger.FlagPath)))
-		closed, err := models.ApproveIntegrityVersion(db, w.kind, id, admin+1, at)
+		closed, err := models.ApproveIntegrityVersion(db, w.kind, id, []string{contextledger.FlagPath}, admin+1, at)
 		require.NoError(t, err)
 		assert.True(t, closed)
 		alerts := i.alerts()
@@ -146,6 +147,108 @@ func TestApproveIntegrityVersion_PathAgain(t *testing.T) {
 		assert.Equal(t, models.IntegrityAlertApproved, alerts[0].Status)
 		assert.Equal(t, admin+1, alerts[0].ClosedBy)
 		assert.Equal(t, admin, w.status(i, id).ApprovedBy)
+	}
+}
+
+// An administrator approves what they saw. A reason that hides text and that came
+// later, or that they were not shown, stops the approval; others don't.
+func TestApproveIntegrityVersion_Shown_Postgres(t *testing.T) {
+	eachWatched(t, func(t *testing.T, i integrity, w watched) {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		w.prepare(i, now)
+		refused := func(id, alert uint, flags []string, shown ...string) {
+			t.Helper()
+			changed, err := models.ApproveIntegrityVersion(i.db, w.kind, id, shown, admin, now)
+			var e *models.NewIntegrityFlagsError
+			require.ErrorAs(t, err, &e)
+			assert.False(t, changed)
+			assert.Equal(t, models.NewIntegrityFlagsError{AlertID: alert, Flags: flags}, *e)
+			assert.Equal(t, models.IntegrityPending, w.status(i, id).Status)
+		}
+		// With an alert, what counts is the alert. Only a file's gets flags later.
+		if w.kind == models.IntegrityInstructionFile {
+			assert.EqualValues(t, 1, w.see(i, now, w.call("b", 2, now)))
+			alert := i.alerts()[0]
+			w.see(i, now, w.call("c", 2, now, contextledger.FlagPath, contextledger.FlagChanged))
+			refused(alert.VersionID, alert.ID, []string{contextledger.FlagPath})
+			refused(alert.VersionID, alert.ID, []string{contextledger.FlagPath}, contextledger.FlagChanged, contextledger.FlagTags)
+			got := i.alerts()[0]
+			assert.Equal(t, models.IntegrityAlertOpen, got.Status)
+			assert.Zero(t, got.ClosedBy)
+			approved, err := models.ApproveIntegrityVersion(i.db, w.kind, alert.VersionID, []string{contextledger.FlagPath}, admin, now)
+			require.NoError(t, err, "that it changed hides nothing")
+			assert.True(t, approved)
+			assert.Equal(t, models.IntegrityAlertApproved, i.alerts()[0].Status)
+			assert.Equal(t, models.IntegrityApproved, w.status(i, alert.VersionID).Status)
+		}
+
+		w.see(i, now, w.call("d", 5, now, contextledger.FlagTags))
+		id := w.version(i, 5)
+		alerts := i.alerts()
+		refused(id, alerts[len(alerts)-1].ID, []string{contextledger.FlagTags})
+
+		// Without one, the version.
+		require.NoError(t, i.db.Exec("DELETE FROM integrity_alerts WHERE version_id = ?", id).Error)
+		refused(id, 0, []string{contextledger.FlagTags})
+		assert.Len(t, i.alerts(), len(alerts)-1, "nothing is left of the refused approval")
+		_, err := models.ApproveIntegrityVersion(i.db, w.kind, id, []string{contextledger.FlagTags}, admin, now)
+		require.NoError(t, err)
+	})
+}
+
+// A path that hides something, seen at the moment of an approval, is never closed
+// without having been shown, whichever of the two is first.
+func TestApproveIntegrityVersion_PathRace_Postgres(t *testing.T) {
+	w := watchedKinds["instruction file"]
+	for _, alerted := range []bool{true, false} {
+		for _, sightingFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("alerted %t, sighting first %t", alerted, sightingFirst), func(t *testing.T) {
+				db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+				migrateFiles(t, db)
+				i := integrity{t, db}
+				now := time.Now().UTC().Truncate(time.Microsecond)
+				w.prepare(i, now)
+				id := w.version(i, 2)
+				if alerted {
+					assert.EqualValues(t, 1, w.see(i, now, w.call("b", 2, now)))
+				}
+				sight := func(tx *gorm.DB) error {
+					_, err := w.store(tx, []*models.LedgerCallRows{w.call("p", 2, now, contextledger.FlagPath)}, now)
+					return err
+				}
+				approve := func(tx *gorm.DB) error {
+					_, err := models.ApproveIntegrityVersion(tx, w.kind, id, nil, admin, now)
+					return err
+				}
+				first, second := approve, sight
+				if sightingFirst {
+					first, second = sight, approve
+				}
+				tx := db.Begin()
+				defer tx.Rollback()
+				require.NoError(t, first(tx))
+				done := make(chan error, 1)
+				go func() { done <- db.Transaction(second) }()
+				waitForLock(t, db, w.table)
+				require.NoError(t, tx.Commit().Error)
+				err := <-done
+
+				alerts := i.alerts()
+				require.Len(t, alerts, 1)
+				if sightingFirst {
+					var e *models.NewIntegrityFlagsError
+					require.ErrorAs(t, err, &e)
+					assert.Equal(t, models.NewIntegrityFlagsError{AlertID: alerts[0].ID, Flags: []string{contextledger.FlagPath}}, *e)
+					assert.Equal(t, models.IntegrityPending, w.status(i, id).Status)
+				} else {
+					require.NoError(t, err)
+					assert.Equal(t, models.IntegrityApproved, w.status(i, id).Status)
+				}
+				assert.Equal(t, models.IntegrityAlertOpen, alerts[0].Status)
+				assert.Contains(t, alerts[0].Flags, contextledger.FlagPath)
+				assert.Contains(t, i.sessions(alerts[0].ID), "p")
+			})
+		}
 	}
 }
 
@@ -167,7 +270,7 @@ func TestApproveIntegrityVersion_Race_Postgres(t *testing.T) {
 					return err
 				}
 				approve := func(tx *gorm.DB) error {
-					_, err := models.ApproveIntegrityVersion(tx, w.kind, id, admin, now)
+					_, err := models.ApproveIntegrityVersion(tx, w.kind, id, nil, admin, now)
 					return err
 				}
 				first, second := approve, sight
@@ -204,7 +307,7 @@ func TestApproveIntegrityVersion_NeverAlerted_Postgres(t *testing.T) {
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		w.prepare(i, now)
 		id := w.version(i, 2)
-		approved, err := models.ApproveIntegrityVersion(i.db, w.kind, id, admin, now)
+		approved, err := models.ApproveIntegrityVersion(i.db, w.kind, id, nil, admin, now)
 		require.NoError(t, err)
 		assert.True(t, approved)
 		assert.Zero(t, w.see(i, now, w.call("z", 2, now)))
@@ -212,6 +315,10 @@ func TestApproveIntegrityVersion_NeverAlerted_Postgres(t *testing.T) {
 		if w.kind == models.IntegrityInstructionFile {
 			assert.EqualValues(t, 1, w.see(i, now, w.call("p", 2, now, contextledger.FlagPath)))
 			assert.Equal(t, models.IntegrityAlertOpen, i.alerts()[0].Status)
+			closed, err := models.ApproveIntegrityVersion(i.db, w.kind, id, []string{contextledger.FlagPath}, admin, now)
+			require.NoError(t, err)
+			assert.True(t, closed)
+			assert.Equal(t, models.IntegrityAlertApproved, i.alerts()[0].Status)
 		}
 	})
 }
@@ -246,7 +353,7 @@ func TestApproveIntegrityVersion_RetentionWhileStored_Postgres(t *testing.T) {
 				})
 			}()
 			waitForLock(t, db, w.table)
-			_, err = models.ApproveIntegrityVersion(db, w.kind, approved, admin, now)
+			_, err = models.ApproveIntegrityVersion(db, w.kind, approved, nil, admin, now)
 			require.NoError(t, err)
 			_, err = models.PruneToolDefinitionPins(db, now)
 			require.NoError(t, err)

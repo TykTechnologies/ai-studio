@@ -59,13 +59,15 @@ func TestSetIntegrityToolWatch_Postgres(t *testing.T) {
 
 		var pin models.ToolDefinitionPin
 		require.NoError(t, db.Where("namespace = ? AND agent_type = ? AND server = ? AND tool = ?", models.DefaultNamespace, "claude_code", "docs", "search").First(&pin).Error)
-		watch, changed, err := models.SetIntegrityToolWatch(db, pin.ID, false, admin, now)
+		before, watch, err := models.SetIntegrityToolWatch(db, pin.ID, false, admin, now)
 		require.NoError(t, err)
-		assert.True(t, changed)
+		assert.Equal(t, models.IntegrityToolWatch{Namespace: models.DefaultNamespace, AgentType: "claude_code", Server: "docs", Tool: "search", Watched: true}, before)
 		assert.Equal(t, models.IntegrityToolWatch{Namespace: models.DefaultNamespace, AgentType: "claude_code", Server: "docs", Tool: "search", ChangedBy: admin, ChangedAt: now}, watch)
-		_, changed, err = models.SetIntegrityToolWatch(db, pin.ID, false, admin+1, now.Add(time.Hour))
+		before, again, err := models.SetIntegrityToolWatch(db, pin.ID, false, admin+1, now.Add(time.Hour))
 		require.NoError(t, err)
-		assert.False(t, changed, "it says who did it first, and since when")
+		assert.Equal(t, before, again)
+		assert.Equal(t, admin, again.ChangedBy, "it says who did it first")
+		assert.True(t, again.ChangedAt.Equal(now), "and since when")
 
 		const its = "default claude_code docs search"
 		assert.EqualValues(t, 5, i.see(now, calls(2)...))
@@ -74,9 +76,9 @@ func TestSetIntegrityToolWatch_Postgres(t *testing.T) {
 		assert.EqualValues(t, 6, i.see(now, calls(3, contextledger.FlagTags)...), "what hides something has an alert")
 		assert.Equal(t, 1, i.alerted()[its])
 
-		watch, changed, err = models.SetIntegrityToolWatch(db, pin.ID, true, admin+1, now)
+		before, watch, err = models.SetIntegrityToolWatch(db, pin.ID, true, admin+1, now)
 		require.NoError(t, err)
-		assert.True(t, changed)
+		assert.Equal(t, []any{false, admin}, []any{before.Watched, before.ChangedBy})
 		assert.True(t, watch.Watched)
 		assert.Equal(t, admin+1, watch.ChangedBy)
 		assert.Equal(t, 1, i.alerted()[its], "not before the next sighting")
@@ -104,8 +106,9 @@ func TestSetIntegrityToolWatch_AtOnce_Postgres(t *testing.T) {
 			var rows [8]models.IntegrityToolWatch
 			var g errgroup.Group
 			for n := range changes {
-				g.Go(func() (err error) {
-					rows[n], changes[n], err = models.SetIntegrityToolWatch(db, pin.ID, round%2 == 1, uint(n+1), now)
+				g.Go(func() error {
+					before, after, err := models.SetIntegrityToolWatch(db, pin.ID, round%2 == 1, uint(n+1), now)
+					rows[n], changes[n] = after, before.Watched != after.Watched
 					return err
 				})
 			}
@@ -191,7 +194,7 @@ func TestIntegrityAlerts_Recorded_Postgres(t *testing.T) {
 				assert.Equal(t, client.tools, tools)
 
 				for _, a := range i.alerts() {
-					_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, a.VersionID, admin, now)
+					_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, a.VersionID, nil, admin, now)
 					require.NoError(t, err)
 				}
 				for range 2 {

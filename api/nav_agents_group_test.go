@@ -66,7 +66,7 @@ func TestAdminNavPathsAndPermissions(t *testing.T) {
 // Everything about agents is in one group, and nowhere else.
 func TestAdminNavAgentsGroup(t *testing.T) {
 	coding := []string{"Coding sessions", "Agent types", "Agent policies"}
-	enterprise := []string{"Policy status", "Tool decisions", "Context cost", "What-if", "Vendor usage"}
+	enterprise := []string{"Policy status", "Tool decisions", "Integrity alerts", "Context cost", "What-if", "Vendor usage"}
 	want := map[string][]string{
 		"enterprise, tracing on":  slices.Concat([]string{"Agent identities", "Agent traces"}, coding, enterprise),
 		"enterprise, tracing off": slices.Concat([]string{"Agent identities"}, coding, enterprise),

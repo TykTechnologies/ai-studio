@@ -37,7 +37,7 @@ func TestListIntegrityAlerts_Postgres(t *testing.T) {
 		file = fileCall("g", 1, at(3), contextledger.FlagPath)
 		file.AgentType = "codex"
 		i.files(now, file)
-		_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, i.pin(3).ID, admin, now)
+		_, err := models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, i.pin(3).ID, flagged.Tools[0].Flags, admin, now)
 		require.NoError(t, err)
 
 		all, total, err := models.ListIntegrityAlerts(db, models.IntegrityAlertFilter{}, 0, 50)
@@ -153,7 +153,7 @@ func TestListIntegrityAlerts_NotWatched_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []uint{plain, hides, server}, names(models.IntegrityAlertFilter{}))
 
-		_, err = models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, plain, admin, now)
+		_, err = models.ApproveIntegrityVersion(db, models.IntegrityToolDefinition, plain, nil, admin, now)
 		require.NoError(t, err)
 		_, _, err = models.SetIntegrityToolWatch(db, plain, false, admin, now)
 		require.NoError(t, err)
@@ -242,7 +242,7 @@ func TestListIntegrityAlertSessions_Postgres(t *testing.T) {
 		i := integrity{t, db}
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		i.files(now, fileCall("old", 1, now.Add(-time.Hour), contextledger.FlagTags), fileCall("new", 1, now, contextledger.FlagTags),
-			fileCall("path", 1, now.Add(-2*time.Hour), contextledger.FlagPath), fileCall("other", 2, now, contextledger.FlagTags))
+			fileCall("path", 1, now.Add(-30*time.Minute), contextledger.FlagPath), fileCall("other", 2, now, contextledger.FlagTags))
 		var id uint
 		require.NoError(t, db.Model(&models.IntegrityAlertSession{}).Where("session_id = ?", "old").Pluck("alert_id", &id).Error)
 		ids := func(offset, limit int) (out []string) {
@@ -250,9 +250,23 @@ func TestListIntegrityAlertSessions_Postgres(t *testing.T) {
 			require.NoError(t, err)
 			for _, s := range rows {
 				out = append(out, s.SessionID)
+				assert.Empty(t, s.EndUser+s.OnBehalfOf, "personal data is only for an erasure")
+				assert.NotZero(t, s.SeenAt)
 			}
 			return out
 		}
+		require.NoError(t, db.Exec("UPDATE integrity_alert_sessions SET end_user = 'bob', on_behalf_of = 'bob', trace_session = 'trace'").Error)
+		opened, err := models.ListOpenedIntegrityAlerts(db, []uint{id})
+		require.NoError(t, err)
+		require.Len(t, opened, 1)
+		assert.Equal(t, "path", opened[0].SessionID, "the one with a path that hides something, though it is not the earliest")
+		// All other columns are there.
+		var want models.IntegrityAlertSession
+		require.NoError(t, db.Where("alert_id = ? AND session_id = ?", id, "path").Take(&want).Error)
+		want.EndUser, want.OnBehalfOf = "", ""
+		rows, err := models.ListIntegrityAlertSessions(db, id, 0, 1)
+		require.NoError(t, err)
+		assert.Equal(t, []models.IntegrityAlertSession{want}, rows)
 		assert.Equal(t, []string{"path", "new", "old"}, ids(0, 10))
 		assert.Equal(t, []string{"new"}, ids(1, 1))
 	})

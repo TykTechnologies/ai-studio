@@ -74,7 +74,8 @@ type InstructionFileVersion struct {
 	ContentHash []byte `json:"content_hash" gorm:"not null;uniqueIndex:idx_instruction_file_versions_version,priority:5"`
 	// Confidence is the best of all sightings (contextledger.Confidence). A text
 	// that was only ever low, so possibly pasted, has an alert only for what it
-	// hides, and that ends with the retention.
+	// hides or if it may be a change in a session (FlagMaybePasted), and that ends
+	// with the retention.
 	Confidence string `json:"confidence" gorm:"size:16;not null;default:'high'"`
 	IntegrityVersion
 }
