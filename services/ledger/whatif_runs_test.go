@@ -43,7 +43,7 @@ func TestWhatIfRuns_Postgres(t *testing.T) {
 
 		stopped, stop := context.WithCancel(t.Context())
 		stop()
-		_ = nextWhatIf(stopped, db, time.Now())
+		_ = nextWhatIf(stopped, db, nil, time.Now())
 		assert.Equal(t, models.WhatIfRunning, stored(first.ID).Status, "the next leader calculates it")
 
 		// It is renamed while it runs.
@@ -51,7 +51,7 @@ func TestWhatIfRuns_Postgres(t *testing.T) {
 			require.NoError(t, db.Callback().Update().Remove("test:rename"))
 			require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE whatif_results SET name = 'new' WHERE id = ?", first.ID).Error)
 		}))
-		require.NoError(t, nextWhatIf(t.Context(), db, time.Now()))
+		require.NoError(t, nextWhatIf(t.Context(), db, nil, time.Now()))
 		got := stored(first.ID)
 		assert.Equal(t, []any{models.WhatIfDone, "new", "", "USD"}, []any{got.Status, got.Name, got.Error, got.Currency})
 		assert.NotNil(t, got.FinishedAt)
@@ -59,7 +59,7 @@ func TestWhatIfRuns_Postgres(t *testing.T) {
 		assert.Equal(t, []string{"wiki"}, itemNames(got.Levers[0]))
 		assert.Equal(t, models.WhatIfRunning, stored(second.ID).Status, "one at a time")
 
-		require.NoError(t, nextWhatIf(t.Context(), db, time.Now().Add(whatIfWait+time.Minute)))
+		require.NoError(t, nextWhatIf(t.Context(), db, nil, time.Now().Add(whatIfWait+time.Minute)))
 		got = stored(second.ID)
 		assert.Equal(t, models.WhatIfFailed, got.Status)
 		assert.Contains(t, got.Error, "within an hour")
@@ -67,18 +67,18 @@ func TestWhatIfRuns_Postgres(t *testing.T) {
 
 		third := add(0) // the user's last one is done
 		require.NoError(t, db.Exec("ALTER TABLE ledger_daily_rollups RENAME TO away").Error)
-		require.NoError(t, nextWhatIf(t.Context(), db, time.Now()))
+		require.NoError(t, nextWhatIf(t.Context(), db, nil, time.Now()))
 		require.NoError(t, db.Exec("ALTER TABLE away RENAME TO ledger_daily_rollups").Error)
 		got = stored(third.ID)
 		assert.Equal(t, models.WhatIfFailed, got.Status)
 		assert.NotContains(t, got.Error, "ledger_daily_rollups")
-		require.NoError(t, nextWhatIf(t.Context(), db, time.Now()), "nothing waits")
+		require.NoError(t, nextWhatIf(t.Context(), db, nil, time.Now()), "nothing waits")
 
 		if !config.IsEnterprise() {
 			return
 		}
 		fourth := add(0)
-		stopRuns := StartWhatIf(db, leading())
+		stopRuns := StartWhatIf(db, leading(), nil)
 		assert.Eventually(t, func() bool { return stored(fourth.ID).Status == models.WhatIfDone }, 30*time.Second, 50*time.Millisecond)
 		stopRuns()
 	})

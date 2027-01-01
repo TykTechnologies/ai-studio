@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -475,8 +476,9 @@ func TestPolicyHelperEndpoint(t *testing.T) {
 	assert.Contains(t, got.Settings.Env["ANTHROPIC_CUSTOM_HEADERS"], "ALPHA-1")
 	assert.Contains(t, got.Settings.Permissions.Deny, "Bash(rm *)")
 	assert.True(t, slices.ContainsFunc(got.Warnings, func(w struct{ Field, Message string }) bool {
-		return w.Field == "permissions.deny" && strings.Contains(w.Message, "word:x")
+		return w.Field == "permissions.deny" && strings.Contains(w.Message, "does not apply here as it is written")
 	}), "%v", got.Warnings)
+	assert.NotContains(t, fmt.Sprint(got.Warnings), "word:x", "users cannot read the policy")
 
 	var log bytes.Buffer
 	before := slog.Default()

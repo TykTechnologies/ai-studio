@@ -13,14 +13,15 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolcall"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 )
 
 // The agents that have a hook, as in their /x/{agent} paths.
 const (
-	ClaudeCode = "claude-code"
-	Codex      = "codex"
-	GrokBuild  = "grok-build"
+	ClaudeCode = toolcall.ClaudeCode
+	Codex      = toolcall.Codex
+	GrokBuild  = toolcall.GrokBuild
 )
 
 // Agents are all of them.
@@ -64,7 +65,7 @@ type Event struct {
 	Gap string
 
 	form form
-	// remote: the files are not on this machine. folder: see tool.
+	// remote: the files are not on this machine. folder: see toolcall.Effect.
 	remote, folder bool
 	// decided is the one of Calls that the decision is about.
 	decided int
@@ -80,66 +81,6 @@ const (
 	GapDeadline   = "deadline"
 	GapError      = "hook_error"
 )
-
-// tool is how a client's tool names what it works on.
-type tool struct {
-	kind  permission.Kind
-	field string // of its input
-	// folder: field can be a folder, or be left out for the current one, and
-	// the tool shows the content of the files in it.
-	folder bool
-}
-
-// tools are those that rules are about, of all clients: grok also runs hooks
-// that are set up for Claude Code. The rest have no kind.
-var tools = map[string]tool{
-	// Claude Code. Codex calls its shell Bash too.
-	"Bash": {kind: permission.Shell, field: "command"}, "PowerShell": {kind: permission.Shell, field: "command"},
-	"Monitor": {kind: permission.Shell, field: "command"},
-	"Read":    {kind: permission.Read, field: "file_path"},
-	"Grep":    {kind: permission.Read, field: "path", folder: true},
-	"Write":   {kind: permission.Write, field: "file_path"}, "Edit": {kind: permission.Write, field: "file_path"},
-	"MultiEdit": {kind: permission.Write, field: "file_path"}, "NotebookEdit": {kind: permission.Write, field: "notebook_path"},
-	// Codex.
-	patchTool:    {kind: permission.Write, field: "command"},
-	"view_image": {kind: permission.Read, field: "path"},
-	// Grok Build, terminal.
-	"run_terminal_command": {kind: permission.Shell, field: "command"}, "monitor": {kind: permission.Shell, field: "command"},
-	"read_file": {kind: permission.Read, field: "target_file"},
-	"grep":      {kind: permission.Read, field: "path", folder: true},
-	"write":     {kind: permission.Write, field: "file_path"}, "search_replace": {kind: permission.Write, field: "file_path"},
-	// Grok Build, desktop app.
-	"Shell": {kind: permission.Shell, field: "command"}, "Delete": {kind: permission.Write, field: "file_path"},
-}
-
-const patchTool = "apply_patch"
-
-// resourceTools are Claude Code's and Codex's tools for the resources of an MCP
-// server, which their input names.
-var resourceTools = []string{"ReadMcpResourceTool", "ListMcpResourcesTool", "read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"}
-
-// fields is a JSON object. Unlike a struct, it tells "command" from "Command".
-type fields map[string]json.RawMessage
-
-func (f fields) text(names ...string) string {
-	for _, name := range names {
-		var s string
-		if json.Unmarshal(f[name], &s) == nil && s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-func (f fields) object(names ...string) fields {
-	for _, name := range names {
-		var out fields
-		if json.Unmarshal(f[name], &out) == nil && out != nil {
-			return out
-		}
-	}
-	return nil
-}
 
 // machine is what an event does not say.
 type machine struct {
@@ -188,13 +129,13 @@ func readEvent(agent string, in io.Reader, m machine) (*Event, error) {
 // parse reads an event of agent. It does not look at any file: where the paths
 // lead is for follow.
 func parse(agent string, raw []byte, m machine) (*Event, error) {
-	var in fields
+	var in toolcall.Fields
 	if json.Unmarshal(raw, &in) != nil || in == nil {
 		return nil, errPayload
 	}
-	e := &Event{Session: in.text("session_id", "sessionId", "conversation_id"), ToolUse: in.text("tool_use_id", "toolUseId"),
-		Turn: in.text("prompt_id", "turn_id")} // of Claude Code, of Codex
-	cwd := in.text("cwd")
+	e := &Event{Session: in.Text("session_id", "sessionId", "conversation_id"), ToolUse: in.Text("tool_use_id", "toolUseId"),
+		Turn: in.Text("prompt_id", "turn_id")} // of Claude Code, of Codex
+	cwd := in.Text("cwd")
 	if cwd == "" {
 		var roots []string
 		if json.Unmarshal(in["workspace_roots"], &roots) == nil && len(roots) == 1 {
@@ -203,8 +144,8 @@ func parse(agent string, raw []byte, m machine) (*Event, error) {
 	}
 	e.Cwd = cwd
 	base := toolrule.Call{Cwd: cwd, Home: m.home, OS: m.os}
-	name, input := in.text("tool_name", "toolName"), in.object("tool_input", "toolInput")
-	switch in.text("hook_event_name") {
+	name, input := in.Text("tool_name", "toolName"), in.Object("tool_input", "toolInput")
+	switch in.Text("hook_event_name") {
 	case "":
 		return nil, errPayload
 	case "SessionStart":
@@ -223,8 +164,8 @@ func parse(agent string, raw []byte, m machine) (*Event, error) {
 		e.form, name, input = desktopTool, "Read", in
 	case "beforeMCPExecution":
 		e.form = desktop
-		e.mcp(base, [][2]string{{in.text("mcp_server_name"), name}})
-		if in.text("mcp_server_name") == "" {
+		e.does(toolcall.MCP(base, in.Text("mcp_server_name"), name))
+		if in.Text("mcp_server_name") == "" {
 			e.Gap = toolrule.NotEvaluable // a rule may be about this server
 		}
 		return e, nil
@@ -236,70 +177,16 @@ func parse(agent string, raw []byte, m machine) (*Event, error) {
 		return nil, errPayload
 	}
 	_, grok := in["hookEventName"]
-	if t, ok := tools[name]; ok {
-		if _, socket := input["ws"]; name == "Monitor" && socket && input["command"] == nil {
-			return e, nil // it runs nothing
-		}
-		e.Kind = t.kind
-		if t.kind == permission.Shell {
-			base.Shell = shellOf(agent, name, m.os, grok)
-		}
-		e.remote = string(in["tool_target_is_remote"]) == "true" // Codex
-		e.known(t, name, input, base)
-	} else if slices.Contains(resourceTools, name) {
-		if server := input.text("server"); server != "" { // else it lists those of all servers
-			e.mcp(base, [][2]string{{server, name}})
-		}
-	} else {
-		e.mcp(base, mcpNames(name, in, grok))
-	}
+	e.does(toolcall.Call{Agent: agent, Name: name, Input: input, Server: in.Object("mcp_server").Text("name"), Grok: grok}.Read(base))
+	e.remote = string(in["tool_target_is_remote"]) == "true" // Codex
 	if string(in["toolInputTruncated"]) == "true" && e.Kind != "" {
 		e.Gap = GapTruncated
 	}
 	return e, nil
 }
 
-// shellOf is the shell of a tool, where that is certain. Codex and grok do not
-// say it: Codex calls its tool Bash also when it is PowerShell.
-func shellOf(agent, name, os string, grok bool) toolrule.Shell {
-	switch {
-	case agent != ClaudeCode || grok:
-		return ""
-	case name == "PowerShell":
-		return toolrule.PowerShell
-	case name == "Bash", name == "Monitor" && os != "windows":
-		return toolrule.POSIX
-	}
-	return ""
-}
-
-func (e *Event) known(t tool, name string, input fields, base toolrule.Call) {
-	text := input.text(t.field)
-	if text == "" && t.folder && input[t.field] == nil {
-		text = "."
-	}
-	if text == "" {
-		e.Gap = toolrule.NotEvaluable
-		return
-	}
-	if t.kind == permission.Shell {
-		base.Kind, base.Command = t.kind, text
-		e.Calls = []toolrule.Call{base}
-		return
-	}
-	paths := []string{text}
-	if name == patchTool {
-		if paths = patchPaths(text); len(paths) == 0 {
-			e.Gap = toolrule.NotEvaluable
-			return
-		}
-	}
-	for _, p := range paths {
-		c := base
-		c.Kind, c.Path = t.kind, p
-		e.Calls = append(e.Calls, c)
-	}
-	e.folder = t.folder
+func (e *Event) does(what toolcall.Effect) {
+	e.Kind, e.Calls, e.Gap, e.folder = what.Kind, what.Calls, what.Gap, what.Folder
 }
 
 // follow looks up where the paths of e lead.
@@ -329,57 +216,6 @@ func (e *Event) follow(m machine) {
 func isFile(path string) bool {
 	info, err := os.Stat(path)
 	return path != "" && err == nil && info.Mode().IsRegular()
-}
-
-// patchPaths are the files that a patch of Codex changes. It may name more: a
-// line that Codex does not take for a file.
-func patchPaths(patch string) []string {
-	var out []string
-	for line := range strings.Lines(patch) {
-		line = strings.TrimSpace(line)
-		for _, start := range []string{"*** Add File:", "*** Update File:", "*** Delete File:", "*** Move to:"} {
-			if p, ok := strings.CutPrefix(line, start); ok && strings.TrimSpace(p) != "" && !slices.Contains(out, strings.TrimSpace(p)) {
-				out = append(out, strings.TrimSpace(p))
-			}
-		}
-	}
-	return out
-}
-
-func (e *Event) mcp(base toolrule.Call, names [][2]string) {
-	for _, n := range names {
-		c := base
-		c.Kind, c.Server, c.Tool = permission.MCP, n[0], n[1]
-		e.Kind = permission.MCP
-		e.Calls = append(e.Calls, c)
-	}
-}
-
-// mcpNames are the server and the tool in a tool's name, none if it is not one
-// of an MCP server. Two underscores can also be part of a name, so there can
-// be several. The names of grok start with the server's, which can be mcp.
-func mcpNames(name string, in fields, grok bool) (out [][2]string) {
-	rest := name
-	if !grok {
-		var ok bool
-		if rest, ok = strings.CutPrefix(name, "mcp__"); !ok {
-			return nil
-		}
-	}
-	if server := in.object("mcp_server").text("name"); server != "" {
-		// The tool's name has the server's in the spelling of the agent, which
-		// has as many characters.
-		r := []rune(rest)
-		if n := len([]rune(server)); len(r) > n+2 && string(r[n:n+2]) == "__" {
-			return [][2]string{{server, string(r[n+2:])}}
-		}
-	}
-	for i := 1; i+2 < len(rest); i++ {
-		if rest[i:i+2] == "__" {
-			out = append(out, [2]string{rest[:i], rest[i+2:]})
-		}
-	}
-	return out
 }
 
 // target is the file that c.Path leads to, "" if that is not known.

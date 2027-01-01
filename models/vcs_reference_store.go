@@ -41,7 +41,10 @@ func (r *VCSReport) BeforeSave(*gorm.DB) error {
 const (
 	// VCSReportLife is how long a report counts after it came, or after a call
 	// of its session last needed it (SessionVCSReports).
-	VCSReportLife = 24 * time.Hour
+	VCSReportLife = 8 * 24 * time.Hour
+	// VCSReportKept is how long a report counts at least after the last call of its
+	// session. The rest of its life keeps a session from writing for every call.
+	VCSReportKept = 7 * 24 * time.Hour
 	// MaxVCSReports is how many reports a user has per App. The client names the
 	// sessions, so a further one takes the place of the user's oldest.
 	MaxVCSReports = 1000
@@ -100,7 +103,7 @@ func SessionVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[S
 		for _, r := range found {
 			k := SessionKey{AppID: r.AppID, UserID: r.UserID, SessionID: r.SessionID}
 			out[k] = vcsref.Reference{Type: r.Type, Repository: r.Repository, Revision: r.Revision}
-			if r.ExpiresAt.Sub(now) < VCSReportLife/2 {
+			if r.ExpiresAt.Sub(now) < VCSReportKept {
 				ending = append(ending, r.ID)
 			}
 		}
@@ -134,6 +137,49 @@ func PruneVCSReports(db *gorm.DB, now time.Time, limit int) (deleted int64, err 
 // DeleteUserVCSReports deletes the reports of a user, with the user.
 func DeleteUserVCSReports(db *gorm.DB, userID uint) error {
 	return db.Where("user_id = ?", userID).Delete(&VCSReport{}).Error
+}
+
+// deleteSessionVCSReports deletes the reports of an App's session, for an erasure.
+//
+// sessions are the ids that agent tracing has for it. It finds a session by App and
+// declared id and not by user, so it has the calls of every user with that id, and
+// all of them are erased: so are the reports of every user with it.
+//
+// A call can have another session id in its usage record, which is the one that
+// counts for a report. Those of the calls with spans are looked up. There the record
+// says whose session it is, and only that user's report goes.
+func deleteSessionVCSReports(db *gorm.DB, appID uint, sessions []string, spans [][]byte) (int64, error) {
+	byUser := map[uint][]string{}
+	for chunk := range slices.Chunk(spans, purgeChunk) {
+		var calls []struct {
+			IdentityUserID uint
+			SessionID      string
+		}
+		of, args := callSpansSQL(db, AgentTraceAppScope{AllApps: true}, "s.app_id = ? AND s.span_id IN ?", appID, chunk)
+		if err := db.Raw(`WITH spans AS (`+of+`)
+			SELECT DISTINCT r.identity_user_id, r.session_id FROM spans JOIN llm_chat_records r ON r.id = spans.call_id
+			WHERE r.session_id <> '' AND r.identity_user_id IS NOT NULL`, args...).Scan(&calls).Error; err != nil {
+			return 0, err
+		}
+		for _, c := range calls {
+			byUser[c.IdentityUserID] = append(byUser[c.IdentityUserID], c.SessionID)
+		}
+	}
+	res := db.Where("app_id = ? AND session_id IN ?", appID, sessions).Delete(&VCSReport{})
+	total := res.RowsAffected
+	if res.Error != nil {
+		return total, res.Error
+	}
+	for user, ids := range byUser {
+		for chunk := range slices.Chunk(ids, purgeChunk) {
+			res := db.Where("app_id = ? AND user_id = ? AND session_id IN ?", appID, user, chunk).Delete(&VCSReport{})
+			total += res.RowsAffected
+			if res.Error != nil {
+				return total, res.Error
+			}
+		}
+	}
+	return total, nil
 }
 
 // VCSRepositoryIDs returns the ids of the repositories, by address, and creates

@@ -696,7 +696,22 @@ const (
 	WhatIfRawExpired    WhatIfReason = "raw_expired"       // raw rows are gone
 	WhatIfTooManyTools  WhatIfReason = "too_many_tools"    // LedgerOtherTools hides which were called
 	WhatIfSessionGone   WhatIfReason = "session_gone"
-	WhatIfCurrency      WhatIfReason = "currency" // priced in another one than the run, or in several
+	WhatIfCurrency      WhatIfReason = "currency"   // priced in another one than the run, or in several
+	WhatIfRowLimit      WhatIfReason = "row_limit"  // more calls than one run looks at
+	WhatIfTimeLimit     WhatIfReason = "time_limit" // it took too long to look at all calls
+)
+
+// Why a rule cannot be decided for a tool call. With the first five, the hook on
+// the developer's machine knows what is missing here.
+const (
+	WhatIfInputNotCaptured WhatIfReason = "input_not_captured"
+	WhatIfInputTruncated   WhatIfReason = "input_truncated"
+	WhatIfInputRedacted    WhatIfReason = "input_redacted"
+	WhatIfPlaceUnknown     WhatIfReason = "place_unknown"  // it depends on the working or home folder, or the system
+	WhatIfCallsInside      WhatIfReason = "calls_inside"   // it runs code that can call other tools
+	WhatIfHookUndecided    WhatIfReason = "hook_undecided" // the hook cannot decide it either
+	WhatIfNoHook           WhatIfReason = "no_hook"        // no hook sees the call
+	WhatIfAgentUnknown     WhatIfReason = "agent_unknown"  // the call does not say which agent it is from
 )
 
 // WhatIfLever is a lever of a run and what it comes to. Each is calculated on
@@ -720,6 +735,54 @@ type WhatIfLever struct {
 	// budget was reached, and ItemCount how many there are in all.
 	Items     []WhatIfItem `json:"items,omitempty"`
 	ItemCount int          `json:"item_count,omitempty"`
+	// Matches is the result of a tool rule, which has no figures. nil when it was
+	// skipped.
+	Matches *WhatIfMatches `json:"matches,omitempty"`
+}
+
+// WhatIfMatches are the recorded tool calls that a rule is about. It has ids and
+// tool names, and nothing of what a call said.
+type WhatIfMatches struct {
+	// Calls are the model calls of the scope, and CheckedCalls those whose tool
+	// calls are known. What the others asked for is in no other number here.
+	Calls        int64 `json:"calls"`
+	CheckedCalls int64 `json:"checked_calls"`
+	// ToolCalls are the tool calls of the rule's kind in the checked ones: it matches
+	// Matched of them, and cannot be decided for NotEvaluable.
+	ToolCalls    int64 `json:"tool_calls"`
+	Matched      int64 `json:"matched"`
+	NotEvaluable int64 `json:"not_evaluable"`
+	// Reasons say why, for each of the NotEvaluable, most frequent first.
+	Reasons []WhatIfUnclear `json:"reasons,omitempty"`
+	// Incomplete is why calls that were recorded in detail once were not checked.
+	Incomplete []WhatIfReason `json:"incomplete,omitempty"`
+	// Sessions are those with most matches, and SessionCount how many there are.
+	Sessions     []WhatIfMatchedSession `json:"sessions,omitempty"`
+	SessionCount int                    `json:"session_count"`
+}
+
+// WhatIfUnclear are tool calls that a rule cannot be decided for.
+type WhatIfUnclear struct {
+	Reason WhatIfReason `json:"reason"`
+	Calls  int64        `json:"calls"`
+}
+
+// WhatIfMatchedSession is a session with tool calls that a rule matches or cannot
+// be decided for.
+type WhatIfMatchedSession struct {
+	SessionRollupID uint  `json:"session_rollup_id,omitempty"` // 0 when it has no rollup
+	Matched         int64 `json:"matched"`
+	NotEvaluable    int64 `json:"not_evaluable"`
+	// Calls are the last of them, newest first.
+	Calls []WhatIfMatchedCall `json:"calls"`
+}
+
+// WhatIfMatchedCall is one tool call.
+type WhatIfMatchedCall struct {
+	RecordID     uint      `json:"record_id"` // LLMChatRecord.ID of the model call that asked for it
+	At           time.Time `json:"at"`
+	Tool         string    `json:"tool"` // as the model named it
+	NotEvaluable bool      `json:"not_evaluable,omitempty"`
 }
 
 // WhatIfItem is what a lever saves on one tool or MCP server, or what was spent

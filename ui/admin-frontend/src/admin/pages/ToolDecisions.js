@@ -18,7 +18,7 @@ import { P } from "../rbac/permissions";
 
 const DAY = 24 * 3600e3;
 const RANGES = { "24h": ["Last 24 hours", DAY], "7d": ["Last 7 days", 7 * DAY], "30d": ["Last 30 days", 30 * DAY] };
-const LONGEST = Math.max(...Object.values(RANGES).map(([, length]) => length));
+const LONGEST = Object.keys(RANGES).reduce((a, b) => (RANGES[b][1] > RANGES[a][1] ? b : a));
 const GAPS = { any: "Not fully checked", none: "Fully checked" };
 const Title = () => (
   <TitleBox top="64px">
@@ -109,14 +109,14 @@ const useRetention = () => {
 
 const ToolDecisionList = () => {
   const [retention, setRetention] = useRetention();
-  const ranges = retention * DAY > LONGEST ? { ...RANGES, kept: [`Last ${retention} days`, retention * DAY] } : RANGES;
+  const ranges = retention * DAY > RANGES[LONGEST][1] ? { ...RANGES, kept: [`Last ${retention} days`, retention * DAY] } : RANGES;
   const catalog = useAgentTypeCatalog();
   const users = useUsers();
   const [params, setParams] = useSearchParams();
   const query = params.toString();
   const get = (key) => params.get(key) || "";
   // If no more than the longest range is kept, that one has all of it.
-  const wanted = get("range") === "kept" && !ranges.kept ? "30d" : get("range");
+  const wanted = get("range") === "kept" && !ranges.kept ? LONGEST : get("range");
   const range = Object.hasOwn(ranges, wanted) ? wanted : "24h";
   const waiting = get("range") === "kept" && retention === undefined;
   const update = (patch) => {
@@ -236,7 +236,7 @@ const ToolDecisionList = () => {
           <FilterText label="Policy ID" value={get("pack_id")} onChange={(v) => update({ pack_id: v })} />
           <FilterText label="Rule ID" value={get("rule_id")} onChange={(v) => update({ rule_id: v })} />
           {filtered && (
-            <Button size="small" onClick={() => setParams(new URLSearchParams({ range }), { replace: true })}>
+            <Button size="small" onClick={() => setParams(new URLSearchParams({ range: waiting ? get("range") : range }), { replace: true })}>
               Clear filters
             </Button>
           )}

@@ -541,7 +541,9 @@ package, which now calls them. `ExporterConfig` keeps that exporters file's
 YAML keys. Header values may be `env:NAME` or `file:/path` and are resolved at
 build time. A `file:` path or `tls.*_file` path that still contains `..`
 after cleaning is refused (defence in depth). Defaults are gzip, a 10 s
-timeout and retry for up to 1 min.
+timeout and retry for up to 1 min. All gRPC exporters, also those
+of `OTEL_*` and `TRACING_ENDPOINT`, try to connect at most about 5 s apart
+(`grpcReconnect`); gRPC's own limit is 2 min.
 - The Enterprise exporters file keeps its presets, signals, sampling and
   batching. Each entry's transport (and, for `signals: [metrics]`, its
   metrics endpoint) is validated by `ExporterConfig.Validate`. Preset

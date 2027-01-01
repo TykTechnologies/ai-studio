@@ -117,3 +117,107 @@ func TestReadContent(t *testing.T) {
 		assert.ErrorIs(t, err, failure, "no text without its audit record")
 	}
 }
+
+// Agent tracing captures {"$tyk_blob": ...} in place of a signature, of encrypted
+// reasoning and of long base64. The rest of the request is as it was sent.
+func TestReadContent_BlobReferences(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.InitModels(db))
+	id, secret, err := models.CurrentLedgerKey(db)
+	require.NoError(t, err)
+	key, err := contextledger.NewKey(id, secret)
+	require.NoError(t, err)
+
+	type m = map[string]any
+	blob := m{"$tyk_blob": m{"media_type": "application/octet-stream", "bytes": 5, "fingerprint": "ab12"}}
+	const claudeFile = "<system-reminder>\nCodebase and user instructions are shown below.\n\nContents of /a/CLAUDE.md (project instructions, checked into the codebase):\n\nUse tabs.\n</system-reminder>"
+	const codexFile = "# AGENTS.md instructions for /a\n\n<INSTRUCTIONS>\nUse tabs.\n</INSTRUCTIONS>"
+	def := func(description, limit any) m {
+		return m{"type": "function", "name": "mcp__docs__search", "description": description, "parameters": m{"limit": limit}}
+	}
+	for format, request := range map[string]func(file string, sealed, output any, def m) m{
+		contextledger.FormatAnthropic: func(file string, sealed, output any, def m) m {
+			return m{"tools": []any{def}, "messages": []any{
+				m{"role": "user", "content": []any{m{"type": "text", "text": strings.Replace(claudeFile, "Use tabs.", file, 1)}}},
+				m{"role": "assistant", "content": []any{m{"type": "thinking", "thinking": "hm", "signature": sealed}, m{"type": "redacted_thinking", "data": sealed},
+					m{"type": "tool_use", "id": "toolu_1", "name": "Read", "input": m{"path": "a"}}}},
+				m{"role": "user", "content": []any{m{"type": "tool_result", "tool_use_id": "toolu_1", "content": []any{m{"type": "text", "text": output}}}}},
+			}}
+		},
+		contextledger.FormatOpenAIResponses: func(file string, sealed, output any, def m) m {
+			return m{"input": []any{
+				m{"type": "message", "role": "user", "content": []any{m{"type": "input_text", "text": strings.Replace(codexFile, "Use tabs.", file, 1)}}},
+				m{"type": "reasoning", "summary": []any{}, "encrypted_content": sealed},
+				m{"type": "function_call", "call_id": "call_1", "name": "shell", "arguments": "{}"},
+				m{"type": "function_call_output", "call_id": "call_1", "output": []any{m{"type": "input_text", "text": output}}},
+				m{"type": "tool_search_output", "call_id": "call_2", "tools": []any{def}},
+			}}
+		},
+	} {
+		t.Run(format, func(t *testing.T) {
+			body := func(v m) string {
+				raw, err := json.Marshal(v)
+				require.NoError(t, err)
+				return string(raw)
+			}
+			const big = json.Number("12345678901234567890.10")
+			// versions are those of the request as the gateway had it.
+			versions := func(sent m) (tool, file models.IntegrityVersionView) {
+				req, err := contextledger.ReadRequest(format, []byte(body(sent)))
+				require.NoError(t, err)
+				defs, err := contextledger.Definitions(append(req.Static, req.Messages...), 10)
+				require.NoError(t, err)
+				require.Len(t, defs, 1)
+				files, _ := contextledger.InstructionFiles(req.Messages, 0, 10)
+				require.Len(t, files, 1)
+				pin, hash := key.Pin(defs[0]), key.File(&files[0])
+				last := models.IntegrityVersion{LastAppID: 3, LastSpanID: []byte("s")}
+				return models.IntegrityVersionView{WireFormat: format, KeyID: int32(id), Hash: pin[:], IntegrityVersion: last},
+					models.IntegrityVersionView{KeyID: int32(id), Hash: hash[:], IntegrityVersion: last}
+			}
+			read := func(kind models.IntegrityKind, v models.IntegrityVersionView, got m) Content {
+				c, err := ReadContent(t.Context(), db, &captured{content: body(got)}, agenttracing.Viewer{CanReadContent: true}, agenttracing.AccessMeta{}, kind, v)
+				require.NoError(t, err)
+				return c
+			}
+			const isTool, isFile = models.IntegrityToolDefinition, models.IntegrityInstructionFile
+			tool, file := versions(request("Use tabs.", "c2ln", "QUJD", def("Finds <pages>.", big)))
+
+			for name, got := range map[string]m{
+				"sealed":         request("Use tabs.", blob, "QUJD", def("Finds <pages>.", big)),
+				"sealed, output": request("Use tabs.", blob, blob, def("Finds <pages>.", big)),
+			} {
+				c := read(isTool, tool, got)
+				assert.Equal(t, ContentShown, c.State, name)
+				assert.Contains(t, c.Text, "Finds <pages>.", name)
+				assert.Contains(t, c.Text, string(big), name)
+				assert.Equal(t, Content{ContentShown, "Use tabs."}, read(isFile, file, got), name)
+			}
+
+			// What was redacted or replaced in the text itself is never shown.
+			for name, got := range map[string]m{
+				"redacted":    request("Use [REDACTED].", blob, blob, def("Finds [REDACTED].", big)),
+				"blob":        request("[$tyk_blob image/png 99 bytes]", blob, blob, def(blob, big)),
+				"nested blob": request("Use", blob, blob, def("Finds <pages>.", blob)),
+			} {
+				assert.Equal(t, Content{State: ContentDiffers}, read(isTool, tool, got), name)
+				assert.Equal(t, Content{State: ContentDiffers}, read(isFile, file, got), name)
+			}
+			cut := request("Use tabs.", blob, "QUJD", def("Finds <pages>.", big))
+			for _, list := range []string{"messages", "input"} {
+				if l, ok := cut[list].([]any); ok {
+					cut[list] = append(l[:len(l)-1:len(l)-1], "…[truncated 1 items]")
+				}
+			}
+			assert.Equal(t, Content{State: ContentDiffers}, read(isFile, file, cut))
+			assert.Equal(t, Content{State: ContentDiffers}, read(isTool, tool, m{"$tyk_truncated": m{"bytes": 99}}))
+
+			// A definition that was sent with such an object has it in its text.
+			own := def("Finds <pages>.", blob)
+			tool, _ = versions(request("Use tabs.", "c2ln", "QUJD", own))
+			c := read(isTool, tool, request("Use tabs.", blob, "QUJD", own))
+			assert.Equal(t, ContentShown, c.State)
+			assert.Contains(t, c.Text, "$tyk_blob")
+		})
+	}
+}
