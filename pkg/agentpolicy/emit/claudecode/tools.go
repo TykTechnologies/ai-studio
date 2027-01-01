@@ -50,7 +50,7 @@ func (c *compiler) mcp() {
 	}
 	if m.Required != nil && c.Managed() {
 		servers := settings{}
-		denied := emit.MatchServers(anyPath(m.Deny))
+		denied, later := emit.MatchServers(anyPath(m.Deny)), emit.MatchServers(anyPath(emit.RecordedDeny(c.policy)))
 		for _, s := range m.Required {
 			switch {
 			case denied(s):
@@ -61,6 +61,9 @@ func (c *compiler) mcp() {
 				c.out.Partial("mcp.required", fmt.Sprintf("%s is left out: managed settings can only provide servers with an https URL.", s.Name))
 			default:
 				servers[s.Name] = settings{"type": "http", "url": s.URL}
+				if later(s) {
+					c.out.Warn(emit.WarnRequires, "mcp.required", fmt.Sprintf(emit.DeniedLater, s.Name))
+				}
 			}
 		}
 		if len(servers) > 0 {

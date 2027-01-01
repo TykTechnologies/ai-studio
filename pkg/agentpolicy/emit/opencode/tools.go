@@ -29,11 +29,14 @@ func (c *compiler) mcp() {
 	}
 
 	var names []string // of the servers that are set up
-	denied := emit.MatchServers(m.Deny)
+	denied, later := emit.MatchServers(m.Deny), emit.MatchServers(emit.RecordedDeny(c.policy))
 	for _, s := range m.Required {
 		if denied(s) {
 			c.out.Partial(requiredField, fmt.Sprintf(emit.DeniedServer, s.Name))
 			continue
+		}
+		if later(s) {
+			c.out.Warn(emit.WarnRequires, requiredField, fmt.Sprintf(emit.DeniedLater, s.Name))
 		}
 		server := settings{"type": "local", "command": s.Command}
 		if s.URL != "" {

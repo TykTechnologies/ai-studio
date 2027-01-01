@@ -21,12 +21,15 @@ func (c *compiler) mcp() {
 		return
 	}
 	const allowField = "mcp.allow"
-	denied := emit.MatchServers(m.Deny)
+	denied, later := emit.MatchServers(m.Deny), emit.MatchServers(emit.RecordedDeny(c.policy))
 	var required []agentpolicy.MCPServer // without the denied ones
 	for _, s := range m.Required {
 		if denied(s) {
 			c.out.Partial("mcp.required", fmt.Sprintf(emit.DeniedServer, s.Name))
 			continue
+		}
+		if later(s) {
+			c.out.Warn(emit.WarnRequires, "mcp.required", fmt.Sprintf(emit.DeniedLater, s.Name))
 		}
 		required = append(required, s)
 		server := settings{}

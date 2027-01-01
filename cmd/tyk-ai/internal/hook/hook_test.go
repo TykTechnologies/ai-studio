@@ -1019,6 +1019,7 @@ func TestLogOnlyStopsNothing(t *testing.T) {
 			require.NoError(t, w.serve(w.sign("a", toolrule.Bundle{IssuedAt: w.now, Rules: rules, MCP: m})))
 		}
 		var stopped, recorded []string
+		byList := false
 		for _, mode := range []toolrule.Mode{toolrule.Enforce, toolrule.LogOnly} {
 			serve(mode)
 			for i, r := range recordings(t, agent) {
@@ -1026,7 +1027,8 @@ func TestLogOnlyStopsNothing(t *testing.T) {
 				id := fmt.Sprint(i, r.Case, r.Event)
 				if mode == toolrule.Enforce {
 					if got.Outcome == toolrule.Deny && got.Decision.Outcome == "deny" {
-						stopped = append(stopped, id+got.Decision.RuleID)
+						stopped = append(stopped, id+" "+got.Decision.RuleID)
+						byList = byList || got.Decision.RuleID == MCPRule
 					}
 					continue
 				}
@@ -1035,12 +1037,12 @@ func TestLogOnlyStopsNothing(t *testing.T) {
 				assert.Zero(t, code, id)
 				if got.Decision != nil && got.Decision.Outcome == "deny" {
 					assert.Equal(t, "log_only", got.Decision.Mode, id)
-					recorded = append(recorded, id+got.Decision.RuleID)
+					recorded = append(recorded, id+" "+got.Decision.RuleID)
 				}
 			}
 		}
 		assert.NotEmpty(t, stopped, agent)
-		assert.True(t, slices.ContainsFunc(stopped, func(s string) bool { return strings.HasSuffix(s, MCPRule) }), agent)
+		assert.True(t, byList, agent)
 		assert.Equal(t, stopped, recorded, agent)
 	}
 }

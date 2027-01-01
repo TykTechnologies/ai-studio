@@ -1,5 +1,6 @@
 // Package grokbuild compiles a policy into the settings of Grok Build: the
-// hook for tool rules, and nothing else.
+// hook for tool rules and for lists of MCP servers that are only logged, and
+// nothing else.
 //
 // Grok Build is a desktop app, which was Cursor, and a terminal command, grok.
 // Each has its own file and its own events for hooks, and does not run the
@@ -48,7 +49,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	if d != emit.Machine && d != emit.Served && d != emit.User {
 		return nil
 	}
-	const only = "For Grok Build, AI Studio only installs the hook for tool rules."
+	const only = "For Grok Build, AI Studio only installs the hook, for tool rules and for lists of MCP servers that only record."
 	caps := map[emit.Field]emit.Capability{}
 	for _, f := range emit.Fields() {
 		caps[f] = emit.No(only)

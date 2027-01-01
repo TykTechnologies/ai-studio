@@ -92,6 +92,18 @@ func decidedByName(e agentpolicy.MCPMatch, required []agentpolicy.MCPServer) boo
 // mcp.deny denies. Emitters leave it out.
 const DeniedServer = "The server %s is left out, because the policy also denies it."
 
+// RecordedDeny is the list of denied servers of p if it is only logged, else nil.
+func RecordedDeny(p *agentpolicy.Policy) []agentpolicy.MCPMatch {
+	if !mcpLogOnly(p) {
+		return nil
+	}
+	return p.MCP.Deny
+}
+
+// DeniedLater is the note for a server that is set up although RecordedDeny has
+// it.
+const DeniedLater = "The server %s is set up, although the policy also denies it, because the lists of MCP servers block nothing. Once they are enforced, it is left out."
+
 // MatchServers returns a function that reports whether an entry of list
 // matches a server: by its name, by its URL or by its command, and by both if
 // it has a name and one of the others. In a URL, * stands for any characters,
