@@ -46,13 +46,25 @@ From then on, another version of an approved tool opens an alert.
 Select an alert to see the reason, the agent, the namespace and the sessions that had the version.
 
 - **Show what changed** compares the new text of a tool definition with the approved one. Without an approved version, **Show the text** shows it as it is. Hidden characters are written out, such as `<U+202E>`.
-- **For an instruction file, you only see the text,** also if a version with the same name is approved. Files in other folders can have the same name, so the approved one may be another file.
+- **For a changed instruction file, Show what changed** compares the new text with an earlier one of the same path from the same session. It takes the last earlier text that is approved. If none is, it takes the last one that was the file for sure, and says that nobody approved it. If there is none of those either, it takes the last one that the user may have pasted, and says so. It never compares with a file in another folder or from another session.
+- **The page says if the earlier text may be one that the user pasted.** After you resume a Claude Code session more than once, it can say this about an approved text too.
+- **Codex sends all project files as one text,** so the comparison covers the whole set. It marks the changed line, but doesn't name the file. If a session first had only the global `AGENTS.md` and later project files too, the comparison can be between those two.
 - **Approve** closes the alert. This version then opens no more, whoever uses it in that namespace. For an instruction file, there is one exception: a path that hides text opens it again. If the version turns out to hide text in a way that the page didn't show you yet, AI Studio doesn't approve it and names the new reason. Look at it, then approve.
 - **If you are not sure,** leave the alert open and ask the owner of the MCP server or repository.
 
 **Wait about half a minute after an alert opens.** The trace arrives later than the alert. Until then, the text and the link to the trace are missing.
 
-**There is no text to see if** agent tracing didn't capture the call, the captured content has expired (after 7 days by default), or it was redacted or shortened. AI Studio keeps no copy for the alerts. So look at an alert within that time. The approved version is usually older, so often you see only the new text and nothing to compare it with.
+**There is no text to see if** agent tracing didn't capture the call, the captured content has expired (after 7 days by default), or it was redacted or shortened. AI Studio keeps no copy for the alerts. So look at an alert within that time. The approved version of a tool definition is usually older, so for a tool you often see only the new text and nothing to compare it with.
+
+**There is only the new text of an instruction file, without a comparison, if:**
+
+- Claude Code reported an edit while it was running: it then sends only the changed lines
+- the request has no earlier text, for example after a compaction or in a new session
+- the captured request was redacted or shortened
+- the request in which the file changed wasn't captured, or has expired
+- the two texts differ too much: in more than 2,000 characters
+
+The page shows the text and the reason.
 
 **May be text that somebody pasted** next to a session means that AI Studio can't tell whether the agent sent the file or the user pasted something that looks like it.
 
