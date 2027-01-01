@@ -106,6 +106,8 @@ func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch, left func(em
 			left(f, fmt.Sprintf("%s is left out: Claude Code would expand the ${...} in it.", m.URL))
 		case m.URL != "":
 			out = append(out, settings{"serverUrl": m.URL})
+		case slices.ContainsFunc(m.Command, func(arg string) bool { return strings.Contains(arg, "${") }):
+			left(f, fmt.Sprintf("The command %s is left out: Claude Code would expand the ${...} in it.", strings.Join(m.Command, " ")))
 		default:
 			out = append(out, settings{"serverCommand": m.Command})
 		}
