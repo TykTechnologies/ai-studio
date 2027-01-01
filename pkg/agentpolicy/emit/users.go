@@ -3,6 +3,8 @@ package emit
 import (
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 )
@@ -37,10 +39,10 @@ func RefusalForUsers(p *agentpolicy.Policy, reason string) string {
 // quotable returns a function that reports whether a text has an address, a
 // command or a rule of p in it, or a longer word of one.
 func quotable(p *agentpolicy.Policy) func(text string) bool {
-	var parts []string
+	var entries, parts []string
 	add := func(whole string, words []string) {
 		if whole != "" {
-			parts = append(parts, whole)
+			entries = append(entries, whole)
 		}
 		for _, w := range words {
 			if len(w) >= 8 { // shorter ones are in many texts by chance
@@ -65,6 +67,26 @@ func quotable(p *agentpolicy.Policy) func(text string) bool {
 		}
 	}
 	return func(text string) bool {
-		return slices.ContainsFunc(parts, func(part string) bool { return strings.Contains(text, part) })
+		return slices.ContainsFunc(entries, func(entry string) bool { return hasWord(text, entry) }) ||
+			slices.ContainsFunc(parts, func(part string) bool { return strings.Contains(text, part) })
+	}
+}
+
+// hasWord reports whether text has word with no letter or digit next to it. A
+// command can be as short as "go", which is also a part of other words.
+func hasWord(text, word string) bool {
+	inWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for from := 0; ; {
+		i := strings.Index(text[from:], word)
+		if i < 0 {
+			return false
+		}
+		start := from + i
+		before, _ := utf8.DecodeLastRuneInString(text[:start])
+		after, _ := utf8.DecodeRuneInString(text[start+len(word):])
+		if !inWord(before) && !inWord(after) {
+			return true
+		}
+		from = start + 1
 	}
 }

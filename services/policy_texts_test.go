@@ -56,6 +56,20 @@ func TestPolicyTextForUsers(t *testing.T) {
 	assert.Greater(t, quoted, 20, "administrators see the entries")
 }
 
+// A short command is in other words by chance.
+func TestPolicyTextShortCommand(t *testing.T) {
+	policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"mcp":{"deny":[{"command":["go"]}]}}`))
+	require.NoError(t, err)
+	for message, replaced := range map[string]bool{
+		"They do not govern clients of other versions.": false, "The category": false, "Algol and go2": false,
+		"The command go is left out.": true, "go: left out": true, "govern, go": true,
+	} {
+		got := emit.ForUsers(policy, []emit.Warning{{Message: message}})
+		require.Len(t, got, 1)
+		assert.Equal(t, replaced, got[0].Message != message, message)
+	}
+}
+
 // The log names the kind of message, the field and the policy, not its text.
 func TestPolicyTextNotLogged(t *testing.T) {
 	var log bytes.Buffer

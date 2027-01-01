@@ -244,5 +244,5 @@ func TestUnservablePolicyInForce(t *testing.T) {
 		require.ErrorIs(t, err, ErrPolicyNotServable)
 	}
 	assert.Equal(t, 1, strings.Count(log.String(), "level=ERROR"), log.String())
-	assert.Contains(t, log.String(), "models.allow")
+	assert.Contains(t, log.String(), `reason="locked entries" fields=[models.allow]`)
 }

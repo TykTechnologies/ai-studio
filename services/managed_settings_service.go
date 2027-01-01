@@ -49,6 +49,8 @@ type ManagedSettingsService struct {
 // agent's settings. It is logged once per version.
 var ErrPolicyNotServable = errors.New("the policy cannot be served")
 
+var errNoSettings = errors.New("it compiles to no settings")
+
 type managedSettingsKey struct {
 	agentType, packID, version, checksum, studioURL, signInURL string
 	delivery                                                   emit.Delivery
@@ -119,12 +121,19 @@ func (s *ManagedSettingsService) forAgent(agentType string, delivery emit.Delive
 		// The reason can quote the policy, which fewer people can read than the log.
 		var fields []emit.Field
 		var unenforced *emit.UnenforcedError
-		if errors.As(err, &unenforced) {
-			fields = unenforced.Fields
+		var invalid *agentpolicy.ValidationError
+		reason := "not translated"
+		switch {
+		case errors.As(err, &unenforced):
+			reason, fields = "locked entries", unenforced.Fields
+		case errors.As(err, &invalid):
+			reason = "invalid policy"
+		case errors.Is(err, errNoSettings):
+			reason = "no settings"
 		}
 		err = fmt.Errorf("policy pack %q version %s: %w", a.PackID, a.PackVersion, ErrPolicyNotServable)
 		slog.Error("managed settings: the policy in force cannot be served, so the agent may not start. The policy's preview shows why",
-			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "fields", fields)
+			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "reason", reason, "fields", fields)
 		if len(s.failed) >= maxCompiledSettings {
 			clear(s.failed)
 		}
@@ -271,7 +280,7 @@ func compileManagedSettings(key managedSettingsKey, content string) (*ManagedSet
 		return out, res.Warnings, nil
 	}
 	// Settings without content are an error, never served.
-	return nil, nil, errors.New("it compiles to no settings")
+	return nil, nil, errNoSettings
 }
 
 // settingsChecksum hashes settings, compact JSON with sorted keys. Go
