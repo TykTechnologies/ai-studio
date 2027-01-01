@@ -17,6 +17,8 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 )
 
@@ -336,6 +338,18 @@ func (p prepared) retry() (initial, max, elapsed time.Duration) {
 	return time.Second, 30 * time.Second, p.Retry.MaxElapsed
 }
 
+// grpcReconnectWait is the longest wait between two attempts to connect to a
+// collector that is down. gRPC's own is 2 minutes, and until the next attempt
+// every export fails with the old error, also when the collector is back.
+var grpcReconnectWait = 5 * time.Second // a variable for the tests
+
+func grpcReconnect() grpc.DialOption {
+	b := backoff.DefaultConfig
+	b.MaxDelay = grpcReconnectWait
+	// gRPC's default for MinConnectTimeout, which is 0 when not set here.
+	return grpc.WithConnectParams(grpc.ConnectParams{Backoff: b, MinConnectTimeout: 20 * time.Second})
+}
+
 // NewSpanExporter builds an OTLP span exporter for c.
 func NewSpanExporter(ctx context.Context, c ExporterConfig) (sdktrace.SpanExporter, error) {
 	p, err := prepare(c)
@@ -348,6 +362,7 @@ func NewSpanExporter(ctx context.Context, c ExporterConfig) (sdktrace.SpanExport
 			p.grpcEndpointTrace(),
 			otlptracegrpc.WithHeaders(p.headers),
 			otlptracegrpc.WithTimeout(p.Timeout),
+			otlptracegrpc.WithDialOption(grpcReconnect()),
 			otlptracegrpc.WithRetry(otlptracegrpc.RetryConfig{
 				Enabled: true, InitialInterval: initial, MaxInterval: maxInterval, MaxElapsedTime: elapsed,
 			}),
@@ -402,6 +417,7 @@ func NewMetricExporter(ctx context.Context, c ExporterConfig) (sdkmetric.Exporte
 			p.grpcEndpointMetric(),
 			otlpmetricgrpc.WithHeaders(p.headers),
 			otlpmetricgrpc.WithTimeout(p.Timeout),
+			otlpmetricgrpc.WithDialOption(grpcReconnect()),
 			otlpmetricgrpc.WithRetry(otlpmetricgrpc.RetryConfig{
 				Enabled: true, InitialInterval: initial, MaxInterval: maxInterval, MaxElapsedTime: elapsed,
 			}),
@@ -446,9 +462,9 @@ func NewMetricExporter(ctx context.Context, c ExporterConfig) (sdkmetric.Exporte
 // SpanExporter builds the span exporter for a resolved trace config. With no
 // legacy endpoint the SDK reads everything from the OTEL_EXPORTER_OTLP_*
 // environment. With TRACING_ENDPOINT the exporter is gRPC and only the
-// endpoint and its transport security are passed, so it dials exactly as
-// before the OTEL_* support (other OTEL_EXPORTER_OTLP_* settings, such as
-// headers, still apply).
+// endpoint and its transport security are passed, so it dials the same address
+// as before the OTEL_* support (other OTEL_EXPORTER_OTLP_* settings, such as
+// headers, still apply). All gRPC exporters have grpcReconnect.
 func (s SignalConfig) SpanExporter(ctx context.Context) (sdktrace.SpanExporter, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("trace export is not enabled")
@@ -458,7 +474,7 @@ func (s SignalConfig) SpanExporter(ctx context.Context) (sdktrace.SpanExporter, 
 		if err != nil {
 			return nil, err
 		}
-		opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
+		opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint), otlptracegrpc.WithDialOption(grpcReconnect())}
 		if insecure {
 			opts = append(opts, otlptracegrpc.WithInsecure())
 		}
@@ -467,7 +483,7 @@ func (s SignalConfig) SpanExporter(ctx context.Context) (sdktrace.SpanExporter, 
 	if s.Protocol == ProtocolHTTPProtobuf {
 		return otlptracehttp.New(ctx)
 	}
-	return otlptracegrpc.New(ctx)
+	return otlptracegrpc.New(ctx, otlptracegrpc.WithDialOption(grpcReconnect()))
 }
 
 // MetricExporter builds the metric exporter for a resolved metrics config;
@@ -479,5 +495,5 @@ func (s SignalConfig) MetricExporter(ctx context.Context) (sdkmetric.Exporter, e
 	if s.Protocol == ProtocolHTTPProtobuf {
 		return otlpmetrichttp.New(ctx)
 	}
-	return otlpmetricgrpc.New(ctx)
+	return otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithDialOption(grpcReconnect()))
 }

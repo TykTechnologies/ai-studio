@@ -13,9 +13,10 @@ const purgeChunk = 500
 // PurgeAgentTraceSession deletes one session of one App and everything
 // captured for it (spec §9.4 right to erasure): spans, links, payloads
 // (content and previews), staged capture events of its spans, correlation
-// keys, agents, the filter join rows, traces, its place in integrity alerts
-// and the session row, and it blanks the bodies of the proxy logs of its
-// calls. The alerts themselves stay. It returns the number of rows deleted.
+// keys, agents, the filter join rows, traces, its place in integrity alerts,
+// the working copy reported for it and the session row, and it blanks the
+// bodies of the proxy logs of its calls. The alerts themselves stay. It returns
+// the number of rows deleted.
 //
 // The deletes run one after another, children first and the session row
 // last, so a purge that fails part-way leaves the session visible and can
@@ -49,6 +50,11 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 		if err := del(db.Where("app_id = ? AND "+column+" IN ?", appID, names), &IntegrityAlertSession{}); err != nil {
 			return total, err
 		}
+	}
+	reports, err := deleteSessionVCSReports(db, appID, names, spanIDs)
+	total += reports
+	if err != nil {
+		return total, err
 	}
 	for start := 0; start < len(spanIDs); start += purgeChunk {
 		ids := spanIDs[start:min(start+purgeChunk, len(spanIDs))]
