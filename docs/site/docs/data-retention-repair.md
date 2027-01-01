@@ -52,6 +52,8 @@ SELECT s.records, s.purged, COUNT(r.id) AS left_now,
        COUNT(r.id) FILTER (WHERE r.created_at > s.sealed_at) AS newer,
        (SELECT COALESCE(SUM(u.requests), 0) FROM usage_daily u WHERE u.day = s.day) - s.records AS late,
        (SELECT COUNT(*) FROM usage_daily_state l WHERE l.day > s.day) AS later_days,
+       (SELECT COUNT(DISTINCT u.day) FROM usage_daily u WHERE u.day < s.day
+          AND NOT EXISTS (SELECT 1 FROM usage_daily_state p WHERE p.day >= u.day AND p.day < s.day)) AS late_only_days,
        s.sealed_at
 FROM usage_daily_state s
 LEFT JOIN llm_chat_records r ON r.time_stamp >= CAST(:'day' || ' 00:00:00+00' AS timestamptz)
@@ -66,6 +68,8 @@ SELECT s.records, s.purged, COUNT(r.id) AS left_now,
        COUNT(r.id) FILTER (WHERE julianday(r.created_at) > julianday(s.sealed_at)) AS newer,
        (SELECT COALESCE(SUM(u.requests), 0) FROM usage_daily u WHERE u.day = s.day) - s.records AS late,
        (SELECT COUNT(*) FROM usage_daily_state l WHERE l.day > s.day) AS later_days,
+       (SELECT COUNT(DISTINCT u.day) FROM usage_daily u WHERE u.day < s.day
+          AND NOT EXISTS (SELECT 1 FROM usage_daily_state p WHERE p.day >= u.day AND p.day < s.day)) AS late_only_days,
        s.sealed_at
 FROM usage_daily_state s
 LEFT JOIN llm_chat_records r ON date(r.time_stamp) = :day
@@ -79,6 +83,7 @@ GROUP BY s.day, s.records, s.purged, s.sealed_at;
 - `newer`: records that were stored after the day was added up. If IDs were reused, they are not in the total. If a server's clock was ahead, they are.
 - `late`: records that AI Studio added to the total later.
 - `later_days`: how many later days are already added up.
+- `late_only_days`: how many days right before this one have a total made only of records that arrived late. It matters for B if `later_days` is 0.
 
 ### Groups
 
@@ -190,7 +195,7 @@ First: **was `llm_chat_records` ever restored, rebuilt or copied back without th
 | Release | Use it only if all of this is true | The day's total |
 |---|---|---|
 | [A](#release-a-records-were-removed) | The message ends with `something else removed records of the day`. `newer` = 0 and `late` = 0. Every group listed says `less left`. What removed the records has stopped | Is right, and stays |
-| [B](#release-b-the-total-is-too-low) | The message ends with `the day was sealed with a total that is too low`. `purged` = 0, `newer` = 0 and `late` = 0. Every group listed says `more left`. Nothing else deletes from the table | Is made right |
+| [B](#release-b-the-total-is-too-low) | The message ends with `the day was sealed with a total that is too low`. `purged` = 0, `newer` = 0 and `late` = 0. Every group listed says `more left`. `later_days` is above 0, or `late_only_days` = 0: otherwise [wait first](#when-b-has-to-wait). Nothing else deletes from the table | Is made right |
 | [C](#release-c-the-day-can-t-be-repaired) | A and B are ruled out, and you accept that the total stays as it is | Stays, right or wrong |
 
 For A and B, all runs that name the day must also end with the same message. Only the numbers may differ. If the messages differ, two things went wrong.
@@ -313,8 +318,6 @@ On PostgreSQL, it must say `UPDATE 1`. On SQLite, it prints nothing: read the [n
 
 ### Release B: the total is too low
 
-> **TO DO before 2.4.0 (TAS-108): don't use release B yet.** If no later day has been added up, it can make reports lose the usage of an earlier day. It is being corrected.
-
 Removes the day's total, so that AI Studio adds up the day again from its records, and then deletes them.
 
 **What can go wrong:** if something also removed a record with the same App, user, model and so on as the one missing from the total, the new total lacks the removed one.
@@ -325,6 +328,21 @@ If `later_days` is above 0, know this before you run it:
 - **Reports show too little for the day, or nothing, until AI Studio has added up all of it.** A large day can take several passes, which are ten minutes apart.
 - **Check that the deletion works at the moment:** `SELECT state FROM retention_status` says `idle` or `running`, and no recent row of `retention_runs` with the `method` `late` has failed. Otherwise reports lack the day until that is solved.
 - **Never restore `llm_chat_records` on its own after this.** AI Studio would count the day's records a second time, without an error.
+- **With more than 10,000 repositories on the day,** others than before can be listed under "other repositories". The day's total is right.
+
+#### When B has to wait
+
+If `later_days` is 0 and `late_only_days` is above 0, B changes nothing and `released` is 0. Wait until a later day has been added up.
+
+The reason is an earlier day that had no records at first, for example a Sunday, and got some later. AI Studio added them to a total and deleted them. Reports read totals only up to the last day that was added up. If B took that day away now, reports would look for the Sunday in the chat records, and its usage would be missing.
+
+1. **Keep the period as it is.** Without a period, no later day is added up. AI Studio deletes nothing more of the day you want to repair while you wait.
+2. Read the [numbers](#numbers) again every day. AI Studio adds up the next day that has records once it has expired, so this usually takes a day.
+3. When `later_days` is above 0, check all conditions again, make a new [backup](#_3-make-a-backup), and run B.
+
+**If another record of the day arrives late while you wait,** `late` is above 0 and B is ruled out for good. You can't prevent that. [Contact support](#contact-support), or use [C](#release-c-the-day-can-t-be-repaired) if you accept that reports lack the missing requests.
+
+#### Run B
 
 ::: code-group
 ```sql [PostgreSQL]
@@ -351,6 +369,9 @@ released AS (
     AND (SELECT COUNT(*) FROM d) = :left AND :left > s.records AND s.purged = 0
     AND NOT EXISTS (SELECT 1 FROM d WHERE d.created_at > s.sealed_at)
     AND (SELECT COALESCE(SUM(requests), 0) FROM usage_daily u WHERE u.day = s.day) = s.records
+    AND (EXISTS (SELECT 1 FROM usage_daily_state l WHERE l.day > s.day)
+      OR NOT EXISTS (SELECT 1 FROM usage_daily u WHERE u.day < s.day
+        AND NOT EXISTS (SELECT 1 FROM usage_daily_state p WHERE p.day >= u.day AND p.day < s.day)))
     AND NOT EXISTS (SELECT 1 FROM both_sides
       GROUP BY app_id, llm_id, user_id, team_id, project_id, budget_code, vendor, name, currency, interaction_type,
                request_kind, service_tier, agent_id, identity_user_id, agent_type_id, agent_type_source
@@ -383,6 +404,9 @@ SELECT s.day FROM usage_daily_state s
     AND (SELECT COUNT(*) FROM d) = :left AND :left > s.records AND s.purged = 0
     AND NOT EXISTS (SELECT 1 FROM d WHERE julianday(d.created_at) > julianday(s.sealed_at))
     AND (SELECT COALESCE(SUM(requests), 0) FROM usage_daily u WHERE u.day = s.day) = s.records
+    AND (EXISTS (SELECT 1 FROM usage_daily_state l WHERE l.day > s.day)
+      OR NOT EXISTS (SELECT 1 FROM usage_daily u WHERE u.day < s.day
+        AND NOT EXISTS (SELECT 1 FROM usage_daily_state p WHERE p.day >= u.day AND p.day < s.day)))
     AND NOT EXISTS (SELECT 1 FROM both_sides
       GROUP BY app_id, llm_id, user_id, team_id, project_id, budget_code, vendor, name, currency, interaction_type,
                request_kind, service_tier, agent_id, identity_user_id, agent_type_id, agent_type_source

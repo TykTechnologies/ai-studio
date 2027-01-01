@@ -227,7 +227,7 @@ The records of the day don't match the total that AI Studio made of them. The me
 
 Don't delete the remaining records yourself. [Repair a day of chat records](./data-retention-repair.md) explains what each message means, how to check it, and how to release the day.
 
-**If the message ends with `the day was sealed with a total that is too low`, act the same day.** Once another record of that day arrives late, the total can't be repaired any more.
+**If the message ends with `the day was sealed with a total that is too low`, act the same day.** Once another record of that day arrives late, the total can't be repaired any more. In one case you still [have to wait](./data-retention-repair.md#when-b-has-to-wait) before you can repair it.
 
 If the message says `was not sealed … The next pass tries again`, there is nothing to do. Records changed while the day was being added up.
 
