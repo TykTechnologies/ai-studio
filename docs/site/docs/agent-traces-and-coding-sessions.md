@@ -14,6 +14,7 @@ AI Studio shows the work of coding agents on two pages of the **Agents** menu. *
 | What did the prompt and the answer say? | Agent traces, if [content capture](./agent-tracing.md#content-capture) was on for the call |
 | What did an agent do that sends no session ID? | Agent traces |
 | Which policy, version rules and spend cap applied? | [Both](#the-rules-a-session-ran-under) |
+| Did the agent get a changed tool, or an instruction file that hides text? | [Integrity alerts](./coding-agent-integrity-alerts.md), linked with [Agent traces](#integrity-alerts-in-a-trace) |
 | What did the tool rules decide, and where in the session? | Agent traces ([Tool decisions](#tool-decisions-in-a-trace)) |
 
 ## How they differ
@@ -203,6 +204,25 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 | **GitHub Copilot and Goose** | By default, only Coding sessions reads their own session IDs (`X-Client-Session-Id` and `Agent-Session-Id`) |
 | **Claude Code turns** | Nearly the same as **Turns** under [Context cost](./coding-agent-context-cost.md#look-at-a-session), with [a few exceptions](./agent-tracing.md#turns-of-claude-code). In the list of calls, compaction and side requests have no turn |
 
+## Integrity alerts in a trace
+
+An [integrity alert](./coding-agent-integrity-alerts.md) is about a tool definition or an instruction file that an agent got. It and the trace link to each other. You need `agent-integrity` read and `traces` read, and agent tracing has to be on.
+
+- **From the alert to the trace:** on the alert's page, **Open trace** next to a session opens the model call with which the session got the version.
+- **From the trace to the alert:** the details of that model call show **Tool or instruction file with an alert**, with a link to each alert. At most the latest 100 are listed.
+
+**An alert records one call of a session.** Other calls can have had the same version. So a step without the note doesn't mean that the agent didn't have it.
+
+If an alert's session has no trace to open, the page says why:
+
+| Shown | Meaning | API |
+|---|---|---|
+| **Not traced** | Agent tracing did not record the call | `not_traced` |
+| **No longer kept** | The call is older than traces are kept | `expired` |
+| **Not found** | No trace was found. A recent call can take a minute to appear. Otherwise it may have been left out by [sampling](./agent-tracing.md#retention-sampling-and-purge) | `unavailable` |
+
+You will seldom see **No longer kept**, because an alert's sessions are [deleted after the same time](./coding-agent-integrity-alerts.md#what-is-stored) as traces. They are also deleted when their trace is erased. The alert itself stays.
+
 ## Privacy
 
 **Pseudonyms in traces don't hide people from everyone who can read traces.** Without `trace-content` read, a trace shows end users, the users that agents acted for and external session IDs as pseudonyms. These are the known ways to find out who is behind one:
@@ -213,9 +233,10 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 | `traces` and `proxy-logs` read | A proxy log has the ID of its trace step. It names the user, or the user the agent acted for |
 | `traces` and `tool-decisions` read | A tool decision belongs to a user, and its IDs lead to a place in the trace: for Claude Code usually the exact step, for Codex the turn |
 | `traces` and `compliance` read | The [compliance event](./coding-agent-tool-rules.md#compliance-events) of a tool rule can have the session ID next to the user's ID. Only sessions with such an event are affected: a call was denied, would have been denied, or couldn't be fully checked. The event shows the user's ID only; the name needs `users` read |
+| `traces` and `agent-integrity` read | An integrity alert names the user of each of its sessions and links to the step in the trace. Only sessions with an alert are affected. Without `users` read, it shows the user's ID only |
 | `traces` read alone | Someone who already knows a person's ID, email address or session ID can filter by it, and so find that person's sessions and pseudonym |
 
-The built-in roles Viewer, Editor and Auditor have `traces`, `analytics`, `compliance` and `users` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs`, `tool-decisions` and `compliance` read closes the first four of these ways, but not the last. **There can be others:** anything that shows a user next to a call's request ID or session ID can connect the two. So don't rely on a role to keep people in traces anonymous.
+The built-in roles Viewer, Editor and Auditor have `traces`, `analytics`, `compliance`, `agent-integrity` and `users` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs`, `tool-decisions`, `compliance` and `agent-integrity` read closes the first five of these ways, but not the last. **There can be others:** anything that shows a user next to a call's request ID or session ID can connect the two. So don't rely on a role to keep people in traces anonymous.
 
 **Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, proxy logs (without their bodies), the context ledger, tool decisions and compliance events. [Integrity alerts](./coding-agent-integrity-alerts.md#what-is-stored) stay too, but what you erase is removed from their list of sessions.
 
@@ -223,7 +244,7 @@ Usage records and proxy logs also keep the call's IDs next to the user: step, re
 
 ## API
 
-All of these need both `analytics` read and `traces` read, with two exceptions. A coding session and its calls need only `analytics` read; without `traces` read, the calls leave out the trace fields. Tool decisions need `traces` read and `tool-decisions` read.
+All of these need both `analytics` read and `traces` read, with three exceptions. A coding session and its calls need only `analytics` read; without `traces` read, the calls leave out the trace fields. Tool decisions need `traces` read and `tool-decisions` read. Integrity alerts need `traces` read and `agent-integrity` read.
 
 | Request | Returns |
 |---|---|
@@ -234,5 +255,6 @@ All of these need both `analytics` read and `traces` read, with two exceptions. 
 | `GET /api/v1/agent-tracing/spans/{span_id}/coding-calls?app_id=` | The usage records of a model call in a trace |
 | `GET /api/v1/agent-tracing/spans/{span_id}/context-cost?app_id=` | The [context cost](#context-cost-of-a-tool-step) of a tool step, or `missing_reason`. If the server is busy, it answers `503` with `Retry-After` |
 | `GET /api/v1/agent-tracing/sessions/{id}/tool-decisions` | The [tool decisions](#tool-decisions-in-a-trace) of a trace, each with `match`, and `has_more` if there are more than 500. Without any, `missing_reason` [says why](#when-a-trace-shows-no-decisions). The answer leaves out the user and the IDs that the agent sent |
+| `GET /api/v1/agent-tracing/spans/{span_id}/integrity-alerts?app_id=` | The [integrity alerts](#integrity-alerts-in-a-trace) that recorded a model call: at most the latest 100 in `data`, and how many there are in `total_count` |
 
 To match other systems with a trace, use the [request ID and trace ID](./proxy.md#request-ids).

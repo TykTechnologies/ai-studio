@@ -147,11 +147,13 @@ AI Studio also stores the namespace for both, and the agent type for a tool defi
 | Alerts, versions and sessions | `agent-integrity` read |
 | Approve, stop watching, close | `agent-integrity` write |
 | Names of users | `users` read |
-| Links to the coding session, and to the trace | `analytics` read, and `traces` read |
+| Links to the coding session, and [to the trace](./agent-traces-and-coding-sessions.md#integrity-alerts-in-a-trace) | `analytics` read, and `traces` read. Agent tracing has to be on for the trace |
 | The text | `traces` read and `trace-content` read. Each read is in the [audit trail](./audit-trail.md) |
 | Change the setting | Full administrator |
 
 Approving, watching, closing and the setting are in the audit trail, too. No page here says for whom an agent made a call.
+
+**With `traces` read as well, these pages can show who is behind a pseudonym in a trace.** See [Privacy](./agent-traces-and-coding-sessions.md#privacy).
 
 ## API
 
@@ -160,7 +162,7 @@ All paths are below `/api/v1`. In the Community Edition, they answer 402.
 | Route | What it does |
 |---|---|
 | `GET /integrity-alerts` | Lists alerts. Filters: `status`, `kind`, `agent_type`, `namespace`, `server`, `name`, `include_unwatched` |
-| `GET /integrity-alerts/{id}`, `…/{id}/sessions`, `…/{id}/content` | One alert, its sessions, its text |
+| `GET /integrity-alerts/{id}`, `…/{id}/sessions`, `…/{id}/content` | One alert, its sessions, its text. With `traces` read, and while agent tracing is on, a session has `agent_session_id` and `agent_span_id` for its step in the trace, or `trace_missing_reason` |
 | `POST /integrity-alerts/{id}/approve` | Approves the version of an alert. See below |
 | `GET /tool-definitions`, `GET /instruction-files` | Lists all versions |
 | `POST /tool-definitions/{id}/approve`, `POST /instruction-files/{id}/approve` | Approves a version, also before it has an alert |
