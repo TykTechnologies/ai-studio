@@ -27,10 +27,10 @@ A coding agent does what its instructions say. Some of them come from others: an
 
 ## Start with your tools
 
-A change can only be noticed if there is an approved version to compare with.
+A changed tool can only be noticed if there is an approved version to compare with.
 
 1. Switch on the context ledger, push the configuration to your Microgateways, and let your developers work for a few days.
-2. Open **Agents > Integrity alerts** and look at the open alerts first: these texts hide something.
+2. Open **Agents > Integrity alerts** and look at the open alerts first, above all at those about hidden text. The others are instruction files that [changed during a session](#changes-during-a-session).
 3. On the tab **Tool definitions**, filter by **MCP server** and approve the versions you know.
 
 From then on, another version of an approved tool opens an alert.
@@ -128,9 +128,11 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 
 | Data | Leaves the Microgateway | Kept |
 |---|---|---|
-| Tool definition | Names of the server and the tool, and a keyed hash of the definition | Approved versions: always. Others: until 90 days after they were last seen, with their alerts |
-| Instruction file | The name without its folder, and keyed hashes of the content and of the path | As above |
+| Tool definition | Names of the server and the tool, a keyed hash of the definition, and what was found in it, such as hidden characters | Approved versions: always. Others: until 90 days after they were last seen, with their alerts |
+| Instruction file | The name without its folder, keyed hashes of the content and of the path, what was found in it, and whether it may be pasted text | As above |
 | Sessions of an alert | Session ID, App, user, agent type, time, and for whom the call was made if that is known | As long as the metadata of agent tracing (`AGENT_TRACING_METADATA_RETENTION_DAYS`, 30 days by default), with tracing on or off |
+
+AI Studio also stores the namespace for both, and the agent type for a tool definition.
 
 **The texts are neither sent nor stored for this.** Without the ledger's key, nobody can check a guess against a hash.
 

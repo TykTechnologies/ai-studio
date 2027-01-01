@@ -25,7 +25,7 @@ It runs on the [context ledger](ContextLedger.md): what the ledger doesn't recor
 | Retention | `models/integrity_retention.go`, started by `services/ledger` |
 | Text of a version, events, notifications | `services/agentintegrity` |
 | Outbox | `services/governanceoutbox`, `pkg/agentgovernance` |
-| API and pages | `api/integrity_handlers.go`, `pages/IntegrityAlerts.js`, `IntegrityAlertDetail.js` |
+| API and pages | `api/integrity_handlers.go`, `ui/admin-frontend/src/admin/pages/IntegrityAlerts.js`, `IntegrityAlertDetail.js` and `components/integrity/` there |
 | Audit diffs, webhook texts | `enterprise/features/audit`, `enterprise/features/webhooks` |
 
 ## What a version is
