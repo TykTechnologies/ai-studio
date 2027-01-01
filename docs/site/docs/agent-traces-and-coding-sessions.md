@@ -134,7 +134,9 @@ A trace can show where your [tool rules](./coding-agent-tool-rules.md) denied a 
 
 **Writing tool rules is not enough to see decisions here.** The `tyk-ai` hook makes them, so they appear only once it runs on the developer's machine. Without it, a trace shows none.
 
-**Tool rule decisions**, above the transcript and the timeline, counts them, and **Show** lists them. At most the latest 500 are listed. All others, such as calls that were allowed or that no rule matched, are only in the [decision log](./coding-agent-tool-rules.md#the-decision-log).
+**For the complete list, use [Agents > Tool decisions](./coding-agent-tool-rules.md#the-decision-log).** It has every decision that AI Studio received, for [as long as decisions are kept](./coding-agent-tool-rules.md#how-long-decisions-are-kept). A trace shows only those that can be matched with it. That it shows none doesn't mean that nothing was decided.
+
+**Tool rule decisions**, above the transcript and the timeline, counts them, and **Show** lists them. At most the latest 500 are listed. Calls that were allowed or that no rule matched are not among them.
 
 AI Studio places each decision as exactly as the IDs from the agent allow. The transcript and the timeline show it there, and the details of a step show its decisions:
 
@@ -148,15 +150,31 @@ AI Studio never guesses by time. What to expect:
 
 | Agent | Placed at |
 |---|---|
-| **Claude Code** | The step or the turn. Decisions around a compaction that the user starts with `/compact` are placed at the session |
+| **Claude Code** | The step or the turn. The turn needs Claude Code's [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers). AI Studio's managed settings switch them on, unless a policy leaves them out. Without them, it is the step or the session. Decisions around a compaction that the user starts with `/compact` are placed at the session |
 | **Codex**, also its sub-agents | The turn. Codex gives its tool calls other IDs in its hooks than in its model traffic |
 | **Grok Build** | Nothing, because its model traffic doesn't go through the gateway and so has no trace |
 
-- **The IDs come from the agent and are no proof.** AI Studio compares them only within the same App, user, session and agent type. A match only decides where a decision is shown. It changes no outcome, count or alert.
-- **A session without a known user shows no decisions,** because a decision always belongs to a user. A session that [sampling](./agent-tracing.md#retention-sampling-and-purge) left out has no steps to place them at.
+- **The IDs come from the agent and are no proof.** AI Studio compares them only within the same App, user, session and agent type. The user must also own the App. A match only decides where a decision is shown. It changes no outcome, count or alert.
+- **A trace that [sampling](./agent-tracing.md#retention-sampling-and-purge) left out** has no steps or turns to place decisions at.
 - **A decision can arrive late,** because developers' machines send them in the background. Reload the page to see new ones.
 - **A decision never contains the command, the path or the arguments.** What the trace shows of them comes from [content capture](./agent-tracing.md#content-capture).
 - **On a shared account, a decision can have the wrong user.** Decisions made while nobody is signed in belong to whoever signs in next for that agent on that account of the machine.
+
+### When a trace shows no decisions
+
+Decisions can be matched if the developer [signed in from the coding tool](./coding-agent-sign-in.md) and the agent's model calls use that sign-in. They can't be matched in these cases:
+
+| Case | API |
+|---|---|
+| **The model calls use an App key** instead of the sign-in, for example one that several people share | `no_user` |
+| **An auth plugin names the person** the calls were made for. That person is not known as an AI Studio user | `no_user` |
+| **An agent with its own identity** makes the calls for a user. They belong to the agent's App, not to the one of the developer's sign-in | `not_found` |
+| **The developer's App changed** before the decision was sent. The decision then belongs to the new App | `not_found` |
+| **The trace has no coding session** | `no_coding_session` |
+
+`not_found` is also the answer if the hook doesn't run, or if no call was denied or asked about. If the agent uses the vendor directly, there are decisions but no trace.
+
+The page gives the reason and links to **Tool decisions**. For a trace without a coding session, it shows nothing.
 
 ## Why the two can show different things
 
@@ -203,6 +221,6 @@ All of these need both `analytics` read and `traces` read, with two exceptions. 
 | `GET /api/v1/agent-tracing/sessions/{id}/coding-sessions` | The coding sessions of a trace |
 | `GET /api/v1/agent-tracing/spans/{span_id}/coding-calls?app_id=` | The usage records of a model call in a trace |
 | `GET /api/v1/agent-tracing/spans/{span_id}/context-cost?app_id=` | The [context cost](#context-cost-of-a-tool-step) of a tool step, or `missing_reason`. If the server is busy, it answers `503` with `Retry-After` |
-| `GET /api/v1/agent-tracing/sessions/{id}/tool-decisions` | The [tool decisions](#tool-decisions-in-a-trace) of a trace, each with `match`, and `has_more` if there are more than 500. The answer leaves out the user and the IDs that the agent sent |
+| `GET /api/v1/agent-tracing/sessions/{id}/tool-decisions` | The [tool decisions](#tool-decisions-in-a-trace) of a trace, each with `match`, and `has_more` if there are more than 500. Without any, `missing_reason` [says why](#when-a-trace-shows-no-decisions). The answer leaves out the user and the IDs that the agent sent |
 
 To match other systems with a trace, use the [request ID and trace ID](./proxy.md#request-ids).
