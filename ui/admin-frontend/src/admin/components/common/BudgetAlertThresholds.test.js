@@ -232,12 +232,15 @@ describe("switching to a cheaper model", () => {
     expect(apiClient.patch).toHaveBeenCalledWith("/apps/3/budget-settings", { mode: "log_only" });
   });
 
-  it("is there for a budget without a mode, and names Microgateways that refuse instead", async () => {
+  it("is there for a budget without a mode, and names Microgateways that do not switch", async () => {
     apiClient.get.mockResolvedValue(
       of(small, { mode: undefined, mode_available: false, some_edges_without_budget_downgrade: true, edges_without_budget_downgrade: [{ edge_id: "eu-1" }] }),
     );
     render(<Host />);
     expect(await select()).toHaveValue("downgrade");
-    expect(screen.getByTestId("budget-alert-thresholds-mode-no-downgrade-edges")).toHaveTextContent("eu-1");
+    const warning = screen.getByTestId("budget-alert-thresholds-mode-no-downgrade-edges");
+    expect(warning).toHaveTextContent("cannot switch models: eu-1.");
+    expect(warning).toHaveTextContent("Community Edition build enforces no budgets or caps: requests go on with the model they ask for, also past the hard limit");
+    expect(warning).toHaveTextContent("older Enterprise build refuses requests for the budgets it knows");
   });
 });
