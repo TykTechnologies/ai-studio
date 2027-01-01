@@ -585,10 +585,11 @@ A bad exporters file turns export off, not tracing.
 
 #### If the collector is down
 
-AI Studio repeats a failed export of traces for up to `retry.max_elapsed`, one minute by default. `0` also means one minute, so retries can't be turned off. Calls and later exports go on.
+AI Studio repeats a failed export of traces for up to `retry.max_elapsed`, one minute by default. `0` also means one minute, so retries can't be turned off. Model calls go on as usual.
 
-- **A short outage usually loses nothing.** In our tests, one of 22 seconds lost nothing with the default settings. Don't count on the full minute: the waits between attempts grow to up to 30 seconds, so the last attempt can come well before it is over.
+- **A short outage usually loses nothing.** In our tests with the default settings, an outage of about 30 seconds lost nothing, one of 45 seconds usually nothing, and one of 55 seconds lost spans. Don't count on the full minute: the waits between attempts grow to up to 30 seconds, so the last attempt can come well before it is over.
 - **After a longer outage, the spans of that export are missing in your backend.** AI Studio logs the failure, counts it in `tyk_tracing_export_failures_total` and doesn't send them again. The traces stay in AI Studio.
+- **With OTLP/gRPC, exports can go on failing after the collector is back.** In our tests, this took up to about 2 minutes after an outage of a few minutes. Spans of exports that fail for good in that time are missing in your backend too, and stay in AI Studio.
 - **New spans wait in a queue meanwhile,** 2,048 for each exporter by default. What doesn't fit is dropped, and **that is not logged**. By our calculation, the default is enough for about 29 new spans a second (2,048 spans over the 70 seconds that one export can take). If you have more, raise `batch.max_queue_size`.
 - **One export can take `retry.max_elapsed` plus `timeout`,** 70 seconds by default. A collector that accepts the connection but never answers can hold an export for that long.
 - **When AI Studio stops,** it waits at most 10 seconds in total for its trace exporters. Spans that are still waiting then are lost.

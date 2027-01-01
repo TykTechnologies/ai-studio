@@ -147,7 +147,8 @@ AI Studio also stores the namespace for both, and the agent type for a tool defi
 | Alerts, versions and sessions | `agent-integrity` read |
 | Approve, stop watching, close | `agent-integrity` write |
 | Names of users | `users` read |
-| Links to the coding session, and [to the trace](./agent-traces-and-coding-sessions.md#integrity-alerts-in-a-trace) | `analytics` read, and `traces` read. Agent tracing has to be on for the trace |
+| Link to the coding session | `analytics` read |
+| Link [to the trace](./agent-traces-and-coding-sessions.md#integrity-alerts-in-a-trace) | `traces` read. Agent tracing has to be on |
 | The text | `traces` read and `trace-content` read. Each read is in the [audit trail](./audit-trail.md) |
 | Change the setting | Full administrator |
 

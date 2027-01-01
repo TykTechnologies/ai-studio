@@ -25,7 +25,7 @@ Everything here is computed from the [context ledger](ContextLedger.md), without
 - **Cache reads go to the start of the prompt,** in the vendor's order: tools, system prompt, messages. Writes follow, the rest is uncached.
 - **Carried** is what content came to in the calls after the one that first sent it.
 - **A tool result** is known by its place in its thread (the hash of all messages up to it), not by its content. The same content from two tool calls is two results. After a compaction, a result that was kept is a new one.
-- **The step of an agent trace** shows the same rows for its tool call (`ledger.ReadToolCall`): see [AgentTracing.md](AgentTracing.md#read-export-ui).
+- **The step of an agent trace** shows the same rows for its tool call, without `screening_hits` (`ledger.ReadToolCall`): see [AgentTracing.md](AgentTracing.md#read-export-ui).
 - **Turns** have the harness's ID. If it sends none, one starts with each call of the main thread that brings a new prompt (`studio-<call id>`).
 - **Sub-agent sessions** have their own figures and are never included in those of the session that started them.
 
