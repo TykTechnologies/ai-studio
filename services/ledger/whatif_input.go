@@ -20,8 +20,9 @@ import (
 // an audit record, and not kept: a result has the ids of calls and nothing else.
 //
 // What a call depended on beside its input is not recorded: the system, the working
-// and the home folder, and where links lead. A path counts as written, and a call
-// for which one of the others makes a difference is not evaluable.
+// and the home folder, and where links lead. A path counts as written, which the
+// result says, and a call for which one of the others makes a difference is not
+// evaluable.
 
 // ToolInputs reads captured inputs of tool calls (agenttracing.ToolInputReader).
 type ToolInputs func(ctx context.Context, appID uint, spanIDs [][]byte, each func(spanID []byte, in agenttracing.ToolInput)) error
@@ -69,9 +70,18 @@ func hookOf(agentType string) string {
 // about says whether the rule, one that reads inputs, can be about a tool, and why
 // it cannot be decided in any case.
 func (t *toolRule) about(agentType, tool string) (about bool, unclear models.WhatIfReason) {
-	agent := hookOf(agentType)
-	if agent != "" {
-		return toolcall.About(agent, tool, t.kind), ""
+	if agent := hookOf(agentType); agent != "" {
+		own := ownName(tool)
+		switch {
+		case toolcall.RunsTools(agent, own):
+			return true, models.WhatIfCallsInside
+		case toolcall.About(agent, own, t.kind):
+			return true, ""
+		case agent == toolcall.Codex && t.kind == permission.Shell:
+			c, _ := contextledger.Rule(contextledger.PartInput, contextledger.Block{Kind: contextledger.KindToolResult}, tool)
+			return c == contextledger.CategoryShell, models.WhatIfNoHook
+		}
+		return false, ""
 	}
 	if contextledger.MCPServer(tool) != "" {
 		return false, ""
@@ -90,7 +100,7 @@ func (t *toolRule) judgeInput(agentType, tool string, in agenttracing.ToolInput)
 	case in.Redacted:
 		return unclear(models.WhatIfInputRedacted)
 	}
-	asked, ok := toolcall.Asked(hookOf(agentType), tool, in.Content)
+	asked, ok := toolcall.Asked(hookOf(agentType), ownName(tool), in.Content)
 	if !ok {
 		return unclear(models.WhatIfHookUndecided)
 	}
@@ -160,6 +170,14 @@ type askedTool struct {
 type span struct {
 	id    []byte
 	start time.Time
+	tool  string
+}
+
+// of reports whether s can be the span of tool. A client can send an id again, in
+// another session or for another tool.
+func (s span) of(tool *askedTool) bool {
+	at := tool.call.CalledAt
+	return !s.start.Before(at) && !s.start.After(at.Add(inputSlack)) && ownName(s.tool) == ownName(tool.name)
 }
 
 type inputKey struct {
@@ -223,7 +241,7 @@ func (t *askedTool) needsInput() bool {
 
 func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]*askedTool) error {
 	var rows []models.AgentTraceSpan
-	if err := c.db.Select("span_id", "start_time", "tool_call_ids").
+	if err := c.db.Select("span_id", "start_time", "tool_name", "tool_call_ids").
 		Where("app_id = ? AND kind = ? AND start_time >= ? AND start_time <= ?", app, clientTool, from, to).
 		Order("start_time, span_id").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
 		return err
@@ -238,7 +256,7 @@ func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]
 				ref := k.ToolRef(id)
 				at := inputKey{app, key, string(ref[:])}
 				if _, ok := wanted[at]; ok {
-					found[at] = append(found[at], span{rows[i].SpanID, rows[i].StartTime})
+					found[at] = append(found[at], span{rows[i].SpanID, rows[i].StartTime, rows[i].ToolName})
 				}
 			}
 		}
@@ -247,8 +265,7 @@ func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]
 	var ids [][]byte
 	for at, spans := range found {
 		for _, tool := range wanted[at] {
-			// A client can send an id again in another session.
-			i := slices.IndexFunc(spans, func(s span) bool { return !s.start.Before(tool.call.CalledAt) })
+			i := slices.IndexFunc(spans, func(s span) bool { return s.of(tool) })
 			if i < 0 {
 				continue
 			}

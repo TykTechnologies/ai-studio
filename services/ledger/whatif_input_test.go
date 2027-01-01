@@ -36,11 +36,12 @@ type captured struct {
 	err    error
 }
 
-// add stores the span of a tool call, and its input if there is one.
+// add stores the span of a tool call with an id of asksFor, and its input if there
+// is one.
 func (c *captured) add(app uint, callID string, at time.Time, in *agenttracing.ToolInput) {
 	c.t.Helper()
 	id := fmt.Appendf(nil, "%08d", len(c.inputs)+1)
-	require.NoError(c.t, c.db.Create(&models.AgentTraceSpan{AppID: app, SpanID: id, TraceID: []byte("trace"), SessionID: "s", Kind: clientTool, Name: "x",
+	require.NoError(c.t, c.db.Create(&models.AgentTraceSpan{AppID: app, SpanID: id, TraceID: []byte("trace"), SessionID: "s", Kind: clientTool, Name: "x", ToolName: strings.TrimLeft(callID, "t0123456789"),
 		StartTime: at, Status: "ok", ContentState: "full", ToolCallIDs: []string{callID}}).Error)
 	if in == nil {
 		in = &agenttracing.ToolInput{}
@@ -187,7 +188,7 @@ func TestJudgeInput(t *testing.T) {
 		{"claude_code", "Grep", `{"pattern":"x","path":"/repo/.env"}`, "read:**/.env", ruleMatches, ""},
 		{"codex", "exec_command", `{"cmd":"git push"}`, "shell:git *", ruleMatches, ""},
 		{"codex", "exec_command", `{"cmd":"git status"}`, "shell:rm *", ruleSilent, ""},
-		{"codex", "exec", `"code"`, "shell:git *", ruleUnclear, undecided},
+		{"codex", "functions/exec_command", `{"cmd":"git push"}`, "shell:git *", ruleMatches, ""},
 		{"codex", "apply_patch", `"*** Begin Patch\n*** Add File: /a/x\n*** Update File: /a/.env\n*** End Patch"`, "write:**/.env", ruleMatches, ""},
 		{"codex", "apply_patch", `"*** Begin Patch\n*** Add File: /a/x\n*** End Patch"`, "write:**/.env", ruleSilent, ""},
 		{"grok_build", "run_terminal_command", `{"command":"git push"}`, "shell:git *", ruleMatches, ""},
@@ -199,6 +200,96 @@ func TestJudgeInput(t *testing.T) {
 		assert.True(t, about && why == "", c.tool)
 		assert.Equal(t, judgement{about: true, verdict: c.want, reason: c.reason}, rule.judgeInput(c.agent, c.tool, *input(c.input)), "%s on %s %s", c.rule, c.tool, c.input)
 	}
+}
+
+// claude are the rows of a gateway's calls, as those of Claude Code.
+func claude(g *gateway) sessionRows {
+	rows := named(g)
+	for i := range rows.records {
+		rows.records[i].AgentTypeID = "claude_code"
+	}
+	return rows
+}
+
+// oneCall has the session a of Claude Code, whose model asked for tool at a time.
+func oneCall(t *testing.T, tool string) (*hub, *captured, time.Time) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, db.AutoMigrate(models.AgentTraceModels()...))
+	h := newHub(t, db)
+	secrets.SetEncryptionKey("a key for tests of this package!")
+	sealed, err := secrets.EncryptValue(base64.StdEncoding.EncodeToString(testSecret))
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&models.LedgerKey{ID: 1, SecretEncrypted: sealed}).Error)
+	g := h.session("a")
+	g.at = today().Add(time.Hour + 5*time.Minute)
+	at := g.at
+	g.call(user("go"), asksFor(tool))
+	h.put(claude(g))
+	return h, &captured{t: t, db: db, inputs: map[string]agenttracing.ToolInput{}, read: map[uint][]string{}}, at
+}
+
+func TestAbout(t *testing.T) {
+	for _, c := range []struct {
+		agent, tool, rule string
+		want              bool
+		why               models.WhatIfReason
+	}{
+		{"codex", "exec", "shell:git *", true, models.WhatIfCallsInside},
+		{"codex", "functions/exec", "read:**/.env", true, models.WhatIfCallsInside},
+		{"codex", "exec", "write:/etc/**", true, models.WhatIfCallsInside},
+		{"codex", "code_interpreter_call", "shell:git *", true, models.WhatIfNoHook}, // run by the vendor
+		{"codex", "code_interpreter_call", "read:**/.env", false, ""},
+		{"codex", "update_plan", "shell:git *", false, ""},
+		{"claude_code", "exec", "shell:git *", false, ""},
+		{"opencode", "bash", "shell:git *", true, models.WhatIfNoHook},
+	} {
+		l, err := leverOf(LeverToolRule, toolRuleOf(c.rule).Params)
+		require.NoError(t, err)
+		about, why := l.(*toolRule).about(c.agent, c.tool)
+		assert.Equal(t, c.want, about, "%s on %s", c.rule, c.tool)
+		if about {
+			assert.Equal(t, c.why, why, "%s on %s", c.rule, c.tool)
+		}
+	}
+}
+
+// A client can send the id of a call again. The input of one call never decides
+// about another.
+func TestWhatIfInput_ReusedID(t *testing.T) {
+	const push = `{"command":"git push"}`
+	for name, c := range map[string]struct {
+		after   time.Duration // the span after the call
+		matched int64
+	}{
+		"its own":         {time.Minute, 1},
+		"before the call": {-time.Minute, 0},
+		"much later":      {inputSlack + time.Minute, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, in, at := oneCall(t, "Bash")
+			// Other calls of the same quarter of an hour, which is read at once, make
+			// the run look at the time of the span too.
+			for id, d := range map[string]time.Duration{"early": -4 * time.Minute, "late": 9 * time.Minute} {
+				g := h.session(id)
+				g.at = at.Add(d)
+				g.call(user("go"), asksFor("Read", "Bash"))
+				h.put(claude(g))
+			}
+			h.work()
+			in.add(1, "t0Bash", at.Add(c.after), input(push))
+			m := in.whatIf(theDay(), "shell:git push")[0]
+			assert.Equal(t, []int64{3, c.matched, 3 - c.matched}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable})
+		})
+	}
+	t.Run("of another tool", func(t *testing.T) {
+		h, c, at := oneCall(t, "Bash")
+		h.work()
+		c.add(1, "t0Bash", at.Add(time.Minute), input(push))
+		require.NoError(t, h.db.Model(&models.AgentTraceSpan{}).Where("1 = 1").Update("tool_name", "Monitor").Error)
+		m := c.whatIf(theDay(), "shell:git push")[0]
+		assert.Equal(t, []models.WhatIfUnclear{{Reason: models.WhatIfInputNotCaptured, Calls: 1}}, m.Reasons)
+		assert.Empty(t, c.read[1])
+	})
 }
 
 // The runs of a user that may not read content any more, or whose reads cannot be

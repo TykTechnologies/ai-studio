@@ -132,7 +132,7 @@ const LeverResult = ({ lever, currency }) => {
     return (
       <Section title={title}>
         {level}
-        <RuleMatches matches={lever.matches} outcome={lever.params?.outcome} />
+        <RuleMatches matches={lever.matches} rule={lever.params?.rule} outcome={lever.params?.outcome} />
       </Section>
     );
   }

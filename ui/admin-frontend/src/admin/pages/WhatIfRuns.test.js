@@ -166,19 +166,19 @@ it("asks for a tool rule over a period", async () => {
 const matches = (over = {}) => ({
   calls: 10, checked_calls: 10, tool_calls: 6, matched: 0, not_evaluable: 0, reasons: [], incomplete: [], sessions: [], session_count: 0, ...over,
 });
-const showRule = async (over, skipped = "") => {
+const showRule = async (over, skipped = "", rule = "mcp:jira/delete_*") => {
   routes["/analytics/what-if/5"] = {
     data: run({
       levers: [
         lever({
-          id: "tool_rule", params: { rule: "mcp:jira/delete_*", outcome: "deny" }, level: "ledger", skipped, baseline: null, projected: null,
+          id: "tool_rule", params: { rule, outcome: "deny" }, level: "ledger", skipped, baseline: null, projected: null,
           matches: skipped ? null : matches(over),
         }),
       ],
     }),
   };
   renderAt("/admin/what-if/5");
-  await screen.findByRole("heading", { name: "Try a tool rule (Rule: mcp:jira/delete_*, Outcome: Deny)" });
+  await screen.findByRole("heading", { name: `Try a tool rule (Rule: ${rule}, Outcome: Deny)` });
 };
 
 it("shows the sessions and calls that a rule matches", async () => {
@@ -231,16 +231,30 @@ it("shows that a rule matches nothing when all calls were checked", async () => 
 const rows = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 
 it("says what happens to calls that were not checked", async () => {
-  const reasons = [{ reason: "input_redacted", calls: 3 }, { reason: "hook_undecided", calls: 2 }, { reason: "no_hook", calls: 1 }];
+  const reasons = [{ reason: "input_redacted", calls: 2 }, { reason: "calls_inside", calls: 1 }, { reason: "hook_undecided", calls: 2 }, { reason: "no_hook", calls: 1 }];
   await showRule({ not_evaluable: 6, reasons });
-  expect(screen.getByText("Of 6 tool calls, 0 would have been blocked.")).toBeInTheDocument();
+  expect(screen.getByText("It is not known whether any of the 6 tool calls would have been blocked.")).toBeInTheDocument();
   expect(screen.queryByText(/^None of/)).not.toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: 'With "Block when a check fails"' })).toBeInTheDocument();
   expect(rows().map(([, ...rest]) => rest)).toEqual([
-    ["3", "Checked on the developer's machine. If that is not possible: not blocked", "Checked on the developer's machine. If that is not possible: blocked"],
+    ["2", "Checked on the developer's machine. If that is not possible: not blocked", "Checked on the developer's machine. If that is not possible: blocked"],
+    ["1", "Checked on the developer's machine. If that is not possible: not blocked", "Checked on the developer's machine. If that is not possible: blocked"],
     ["2", "Not blocked", "Blocked"],
     ["1", "Not blocked", "Not blocked"],
   ]);
+});
+
+it("does not say none when some calls could not be checked", async () => {
+  await showRule({ not_evaluable: 2, reasons: [{ reason: "calls_inside", calls: 2 }] });
+  expect(
+    screen.getByText("Of 6 tool calls, none of the 4 that could be checked would have been blocked. It is not known for the other 2."),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/^Paths count as/)).not.toBeInTheDocument();
+});
+
+it.each(["read:**/.env", "write:/etc/**"])("says how %s counts links, also without matches", async (rule) => {
+  await showRule({}, "", rule);
+  expect(screen.getByText(/^Paths count as they were written\./)).toHaveTextContent("the check on the developer's machine may decide differently");
 });
 
 it("hides what was found in captured content from those who may not read it", async () => {

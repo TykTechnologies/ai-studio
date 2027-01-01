@@ -701,13 +701,14 @@ const (
 	WhatIfTimeLimit     WhatIfReason = "time_limit" // it took too long to look at all calls
 )
 
-// Why a rule cannot be decided for a tool call. With the first four, the hook on
+// Why a rule cannot be decided for a tool call. With the first five, the hook on
 // the developer's machine knows what is missing here.
 const (
 	WhatIfInputNotCaptured WhatIfReason = "input_not_captured"
 	WhatIfInputTruncated   WhatIfReason = "input_truncated"
 	WhatIfInputRedacted    WhatIfReason = "input_redacted"
 	WhatIfPlaceUnknown     WhatIfReason = "place_unknown"  // it depends on the working or home folder, or the system
+	WhatIfCallsInside      WhatIfReason = "calls_inside"   // it runs code that can call other tools
 	WhatIfHookUndecided    WhatIfReason = "hook_undecided" // the hook cannot decide it either
 	WhatIfNoHook           WhatIfReason = "no_hook"        // no hook sees the call
 )

@@ -60,7 +60,6 @@ func TestAsked_Recorded(t *testing.T) {
 
 func TestAsked_Unclear(t *testing.T) {
 	for _, c := range []struct{ agent, name, input string }{
-		{Codex, "exec", `{"command":"x"}`}, {Codex, "write_stdin", `{"chars":"ls\n"}`}, {Codex, "shell", `{"command":["ls"]}`},
 		{ClaudeCode, "Bash", `"ls"`}, {ClaudeCode, "Bash", `null`}, {ClaudeCode, "Bash", ``}, {ClaudeCode, "Bash", `{"comm`},
 	} {
 		assert.True(t, About(c.agent, c.name, permission.Shell), c.name)
@@ -71,8 +70,10 @@ func TestAsked_Unclear(t *testing.T) {
 		c, _ := Asked(Codex, execCommand, []byte(input))
 		assert.Equal(t, toolrule.NotEvaluable, c.Read(toolrule.Call{}).Gap, input)
 	}
-	assert.True(t, About(Codex, "exec", permission.Read))
-	assert.False(t, About(ClaudeCode, "exec", permission.Read))
+	assert.True(t, RunsTools(Codex, "exec"))
+	assert.False(t, RunsTools(ClaudeCode, "exec"))
+	assert.True(t, CallsMCP(GrokBuild, "use_tool"))
+	assert.False(t, CallsMCP(Codex, "use_tool"))
 	assert.False(t, About(ClaudeCode, "Bash", permission.Read))
 	assert.False(t, About(ClaudeCode, "WebSearch", permission.Shell))
 }

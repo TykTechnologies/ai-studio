@@ -261,36 +261,78 @@ func TestWhatIfRule_Lists(t *testing.T) {
 
 func TestWhatIfRule_Names(t *testing.T) {
 	const yes, no, unclear = ruleMatches, ruleSilent, ruleUnclear
+	const noHook, input, inside = models.WhatIfNoHook, models.WhatIfInputNotCaptured, models.WhatIfCallsInside
 	for _, c := range []struct {
-		rule, tool string
-		mcp        bool
-		want       ruleVerdict
+		agent, rule, tool string
+		mcp               bool
+		want              ruleVerdict
+		reason            models.WhatIfReason
 	}{
-		{"mcp:jira/delete_*", "mcp__jira__delete_issue", true, yes},
-		{"mcp:jira/delete_*", "mcp__jira/delete_issue", true, yes},
-		{"mcp:jira/delete_*", "mcp__jira__search", true, no},
-		{"mcp:my.server/*", "mcp__my_server__x", true, yes},
+		{"claude_code", "mcp:jira/delete_*", "mcp__jira__delete_issue", true, yes, ""},
+		{"claude_code", "mcp:jira/delete_*", "mcp__jira/delete_issue", true, yes, ""},
+		{"claude_code", "mcp:jira/delete_*", "mcp__jira__search", true, no, ""},
+		{"claude_code", "mcp:my.server/*", "mcp__my_server__x", true, yes, ""},
 		// The hook denies when any of the servers that it can be is denied.
-		{"mcp:a/*", "mcp__a__b__c", true, yes},
-		{"mcp:a__b/*", "mcp__a__b__c", true, yes},
-		{"mcp:b/*", "mcp__a__b__c", true, no},
+		{"claude_code", "mcp:a/*", "mcp__a__b__c", true, yes, ""},
+		{"claude_code", "mcp:a__b/*", "mcp__a__b__c", true, yes, ""},
+		{"claude_code", "mcp:b/*", "mcp__a__b__c", true, no, ""},
 		// The arguments name the server, and the ledger does not have them.
-		{"mcp:jira/*", "ReadMcpResourceTool", true, unclear},
-		{"mcp:jira/delete_*", "ReadMcpResourceTool", true, no},
+		{"claude_code", "mcp:jira/*", "ReadMcpResourceTool", true, unclear, input},
+		{"claude_code", "mcp:jira/delete_*", "ReadMcpResourceTool", true, no, ""},
 		// Tools whose calls no hook decides about: of another agent, or run by the vendor.
-		{"mcp:jira/*", "jira__search", true, unclear},
-		{"mcp:jira/*", "mcp_jira_search", true, unclear},
-		{"mcp:jira/*", "jira/search", true, unclear},
-		{"mcp:jira/delete_*", "mcp_jira_search", true, no},
-		{"mcp:jira/*", "Read", false, no},
-		{"mcp:*/*", "Read", false, no},
-		{"mcp:*/*", "mcp__jira", true, no},
+		{"", "mcp:jira/*", "jira__search", true, unclear, noHook},
+		{"", "mcp:jira/*", "mcp_jira_search", true, unclear, noHook},
+		{"", "mcp:jira/*", "jira/search", true, unclear, noHook},
+		{"", "mcp:jira/delete_*", "mcp_jira_search", true, no, ""},
+		{"claude_code", "mcp:jira/*", "Read", false, no, ""},
+		{"claude_code", "mcp:*/*", "Read", false, no, ""},
+		{"claude_code", "mcp:*/*", "mcp__jira", true, no, ""},
+		// Codex: the hook gets what the code calls, one by one.
+		{"codex", "mcp:jira/*", "exec", true, unclear, inside},
+		{"codex", "mcp:jira/*", "functions/exec", true, unclear, inside},
+		{"codex", "mcp:jira/*", "exec_command", false, no, ""},
+		{"opencode", "mcp:jira/*", "exec", false, no, ""},
+		// Grok Build names the server first, and has a tool that calls the others.
+		{"grok_build", "mcp:jira/delete_*", "jira__delete_issue", true, yes, ""},
+		{"grok_build", "mcp:jira/delete_*", "jira__search", true, no, ""},
+		{"grok_build", "mcp:mcp/*", "mcp__jira__search", true, yes, ""},
+		{"grok_build", "mcp:jira/*", "use_tool", true, unclear, input},
+		{"codex", "mcp:jira/*", "use_tool", false, no, ""},
 	} {
 		l, err := leverOf(LeverToolRule, toolRuleOf(c.rule).Params)
 		require.NoError(t, err, c.rule)
-		got := l.(*toolRule).judge(c.tool)
-		assert.Equal(t, []any{c.mcp, c.want}, []any{got.about, got.verdict}, "%s on %s", c.rule, c.tool)
+		got := l.(*toolRule).judge(c.agent, c.tool)
+		assert.Equal(t, []any{c.mcp, c.want, c.reason}, []any{got.about, got.verdict, got.reason}, "%s on %s of %q", c.rule, c.tool, c.agent)
 	}
+}
+
+// The same name can be something else for another agent.
+func TestWhatIfRule_NamesOfAgents(t *testing.T) {
+	l, err := leverOf(LeverToolRule, toolRuleOf("mcp:jira/*").Params)
+	require.NoError(t, err)
+	rule := l.(*toolRule)
+	for range 2 { // also when it is known
+		assert.True(t, rule.judge("codex", "exec").about)
+		assert.False(t, rule.judge("claude_code", "exec").about)
+	}
+}
+
+// What the code of a tool calls is not known, so that no matches is no answer.
+func TestWhatIfRule_CallsInside(t *testing.T) {
+	h := newHub(t, pgtest.OpenSQLite(t))
+	g := h.session("a")
+	g.at = today().Add(time.Hour)
+	g.call(user("go"), asksFor("exec", "exec"))
+	rows := named(g)
+	for i := range rows.records {
+		rows.records[i].AgentTypeID = "codex"
+	}
+	h.put(rows)
+	h.work()
+	m := whatIf(t, h.db, theDay(), toolRuleOf("mcp:jira/*")).Levers[0].Matches
+	require.NotNil(t, m)
+	assert.Equal(t, []int64{2, 0, 2}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable})
+	assert.Equal(t, []models.WhatIfUnclear{{Reason: models.WhatIfCallsInside, Calls: 2}}, m.Reasons)
 }
 
 func TestCheckWhatIf_Rule(t *testing.T) {

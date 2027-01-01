@@ -2,7 +2,6 @@ package toolcall
 
 import (
 	"encoding/json"
-	"slices"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
@@ -11,23 +10,19 @@ import (
 // gets it as Bash.
 const execCommand = "exec_command"
 
-// indirect are the tools of Codex whose input does not say, or not in a way that
-// is known here, what they do, by the kinds that it can be.
-var indirect = map[string][]permission.Kind{
-	"exec":        {permission.Shell, permission.Read, permission.Write},
-	"write_stdin": {permission.Shell}, "shell": {permission.Shell}, "shell_command": {permission.Shell}, "local_shell_call": {permission.Shell},
-}
+// RunsTools reports whether a tool that a model asks agent for runs code that calls
+// other tools, of any kind. The hook gets those one by one, and not the tool itself.
+func RunsTools(agent, name string) bool { return agent == Codex && name == "exec" }
+
+// CallsMCP reports whether a tool that a model asks agent for calls the tool of an
+// MCP server that its input names. The hook gets it as that tool.
+func CallsMCP(agent, name string) bool { return agent == GrokBuild && name == "use_tool" }
 
 // About reports whether a rule about commands or files can be about a tool that a
 // model asks agent for.
 func About(agent, name string, kind permission.Kind) bool {
-	if agent == Codex {
-		if name == execCommand {
-			return kind == permission.Shell
-		}
-		if kinds, ok := indirect[name]; ok {
-			return slices.Contains(kinds, kind)
-		}
+	if agent == Codex && name == execCommand {
+		return kind == permission.Shell
 	}
 	return tools[name].kind == kind
 }
@@ -36,17 +31,11 @@ func About(agent, name string, kind permission.Kind) bool {
 // false if input, which is JSON, does not say it.
 func Asked(agent, name string, input []byte) (c Call, ok bool) {
 	c = Call{Agent: agent, Name: name, Grok: agent == GrokBuild}
-	if agent == Codex {
-		var patch string
-		_, unknown := indirect[name]
-		switch {
-		case unknown:
-			return c, false
-		case name == patchTool && json.Unmarshal(input, &patch) == nil:
-			raw, err := json.Marshal(patch)
-			c.Input = Fields{"command": raw}
-			return c, err == nil
-		}
+	var patch string
+	if agent == Codex && name == patchTool && json.Unmarshal(input, &patch) == nil {
+		raw, err := json.Marshal(patch)
+		c.Input = Fields{"command": raw}
+		return c, err == nil
 	}
 	if json.Unmarshal(input, &c.Input) != nil || c.Input == nil {
 		return c, false

@@ -12,6 +12,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolcall"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -19,8 +20,9 @@ import (
 
 // Which recorded tool calls a rule of a policy would have stopped. The raw ledger
 // has the name of every tool that a model asked for, which is all that a rule
-// about MCP tools needs. The others need the call's input too (whatif_input.go). A model call counts as checked when its row is there: the
-// tools it asked for are then known, whatever became of the calls before it.
+// about MCP tools needs. The others need the call's input too (whatif_input.go).
+// A model call counts as checked when its row is there: the tools it asked for are
+// then known, whatever became of the calls before it.
 
 // ruleLimit is how much of the ledger one run looks at, for all its rules.
 type ruleLimit struct {
@@ -48,8 +50,11 @@ type toolRule struct {
 	set    *toolrule.Set
 	kind   permission.Kind
 	server string // that the rule names
-	known  map[string]judgement
+	known  map[agentTool]judgement
 }
+
+// agentTool is a tool as a model asks an agent of a type for it.
+type agentTool struct{ agentType, tool string }
 
 type judgement struct {
 	about   bool // the call is of the rule's kind
@@ -88,7 +93,7 @@ func (t *toolRule) prepare() error {
 	if err != nil {
 		return err
 	}
-	t.kind, t.server, t.known = parsed.Kind, parsed.Server, map[string]judgement{}
+	t.kind, t.server, t.known = parsed.Kind, parsed.Server, map[agentTool]judgement{}
 	t.set, err = toolrule.NewSet([]toolrule.Rule{{ID: "rule", Rule: t.Rule, Outcome: t.Outcome}})
 	return err
 }
@@ -97,16 +102,33 @@ func (t *toolRule) prepare() error {
 // which the ledger does not have.
 var resourceTools = []string{"ReadMcpResourceTool", "ListMcpResourcesTool", "read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"}
 
-// judge says whether a tool belongs to an MCP server, and what a rule about MCP
-// tools says about a call of it. It is what the hook on a developer's machine would
-// have said, or ruleUnclear.
-func (t *toolRule) judge(tool string) judgement {
-	if j, ok := t.known[tool]; ok {
-		return j
+// judge says whether a tool belongs to an MCP server, or can call one that does, and
+// what a rule about MCP tools says about a call of it. It is what the hook on a
+// developer's machine would have said, or ruleUnclear.
+func (t *toolRule) judge(agentType, tool string) judgement {
+	asked := agentTool{agentType, tool}
+	j, ok := t.known[asked]
+	if !ok {
+		j = t.judgeName(hookOf(agentType), tool)
+		if len(t.known) < 10_000 { // models can make names up
+			t.known[asked] = j
+		}
+	}
+	return j
+}
+
+func (t *toolRule) judgeName(agent, tool string) judgement {
+	switch own := ownName(tool); {
+	case toolcall.RunsTools(agent, own):
+		return judgement{about: true, verdict: ruleUnclear, reason: models.WhatIfCallsInside}
+	case toolcall.CallsMCP(agent, own):
+		return judgement{about: true, verdict: ruleUnclear, reason: models.WhatIfInputNotCaptured}
 	}
 	var calls [][2]string
 	hooked, reason := false, models.WhatIfNoHook
 	switch rest, ok := strings.CutPrefix(tool, "mcp__"); {
+	case agent == toolcall.GrokBuild && strings.Contains(tool, "__"): // server__tool, also for a server mcp
+		hooked, calls = true, splits(tool, "__")
 	case ok:
 		// Codex sends the server as a namespace: mcp__server/tool. Its hook gets
 		// mcp__server__tool.
@@ -135,11 +157,11 @@ func (t *toolRule) judge(tool string) judgement {
 	if verdict == ruleUnclear {
 		out.reason = reason
 	}
-	if len(t.known) < 10_000 { // models can make names up
-		t.known[tool] = out
-	}
 	return out
 }
+
+// ownName is a tool's name without the namespace that Codex has for its own tools.
+func ownName(tool string) string { return strings.TrimPrefix(tool, "functions/") }
 
 // splits are the servers and tools that name can stand for: the separator can also
 // be a part of either.
@@ -164,7 +186,7 @@ type ruleRun struct {
 func (r *ruleRun) add(key models.SessionKey, record *models.LLMChatRecord, tool *askedTool) {
 	j, ok := tool.verdicts[r]
 	if !ok {
-		j = r.judge(tool.name)
+		j = r.judge(tool.agent, tool.name)
 	}
 	if j.about {
 		r.matches.ToolCalls++

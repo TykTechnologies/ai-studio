@@ -4,7 +4,7 @@ import { Alert, Button, Link, Table, TableBody, TableContainer, TableHead, Table
 import { formatTime } from "../coding-agents/format";
 import { formatTokens } from "../agent-tracing/sessionFilters";
 import { StyledTableCell, StyledTableHeaderCell, StyledTableRow } from "../../styles/sharedStyles";
-import { reasonText, uncheckedText } from "./levers";
+import { aboutFiles, reasonText, uncheckedText } from "./levers";
 
 const Calls = ({ session, name }) => {
   const all = session.matched + session.not_evaluable;
@@ -44,7 +44,13 @@ const DONE = { deny: "would have been blocked", ask: "would have needed a confir
 
 const summary = ({ matched, tool_calls: tools, not_evaluable: unchecked, checked_calls: checked }, partial, outcome) => {
   const done = DONE[outcome] || "match the rule";
-  if (matched > 0 || unchecked > 0) return `Of ${formatTokens(tools)} tool calls, ${formatTokens(matched)} ${done}.`;
+  // Never "none" or 0 when there are calls for which it is not known.
+  if (matched === 0 && unchecked > 0) {
+    return unchecked >= tools
+      ? `It is not known whether any of the ${formatTokens(tools)} tool calls ${done}.`
+      : `Of ${formatTokens(tools)} tool calls, none of the ${formatTokens(tools - unchecked)} that could be checked ${done}. It is not known for the other ${formatTokens(unchecked)}.`;
+  }
+  if (matched > 0) return `Of ${formatTokens(tools)} tool calls, ${formatTokens(matched)} ${done}.`;
   return partial
     ? `No tool calls in the ${formatTokens(checked)} model calls that were checked ${done}.`
     : `None of the ${formatTokens(tools)} tool calls ${done}.`;
@@ -85,7 +91,7 @@ const Unchecked = ({ matches, outcome }) => (
 );
 
 /** The recorded tool calls that a rule matches: the matches of a tool_rule lever. */
-const RuleMatches = ({ matches, outcome }) => {
+const RuleMatches = ({ matches, rule = "", outcome }) => {
   const [open, setOpen] = useState([]);
   const partial = matches.incomplete.length > 0 || matches.checked_calls < matches.calls;
   const toggle = (i) => setOpen((old) => (old.includes(i) ? old.filter((o) => o !== i) : [...old, i]));
@@ -99,6 +105,12 @@ const RuleMatches = ({ matches, outcome }) => {
         </Alert>
       )}
       <Typography>{summary(matches, partial, outcome)}</Typography>
+      {aboutFiles(rule) && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          Paths count as they were written. The records do not show whether a path is a link to another place, so the check on the developer&apos;s machine may
+          decide differently.
+        </Typography>
+      )}
       {matches.not_evaluable > 0 && <Unchecked matches={matches} outcome={outcome} />}
       {matches.sessions.length > 0 && (
         <TableContainer sx={{ mt: 2 }}>

@@ -121,10 +121,10 @@ type WhatIfMatches struct {
 	Matched      int64 `json:"matched"`
 	NotEvaluable int64 `json:"not_evaluable"`
 	// Reasons say why, for each of the NotEvaluable. For input_not_captured,
-	// input_truncated, input_redacted and place_unknown, the hook on the developer's
-	// machine knows what is missing here. For hook_undecided it does not either: the
-	// call runs, and with a rule that is fail-closed it is blocked. For no_hook, no
-	// hook sees the call.
+	// input_truncated, input_redacted, place_unknown and calls_inside, the hook on the
+	// developer's machine knows what is missing here. For hook_undecided it does not
+	// either: the call runs, and with a rule that is fail-closed it is blocked. For
+	// no_hook, no hook sees the call.
 	Reasons []WhatIfUnclear `json:"reasons"`
 	// Incomplete is why some calls were not checked: raw_expired, session_gone,
 	// row_limit or time_limit. Then there can be more matches.

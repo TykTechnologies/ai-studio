@@ -59,6 +59,9 @@ export const LEVERS = [
 /** Whether a tool rule is about commands or files, which only captured content has. */
 export const readsContent = (rule) => /^\s*(shell|read|write)\s*:/i.test(rule);
 
+/** Whether a tool rule is about files. */
+export const aboutFiles = (rule) => /^\s*(read|write)\s*:/i.test(rule);
+
 export const leverOf = (id) => LEVERS.find((l) => l.id === id) || { id, name: id, fields: [] };
 
 /** A lever with its parameters, such as "Stop at a budget (Amount: 5, For each: Day)". */
@@ -102,6 +105,7 @@ const UNCHECKED = {
   input_truncated: { why: "Only a part of what the call does was captured.", known: true },
   input_redacted: { why: "Parts of what the call does were removed from the captured content.", known: true },
   place_unknown: { why: "It depends on the folder or the operating system, which are not recorded.", known: true },
+  calls_inside: { why: "The call runs code that can use other tools. Which ones is not recorded.", known: true },
   hook_undecided: { why: "The rule cannot be decided for what the call does, also not on the developer's machine." },
   no_hook: { why: "The agent has no hook that checks this call, or it is not known.", unseen: true },
 };
