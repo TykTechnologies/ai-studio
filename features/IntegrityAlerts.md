@@ -49,4 +49,4 @@ It runs on the [context ledger](ContextLedger.md): what the ledger doesn't recor
 
 ## Schema
 
-101 (tables), 102 (namespaces, who a call was for), 103 (approved files, confidence, paths), 104 (`integrity_alert_limits`), 110 (`integrity_tool_watches`). All additive.
+101 (tables, with the rest of TAS-98), 102 (namespaces, who a call was for), 103 (approved files, confidence, paths), 104 (`integrity_alert_limits`), 110 (`integrity_tool_watches`). All additive.

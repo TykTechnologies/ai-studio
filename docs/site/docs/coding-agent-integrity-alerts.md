@@ -45,7 +45,7 @@ Select an alert to see the reason, the agent, the namespace and the sessions tha
 
 - **Show what changed** compares the new text with the approved one. Without an approved version, **Show the text** shows it as it is. Hidden characters are written out, such as `<U+202E>`.
 - **Approve** closes the alert. This version then opens no more, whoever uses it in that namespace. For an instruction file, there is one exception: a path that hides text opens it again. If the version turns out to hide text in a way that the page didn't show you yet, AI Studio doesn't approve it and names the new reason. Look at it, then approve.
-- **Leave it open** while you ask the owner of the MCP server or repository.
+- **If you are not sure,** leave the alert open and ask the owner of the MCP server or repository.
 
 **There is no text to see if** agent tracing didn't capture the call, the captured content has expired (after 7 days by default), or it was redacted or shortened. AI Studio keeps no copy for the alerts. So look at an alert within that time. The approved version is usually older, so often you see only the new text and nothing to compare it with.
 
@@ -94,6 +94,8 @@ Instruction files are changed often, so an edit between two sessions opens no al
 - **By webhook:** the topic `agent.governance.integrity_alert.opened`. An event can arrive more than once, so go by its `event_id`. See [Webhooks](./webhooks.md#topics).
 
 Both name the tool or file, the agent type, the namespace and the App. Neither contains the text.
+
+**Names can hide text, too.** In notifications and in the message texts of webhooks, line breaks and invisible characters in names are replaced. In the fields of the event, `name`, `server` and `session_id` are as the agent sent them. Clean them before your own receiver shows or logs them.
 
 ## When one App has too many changes
 
