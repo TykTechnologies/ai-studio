@@ -3,8 +3,6 @@ package bypassfindings
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +161,8 @@ func TestNotOnGateway_Postgres(t *testing.T) {
 		w.call(signIn(other, "codex", 8))
 		w.use("grok", "grok_build", models.VendorActorUser, "other@example.com", 8, 9)
 		w.use("openai", "openai_api", models.VendorActorUser, "other@example.com", 8)
+		// So it is with a product that no connector is known to store.
+		w.use("openai", "unknown", models.VendorActorUser, "other@example.com", 8, 9)
 		// The owner of an App is not who calls.
 		w.create(&models.LLMChatRecord{TimeStamp: day(9).Add(time.Hour), UserID: other})
 		w.pass(today)
@@ -171,10 +171,11 @@ func TestNotOnGateway_Postgres(t *testing.T) {
 			"not_on_gateway|anthropic|nobody@example.com|claude_code|0||open|7-7",
 			fmt.Sprintf("not_on_gateway|anthropic|other@example.com|claude_code|%d||open|8-8", other),
 			fmt.Sprintf("not_on_gateway|grok|other@example.com|grok_build|%d||open|9-9", other),
+			fmt.Sprintf("not_on_gateway|openai|other@example.com||%d||open|9-9", other),
 		}
 		assert.Equal(w, want, w.findings())
 		events := w.events()
-		require.Len(w, events, 4)
+		require.Len(w, events, 5)
 		for _, e := range events {
 			if e.UserID == around {
 				assert.Equal(w, agentgovernance.BypassFindingV1{SchemaVersion: agentgovernance.SchemaVersion, EventID: e.EventID, Topic: agentgovernance.TopicBypassFindingOpened,
@@ -184,7 +185,7 @@ func TestNotOnGateway_Postgres(t *testing.T) {
 		}
 		w.pass(today.Add(time.Hour))
 		assert.Equal(w, want, w.findings(), "a second pass changes nothing")
-		assert.Len(w, w.events(), 4)
+		assert.Len(w, w.events(), 5)
 	})
 }
 
@@ -226,19 +227,6 @@ func TestNotOnGateway_CopilotFeatures_Postgres(t *testing.T) {
 		assert.Equal(w, []string{fmt.Sprintf("not_on_gateway|github_copilot|ada-gh#1|copilot|%d|chat, code review, Copilot app|acknowledged|5-8", ada)}, w.findings())
 		assert.Len(w, w.events(), 1)
 	})
-}
-
-// Every product that the Copilot connector stores is known here.
-func TestProducts_Copilot(t *testing.T) {
-	src, err := os.ReadFile("../vendorusage/copilot.go")
-	require.NoError(t, err)
-	found := regexp.MustCompile(`\{"([a-z_]+)", (?:must|optional)\(s, f\.`).FindAllStringSubmatch(string(src), -1)
-	require.Len(t, found, 8)
-	for _, f := range found {
-		p := products["copilot_"+f[1]]
-		assert.Equal(t, "copilot", p.agentType, f[1])
-		assert.NotEmpty(t, p.feature, f[1])
-	}
 }
 
 // The first sighting of a vendor's key opens a finding, and acknowledging it says

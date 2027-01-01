@@ -59,34 +59,6 @@ func (s sightings) sorted() []*sighting {
 	return out
 }
 
-// product says how the use of a vendor's product shows on the gateway.
-type product struct {
-	agentType string
-	// detected: the gateway knows the agent's calls. Of the others any call of
-	// the user counts.
-	detected bool
-	// feature is the part of the product that was used, if the vendor says it. The
-	// finding names it.
-	feature string
-}
-
-var products = map[string]product{
-	"claude_code": {agentType: models.AgentTypeClaudeCode, detected: true},
-	"codex":       {agentType: models.AgentTypeCodex, detected: true},
-	"grok_build":  {agentType: "grok_build"},
-	"copilot":     {agentType: models.AgentTypeCopilot},
-	// Use that GitHub counts no amounts for.
-	"copilot_agent":         {agentType: models.AgentTypeCopilot, feature: "agent mode"},
-	"copilot_app":           {agentType: models.AgentTypeCopilot, feature: "Copilot app"},
-	"copilot_byok":          {agentType: models.AgentTypeCopilot, feature: "own model key"},
-	"copilot_chat":          {agentType: models.AgentTypeCopilot, feature: "chat"},
-	"copilot_cli":           {agentType: models.AgentTypeCopilot, feature: "Copilot CLI"},
-	"copilot_cloud_agent":   {agentType: models.AgentTypeCopilot, feature: "cloud agent"},
-	"copilot_code_review":   {agentType: models.AgentTypeCopilot, feature: "code review"},
-	"copilot_vscode_agents": {agentType: models.AgentTypeCopilot, feature: "agents in VS Code"},
-	"openai_api":            {}, // the vendor doesn't say with which program
-}
-
 type vendorActor struct{ vendor, actor string }
 
 // atVendors adds who used an agent at its vendor on a day without a call through a
@@ -151,19 +123,21 @@ func (s sightings) atVendorsOn(db *gorm.DB, day time.Time, rows []models.VendorU
 		return err
 	}
 	for _, r := range rows {
-		p := products[r.Product]
-		on := sighting{Type: models.BypassUnknownKey, Vendor: r.Vendor, Actor: r.Actor, AgentType: p.agentType}
+		// An unknown product counts like one whose vendor doesn't say with which
+		// program: the finding has no agent type.
+		p, _ := vendorusage.ProductByName(r.Product)
+		on := sighting{Type: models.BypassUnknownKey, Vendor: r.Vendor, Actor: r.Actor, AgentType: p.AgentType}
 		if r.ActorType == models.VendorActorUser {
 			on.Type, on.UserID = models.BypassNotOnGateway, people[r.Vendor].UserID(r.Actor, day)
-			agent := ""
-			if p.detected {
-				agent = p.agentType
+			agent := "" // any call of the user counts
+			if p.Detected {
+				agent = p.AgentType
 			}
 			if on.UserID != 0 && calls[call{on.UserID, agent}] {
 				continue
 			}
 		}
-		s.add(on, day, p.feature)
+		s.add(on, day, p.Feature)
 	}
 	return nil
 }
