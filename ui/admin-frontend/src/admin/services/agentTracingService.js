@@ -17,6 +17,9 @@ const agentTracingService = {
   codingSessions: (sessionId) => apiClient.get(`${BASE}/sessions/${sessionId}/coding-sessions`).then((r) => r.data),
   spanCalls: (spanId, appId) =>
     apiClient.get(`${BASE}/spans/${spanId}/coding-calls`, { params: { app_id: appId } }).then((r) => r.data),
+  // What tool rules denied or asked about in the session, oldest first, each
+  // with how near it could be placed (TAS-138). Needs tool-decisions:read.
+  toolDecisions: (sessionId) => apiClient.get(`${BASE}/sessions/${sessionId}/tool-decisions`).then((r) => r.data),
   // Trace and span ids are unique only within an App, so both need it.
   getTrace: (traceId, appId, params = {}) =>
     apiClient.get(`${BASE}/traces/${traceId}`, { params: { ...params, app_id: appId } }).then((r) => r.data),

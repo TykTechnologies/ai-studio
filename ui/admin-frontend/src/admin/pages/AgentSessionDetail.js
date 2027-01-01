@@ -16,6 +16,7 @@ import SpanDrawer from "../components/agent-tracing/SpanDrawer";
 import FindBar from "../components/agent-tracing/FindBar";
 import TranscriptView from "../components/agent-tracing/TranscriptView";
 import TimelineView from "../components/agent-tracing/TimelineView";
+import { ToolDecisionSummary, useToolDecisions } from "../components/agent-tracing/ToolDecisions";
 import { ms } from "../components/agent-tracing/spanModel";
 import { useEdition } from "../context/EditionContext";
 import { isEnterpriseFeature, isPermissionDenied } from "../utils/apiErrors";
@@ -45,6 +46,7 @@ const Body = ({ loadingSpans }) => {
       <SummaryStrip />
       <TimelineStrip />
       <FindBar />
+      <ToolDecisionSummary />
       {/* Each tab is named by its view alone ("Transcript"), so scripts and
           screen readers find it by role and name; the key hint is visual only
           and the shortcut is announced through aria-keyshortcuts. */}
@@ -120,6 +122,7 @@ const Loaded = ({ sessionId, title }) => {
   const { detail, spans, resources, previews, loadingSpans, truncated, windowed, error } = useSessionData(sessionId, win);
   const turns = useMemo(() => (windowed ? turnsOf(detail) : []), [windowed, detail]);
   const linked = useLinkedSpan(detail);
+  const decisions = useToolDecisions(sessionId);
   const initialState = useMemo(() => {
     const state = linked.span ? { selectedId: linked.span.span_id, drawerSpanId: linked.span.span_id } : {};
     if (windowed) state.range = linked.span ? windowForStep(turns, ms(linked.span.start_time)) : openingWindow(turns);
@@ -151,6 +154,7 @@ const Loaded = ({ sessionId, title }) => {
             spansComplete={!windowed && !loadingSpans && !error && spans.length >= (detail.session?.totals?.span_count || 0)}
             resources={resources}
             previews={previews}
+            decisions={decisions}
             windowed={windowed}
             turns={turns}
             truncated={truncated}

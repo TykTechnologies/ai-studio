@@ -7,6 +7,7 @@ import { useLoaded } from "../components/agent-policies/useAgentPolicies";
 import DecisionRetention from "../components/coding-agents/DecisionRetention";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { agentTypeName, apiError, formatTime } from "../components/coding-agents/format";
+import { DECISION_OUTCOMES, LOG_ONLY_TEXT, gapText, outcomeColor, outcomeLabel } from "../components/coding-agents/toolDecisionText";
 import { useEdition } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
 import { toolDecisionService } from "../services/toolDecisionService";
@@ -18,16 +19,7 @@ import { P } from "../rbac/permissions";
 const DAY = 24 * 3600e3;
 const RANGES = { "24h": ["Last 24 hours", DAY], "7d": ["Last 7 days", 7 * DAY], "30d": ["Last 30 days", 30 * DAY] };
 const LONGEST = Math.max(...Object.values(RANGES).map(([, length]) => length));
-const OUTCOMES = { allow: "Allow", deny: "Deny", ask: "Ask", none: "No rule decided" };
 const GAPS = { any: "Not fully checked", none: "Fully checked" };
-const GAP_TEXT = {
-  not_evaluable: "The rules could not check this call in full.",
-  rollback: "The machine had an older copy of the rules, so it used those installed with it.",
-};
-// A client chooses the name, which can be one that every object has.
-const gapText = (gap) => (Object.hasOwn(GAP_TEXT, gap) ? GAP_TEXT[gap] : `Not fully checked: ${gap}`);
-const COLORS = { allow: "success", deny: "error", ask: "warning" };
-
 const Title = () => (
   <TitleBox top="64px">
     <Typography variant="headingXLarge" component="h1">
@@ -79,11 +71,6 @@ const FilterLink = ({ label, onClick, children }) => (
     {children}
   </Link>
 );
-
-const outcomeLabel = (d) => {
-  if (!d.outcome) return "No rule decided";
-  return d.mode === "log_only" ? `Would ${d.outcome}` : OUTCOMES[d.outcome] || d.outcome;
-};
 
 const useUsers = () => {
   const { can } = usePermissions();
@@ -203,8 +190,8 @@ const ToolDecisionList = () => {
       headerName: "Outcome",
       renderCell: (d) => (
         <>
-          <Chip size="small" variant="outlined" color={(d.mode !== "log_only" && COLORS[d.outcome]) || "default"} label={outcomeLabel(d)} />
-          {d.outcome && d.mode === "log_only" && <Details>Log only: nothing was applied.</Details>}
+          <Chip size="small" variant="outlined" color={outcomeColor(d)} label={outcomeLabel(d)} />
+          {d.outcome && d.mode === "log_only" && <Details>{LOG_ONLY_TEXT}</Details>}
           {d.gap && <Details>{gapText(d.gap)}</Details>}
         </>
       ),
@@ -243,7 +230,7 @@ const ToolDecisionList = () => {
             <FilterSelect label="User" value={get("user_id")} options={users} onChange={(v) => update({ user_id: v })} />
           )}
           <FilterSelect label="Agent type" value={get("agent_type")} options={catalog.map((t) => [t.id, t.name])} onChange={(v) => update({ agent_type: v })} />
-          <FilterSelect label="Outcome" value={get("outcome")} options={Object.entries(OUTCOMES)} onChange={(v) => update({ outcome: v })} />
+          <FilterSelect label="Outcome" value={get("outcome")} options={Object.entries(DECISION_OUTCOMES)} onChange={(v) => update({ outcome: v })} />
           <FilterSelect label="Check" value={get("gap")} options={Object.entries(GAPS)} onChange={(v) => update({ gap: v })} />
           <FilterText label="Session" value={get("session_id")} onChange={(v) => update({ session_id: v })} />
           <FilterText label="Policy ID" value={get("pack_id")} onChange={(v) => update({ pack_id: v })} />
