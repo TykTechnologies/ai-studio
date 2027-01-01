@@ -215,7 +215,7 @@ On **Settings > Data retention**, **Status** then says "The last run failed for:
 
 The next pass tries again within ten minutes, so first check whether the failure is still there. The other kinds of record go on as usual.
 
-**The error stays on the page until a later run has something to do,** also when the cause is gone. Look at **Started** under **Last runs** to see how old it is.
+**The error stays on the page until a later run has something to do,** also when the cause is gone. Look at **Started** under **Last runs** to see how old it is. If you have removed the period since, **Status** no longer lists a failed deletion, and it isn't tried again.
 
 ### A day needs a repair
 
