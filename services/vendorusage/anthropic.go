@@ -26,7 +26,10 @@ const (
 )
 
 var anthropic = Vendor{
-	ID: "anthropic", Name: "Anthropic (Claude Code)",
+	ID: "anthropic", Name: "Anthropic (Claude Code)", APICost: true, SeatPrice: true,
+	// The older usage report has customer_type and subscription_type, but also only
+	// for use of the Console organization.
+	SeatNote: "Anthropic's reports do not tell who uses a Claude seat. So the whole cost of the seats is listed without a user.",
 	KeyHelp: "An Admin API key (sk-ant-admin…) or an organization-scoped personal key (sk-ant-usr…) of the Claude Console. " +
 		"Claude Enterprise needs a key of its own with the scope read:analytics. A key of a workspace, which is for models, does not work.",
 	Notes: []string{

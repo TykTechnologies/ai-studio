@@ -8,6 +8,7 @@ import apiClient from "../utils/apiClient";
 import { P } from "../rbac/permissions";
 import VendorUsage from "./VendorUsage";
 
+jest.mock("../components/vendorusage/SeatPrices", () => ({ __esModule: true, default: () => null }));
 jest.mock("../utils/apiClient", () => ({ get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() }));
 
 let mockCan = () => true;
@@ -105,6 +106,21 @@ describe("VendorUsage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(apiClient.patch).toHaveBeenCalledWith("/vendor-connectors/1", { name: "Console", config: { org: "acme", costs: "on" } }),
+    );
+  });
+
+  test("a switch of a vendor can be turned off again", async () => {
+    const billing = { key: "costs", label: "Read costs", help: "Needs another permission.", switch: true };
+    apiClient.get.mockResolvedValue({
+      data: { data: [connector({ vendor: "two", config: { org: "acme", costs: "on" } })], vendors: [vendors[0], { ...vendors[1], config: [...vendors[1].config, billing] }] },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit Console"));
+    expect(screen.getByLabelText("Read costs")).toBeChecked();
+    fireEvent.click(screen.getByLabelText("Read costs"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.patch).toHaveBeenCalledWith("/vendor-connectors/1", { name: "Console", config: { org: "acme", costs: "" } }),
     );
   });
 

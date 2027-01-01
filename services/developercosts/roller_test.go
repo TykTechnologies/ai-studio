@@ -180,6 +180,29 @@ func TestRoller_CursorSettles_Postgres(t *testing.T) {
 	})
 }
 
+// A call without a time that can be read belongs to no day, and must not keep the
+// calls after it from being counted.
+func TestRoller_NoTime_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		r := testRoller(t, db)
+		require.NoError(t, r.cycle(context.Background(), 0))
+		times := []any{nil}
+		if db.Dialector.Name() != "postgres" {
+			times = append(times, "yesterday")
+		}
+		want := []spent{}
+		for i, at := range times {
+			none, next := call(testNow, 1, 5, nil), call(testNow, uint(10+i), 7, nil)
+			require.NoError(t, db.Create(&none).Error)
+			require.NoError(t, db.Model(&none).UpdateColumn("time_stamp", at).Error)
+			require.NoError(t, db.Create(&next).Error)
+			require.NoError(t, r.cycle(context.Background(), 0), "%v", at)
+			want = append(want, spent{"2026-12-07", uint(10 + i), "USD", 1, 7})
+			assert.Equal(t, want, stored(t, db), "%v", at)
+		}
+	})
+}
+
 // The first fill goes on where it was, with a rest after each day.
 func TestRoller_FirstFill(t *testing.T) {
 	db := pgtest.OpenSQLite(t)

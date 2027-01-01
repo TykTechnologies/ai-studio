@@ -67,6 +67,9 @@ type navInputs struct {
 	// readsUsers: the user may read users. The policy status names them, so
 	// it needs this besides the right to read policy packs.
 	readsUsers bool
+	// readsAnalytics: the user may read the analytics, which developer costs need
+	// besides the right to read vendor usage.
+	readsAnalytics bool
 }
 
 func when(cond bool, items ...NavItem) []NavItem {
@@ -160,6 +163,8 @@ func adminNav(in navInputs) []NavItem {
 		// From the context ledger, which only the Enterprise Edition has.
 		when(in.enterprise, page("context-cost", "Context cost", "/admin/context-cost", r("analytics"))),
 		when(in.enterprise, page("what-if", "What-if", "/admin/what-if", r("analytics"))),
+		// Through gateways, and what the vendors bill (TAS-116).
+		when(in.enterprise && in.readsAnalytics, page("developer-costs", "Developer costs", "/admin/developer-costs", r("vendor-usage"))),
 		when(in.enterprise, page("vendor-usage", "Vendor usage", "/admin/vendor-usage", r("vendor-usage"))),
 	))
 	mcpServers := page("mcp-servers", "MCP servers", "/admin/mcp-servers", r("mcp-servers"))
@@ -564,6 +569,7 @@ func (a *API) getNavManifest(c *gin.Context) {
 
 			agentTypeBudgetsOnly: !authz.Can(c, authz.Read("users")) && authz.Can(c, authz.Read("agent-types")),
 			readsUsers:           authz.Can(c, authz.Read("users")),
+			readsAnalytics:       authz.Can(c, authz.Read("analytics")),
 		}
 		in.isOwner, err = a.service.Authz().IsOwner(c.Request.Context(), u.ID)
 		logNavError("owner check", err)

@@ -2,6 +2,7 @@ package vendorusage
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,4 +85,33 @@ func (p *People) UserID(actor string, day time.Time) uint {
 		return 0
 	}
 	return p.live[email]
+}
+
+// Until is the last day on which the use of an actor can be that of an earlier
+// account, now deleted. Without one it is false.
+func (p *People) Until(actor string) (time.Time, bool) {
+	gone, ok := p.deleted[strings.ToLower(actor)]
+	return gone, ok
+}
+
+// OfUser is the condition on vendor_usage_days for the rows that can be a user's.
+// UserID then says whether they are.
+func OfUser(db *gorm.DB, user *models.User) (*gorm.DB, error) {
+	var mapped []models.VendorIdentity
+	if err := db.Where("user_id = ?", user.ID).Order("vendor, actor").Find(&mapped).Error; err != nil {
+		return nil, err
+	}
+	var byEmail []string
+	for _, v := range vendors {
+		if !v.NoEmail {
+			byEmail = append(byEmail, v.ID)
+		}
+	}
+	q := db.Where("vendor IN ? AND actor = ?", byEmail, strings.ToLower(user.Email))
+	for _, m := range mapped {
+		if _, err := strconv.ParseUint(m.Actor, 10, 63); err == nil { // no pattern gets into the query
+			q = q.Or("vendor = ? AND actor LIKE ?", m.Vendor, "%"+accountMark+m.Actor)
+		}
+	}
+	return q, nil
 }

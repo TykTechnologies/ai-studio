@@ -111,6 +111,7 @@ import AgentSessions from "./pages/AgentSessions";
 import CodingSessions from "./pages/CodingSessions";
 import CodingSessionDetail from "./pages/CodingSessionDetail";
 import ContextCost from "./pages/ContextCost";
+import DeveloperCosts from "./pages/DeveloperCosts";
 import VendorUsage from "./pages/VendorUsage";
 import WhatIfRun from "./pages/WhatIfRun";
 import WhatIfRuns from "./pages/WhatIfRuns";
@@ -274,6 +275,7 @@ const mainAdminRoutes = [
   { path: "context-cost", element: <ContextCost />, permission: P.ANALYTICS_READ },
   { path: "what-if", element: <WhatIfRuns />, permission: P.ANALYTICS_READ },
   { path: "what-if/:id", element: <WhatIfRun />, permission: P.ANALYTICS_READ },
+  { path: "developer-costs", element: <DeveloperCosts />, permission: P.VENDOR_USAGE_READ },
   { path: "vendor-usage", element: <VendorUsage />, permission: P.VENDOR_USAGE_READ },
   { path: "agent-types", element: <AgentTypes />, permission: P.AGENT_TYPES_READ },
   { path: "agent-policies", element: <AgentPolicies />, permission: P.POLICY_PACKS_READ },

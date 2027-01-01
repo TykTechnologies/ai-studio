@@ -193,12 +193,23 @@ func TestAdminNavPolicyStatus(t *testing.T) {
 	assert.False(t, shown(navInputs{readsUsers: true}, only("policy-packs:read")), "Community Edition")
 }
 
+// Developer costs need the analytics' read right too, and the Enterprise Edition.
+func TestAdminNavDeveloperCosts(t *testing.T) {
+	shown := func(in navInputs) bool {
+		in.features = features(allFeatures())
+		return find(adminNav(in), "developer-costs") != nil
+	}
+	assert.True(t, shown(navInputs{enterprise: true, readsAnalytics: true}))
+	assert.False(t, shown(navInputs{enterprise: true}))
+	assert.False(t, shown(navInputs{readsAnalytics: true}))
+}
+
 // The menus with every feature on are kept as a golden file in the
 // frontend, where a Jest test checks each path against the console's routes.
 // UPDATE_NAV_GOLDEN=1 rewrites it.
 func TestNavGolden(t *testing.T) {
 	golden := map[string][]NavItem{
-		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true, projectSettings: true, readsUsers: true}), allowAll),
+		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true, projectSettings: true, readsUsers: true, readsAnalytics: true}), allowAll),
 		"portal": portalNav(portalNavInputs{
 			features:      features(allFeatures()),
 			resourceTypes: []navResourceType{{PluginID: 7, Slug: "datasets", Name: "Datasets"}},
