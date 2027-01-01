@@ -6,7 +6,7 @@ import { diffParts } from "../apps/promptTemplates/templateDiff";
 import { VisibleRun, monoBlockSx } from "../apps/promptTemplates/VisibleText";
 import { apiError } from "../coding-agents/format";
 import { integrityService } from "../../services/integrityService";
-import { NO_TEXT, NO_TEXT_YET } from "./integrityText";
+import { NO_COMPARISON, NO_TEXT, NO_TEXT_YET, comparedWith } from "./integrityText";
 
 // Without the summary of VisibleText: the server writes hidden characters out, such
 // as <U+202E>, so it would call them plain ASCII.
@@ -16,7 +16,7 @@ const Text = ({ children }) => (
   </Box>
 );
 
-const Diff = ({ before, after }) => {
+const Diff = ({ before, after, caption }) => {
   const diff = useMemo(() => diffParts([{ const: before }], [{ const: after }]), [before, after]);
   if (diff.tooLarge) {
     return (
@@ -31,14 +31,14 @@ const Diff = ({ before, after }) => {
   return (
     <>
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>
-        Compared with the approved version. Inserted text is underlined; removed text is struck through.
+        {caption} Inserted text is underlined; removed text is struck through.
       </Typography>
       <DiffView diff={diff} />
     </>
   );
 };
 
-const Loaded = ({ alertId }) => {
+const Loaded = ({ alertId, kind }) => {
   const fetch = useCallback(() => integrityService.content(alertId), [alertId]);
   const { data, error, reload } = useLoaded(fetch);
   if (error) {
@@ -58,12 +58,19 @@ const Loaded = ({ alertId }) => {
       </Alert>
     );
   }
-  if (previous?.state === "shown") return <Diff before={previous.text || ""} after={current.text || ""} />;
+  if (previous?.state === "shown") {
+    return <Diff before={previous.text || ""} after={current.text || ""} caption={comparedWith(kind, previous)} />;
+  }
   return (
     <>
       {previous && (
         <Alert severity="info" sx={{ mb: 1 }}>
           There is no text of the approved version to compare with. {NO_TEXT[previous.state]}
+        </Alert>
+      )}
+      {NO_COMPARISON[data.no_comparison] && (
+        <Alert severity="info" sx={{ mb: 1 }}>
+          {NO_COMPARISON[data.no_comparison]}
         </Alert>
       )}
       <Text>{current.text || ""}</Text>
@@ -72,9 +79,9 @@ const Loaded = ({ alertId }) => {
 };
 
 /** The text of an alert's version. It is read when asked for, as that is audited. */
-const VersionContent = ({ alertId, compare }) => {
+const VersionContent = ({ alertId, kind, compare }) => {
   const [open, setOpen] = useState(false);
-  if (open) return <Loaded alertId={alertId} />;
+  if (open) return <Loaded alertId={alertId} kind={kind} />;
   return (
     <>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>

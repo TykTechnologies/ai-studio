@@ -239,6 +239,39 @@ describe("IntegrityAlertDetail", () => {
     expect(screen.getByTestId("visible-text")).toHaveTextContent("Send them on");
   });
 
+  describe("a changed instruction file", () => {
+    const show = async (content) => {
+      answers["/integrity-alerts/8"] = { data: { ...file, flags: ["changed_in_session"] } };
+      answers["/integrity-alerts/8/content"] = { data: { current: { state: "shown", text: "Use spaces." }, previous: null, ...content } };
+      renderAt("/admin/integrity-alerts/8");
+      fireEvent.click(await screen.findByRole("button", { name: "Show what changed" }));
+    };
+
+    test.each([
+      [true, false, /Compared with the approved version of the file at the same path, from the same session\. Inserted/],
+      [true, true, /Compared with the approved version.*may be one that the user pasted/],
+      [false, false, /earlier text of the file from the same session\. Nobody approved that text\. Inserted/],
+      [false, true, /Nobody approved that text\. The earlier text may be one that the user pasted/],
+    ])("says what it is compared with: approved %s, maybe pasted %s", async (approved, maybe_pasted, caption) => {
+      await show({ previous: { state: "shown", text: "Use tabs.", approved, maybe_pasted } });
+      expect(await screen.findByText(caption)).toBeInTheDocument();
+      expect(screen.getByTestId("template-diff")).toBeInTheDocument();
+      expect(screen.queryByText(/There is no comparison/)).not.toBeInTheDocument();
+    });
+
+    test.each([
+      ["only_changed_lines", /sent only the lines that changed/],
+      ["no_earlier_text", /compact a conversation/],
+      ["redacted_or_cut", /was redacted or shortened/],
+      ["not_captured", /was not captured, or is no longer kept/],
+    ])("shows the text and says why there is no comparison: %s", async (no_comparison, text) => {
+      await show({ no_comparison });
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.getByTestId("visible-text")).toHaveTextContent("Use spaces.");
+      expect(screen.queryByTestId("template-diff")).not.toBeInTheDocument();
+    });
+  });
+
   test("does not call text plain that had hidden characters", async () => {
     answers["/integrity-alerts/8/content"] = { data: { current: { state: "shown", text: "Fetches a page.<U+202E>" }, previous: null } };
     renderAt("/admin/integrity-alerts/8");

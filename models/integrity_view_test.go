@@ -271,3 +271,66 @@ func TestListIntegrityAlertSessions_Postgres(t *testing.T) {
 		assert.Equal(t, []string{"new"}, ids(1, 1))
 	})
 }
+
+// What an instruction file's version is compared with: the sessions whose call is
+// captured, and what is known of other versions of the file.
+func TestInstructionFileComparison_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		require.NoError(t, db.AutoMigrate(&models.AgentTracePayload{}))
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		other := "other"
+		for n, session := range []string{"late", "early", "response", "none"} {
+			call := fileCall(session, 2, now.Add(-time.Duration(n+1)*time.Minute), contextledger.FlagChanged)
+			call.SpanID = []byte(session)
+			i.files(now, call)
+			part := map[string]string{"late": "request", "early": "request", "response": "response"}[session]
+			if part != "" {
+				require.NoError(t, db.Create(&models.AgentTracePayload{ID: session, AppID: call.Call.AppID, SpanID: call.SpanID, Part: part, CreatedAt: now, ExpiresAt: now}).Error)
+			}
+		}
+		sessions, err := models.ListCapturedAlertSessions(db, 1, 5)
+		require.NoError(t, err)
+		require.Len(t, sessions, 2)
+		assert.Equal(t, []string{"early", "late"}, []string{sessions[0].SessionID, sessions[1].SessionID})
+		sessions, err = models.ListCapturedAlertSessions(db, 1, 1)
+		require.NoError(t, err)
+		assert.Len(t, sessions, 1)
+		sessions, err = models.ListCapturedAlertSessions(db, 2, 5)
+		require.NoError(t, err)
+		assert.Empty(t, sessions)
+
+		old := fileCall("late", 1, now)
+		i.files(now, old)
+		elsewhere := fileCall("late", 3, now)
+		elsewhere.Call.EdgeNamespace = &other
+		i.files(now, elsewhere)
+		versions, _, err := models.ListIntegrityVersions(db, models.IntegrityVersionFilter{Kind: models.IntegrityInstructionFile}, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, versions, 3)
+		var changed models.IntegrityVersionView
+		hashes := [][]byte{old.Files[0].Hash, elsewhere.Files[0].Hash, []byte("unknown")}
+		for _, v := range versions {
+			if string(v.Hash) != string(hashes[0]) && v.Namespace != other {
+				changed = v
+				continue
+			}
+			_, err = models.ApproveIntegrityVersion(db, models.IntegrityInstructionFile, v.ID, nil, admin, now)
+			require.NoError(t, err)
+		}
+		hashes = append(hashes, changed.Hash)
+		got, err := models.InstructionFileStatuses(db, changed, hashes)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]models.IntegrityStatus{string(hashes[0]): models.IntegrityApproved, string(changed.Hash): models.IntegrityPending}, got)
+		for name, v := range map[string]models.IntegrityVersionView{
+			"name": {Namespace: changed.Namespace, Name: "AGENTS.md", HashVersion: changed.HashVersion, KeyID: changed.KeyID},
+			"key":  {Namespace: changed.Namespace, Name: changed.Name, HashVersion: changed.HashVersion, KeyID: changed.KeyID + 1},
+			"rule": {Namespace: changed.Namespace, Name: changed.Name, HashVersion: changed.HashVersion + 1, KeyID: changed.KeyID},
+		} {
+			got, err := models.InstructionFileStatuses(db, v, hashes)
+			require.NoError(t, err)
+			assert.Empty(t, got, name)
+		}
+	})
+}
