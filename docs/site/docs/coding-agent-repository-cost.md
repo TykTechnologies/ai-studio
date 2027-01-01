@@ -32,7 +32,7 @@ If a call has a header with a repository address that AI Studio can use, the hea
 
 If a policy installs the [hook for tool rules](./coding-agent-tool-rules-machines.md), there is nothing to set up. At the start of each session, the hook also reports the repository and revision to AI Studio, in the background. The session doesn't wait for it.
 
-Without tool rules, add a command to the `hooks` section of the [policy](./coding-agent-policies.md):
+Without tool rules, add a command to the `hooks` section of the [policy](./coding-agent-policies.md). This works for Claude Code and Codex. Grok Build reports only with the hook for tool rules.
 
 ```json
 "hooks": {
@@ -42,7 +42,9 @@ Without tool rules, add a command to the `hooks` section of the [policy](./codin
 }
 ```
 
-`--agent` can be `claude-code`, `codex` or `grok-build`. The command names one agent, so use a policy of its own for each. If `tyk-ai` isn't on the `PATH`, write its [full path](./tyk-ai-install.md#install).
+`--agent` is `claude-code` or `codex`. The command names one agent, so use a policy of its own for each. If `tyk-ai` isn't on the `PATH`, write its [full path](./tyk-ai-install.md#install).
+
+**For Claude Code, install [new files](./coding-agent-policies.md#files-for-managed-machines) on each machine.** The settings that it gets from AI Studio after sign-in don't contain hooks. Codex gets the command with those settings.
 
 **The developer must be signed in with `tyk-ai login` for that agent,** with the same App or project as the agent itself. Otherwise the report doesn't match the calls of the session.
 
