@@ -22,7 +22,7 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 
 If a call has the headers, they count, and not the report.
 
-`tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`, or if there is none, that of the branch's remote or of the only one. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed, outside the project.
+`tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`. Without an `origin`, it takes the branch's remote (git only), or else the only remote that there is. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed, outside the project.
 
 **`tyk-ai` takes the address as it is in the repository's own settings.** It doesn't resolve short names from your git or SSH settings (`insteadOf`, a `Host` alias), so `work:acme/shop.git` counts as another repository than `github.com/acme/shop`.
 
@@ -32,7 +32,7 @@ If a call has the headers, they count, and not the report.
 
 If a policy installs the [hook for tool rules](./coding-agent-tool-rules-machines.md), there is nothing to set up. At the start of each session, the hook also reports the repository and revision to AI Studio, in the background. The session doesn't wait for it.
 
-Without tool rules, add a command to the `hooks` section of the [policy](./coding-agent-policies.md), or to the agent's own settings as a hook for the start of a session:
+Without tool rules, add a command to the `hooks` section of the [policy](./coding-agent-policies.md):
 
 ```json
 "hooks": {
