@@ -66,7 +66,7 @@ Install `tyk-ai` where only an administrator can change it:
 
 **The agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, so it must be in the `PATH`, for the agent as well as in a terminal. The steps below do that, and none of them is optional.
 
-**For [tool rules](./coding-agent-tool-rules-machines.md),** the agent runs `tyk-ai` by the full path in the table, so it must be exactly there. Install it before the policy's files.
+**For [tool rules](./coding-agent-tool-rules-machines.md),** the agent runs `tyk-ai` by the full path in the table, so it must be exactly there. Install it before the policy's files: their install script [checks it](./coding-agent-tool-rules-machines.md#if-the-install-script-stops).
 
 The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file. If you use the [policy helper](#optional-claude-code-s-policy-helper), replace its copy too.
 
