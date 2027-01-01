@@ -171,6 +171,12 @@
           "text": "Vendor usage",
           "path": "/admin/vendor-usage",
           "permission": "vendor-usage:read"
+        },
+        {
+          "id": "bypass-findings",
+          "text": "Bypass findings",
+          "path": "/admin/bypass-findings",
+          "permission": "vendor-usage:read"
         }
       ]
     },

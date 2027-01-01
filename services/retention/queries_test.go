@@ -202,6 +202,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"services/prices.go", recordsOnly, "recalculateChatRecordCosts chatRecordsPricedBySQL BackfillUnpricedHistory CountUnpricedHistory", "prices records; sealed days keep their cost"},
 	{"services/projects/unexpected_agent_types.go", recordsOnly, "unexpectedCalls", "the last 24 hours"},
 	{"services/toolrules/decisions.go", recordsOnly, "ReportLimited ReportLost saveEvents", "a user's events of at most the last 7 days, so as not to repeat them"},
+	{"services/bypassfindings/sources.go", recordsOnly, "flaggedCalls", "the last 7 whole days; budgets need the records for longer (Budgets)"},
 	{"services/spendanomaly/contributors.go", recordsOnly, "breakdown", "spend anomalies (SpendAnomalies)"},
 	{"services/spendanomaly/roller.go", recordsOnly, "rollNew maxChatRecordID recomputeQuery", "spend anomalies (SpendAnomalies)"},
 

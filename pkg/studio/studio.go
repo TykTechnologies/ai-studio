@@ -59,6 +59,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/agentintegrity"
 	"github.com/TykTechnologies/midsommar/v2/services/developercosts"
+	"github.com/TykTechnologies/midsommar/v2/services/bypassfindings"
 	"github.com/TykTechnologies/midsommar/v2/services/edition"
 	_ "github.com/TykTechnologies/midsommar/v2/services/grpc" // Registers the AIStudioManagementServer factory
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
@@ -263,6 +264,8 @@ type Studio struct {
 	stopVendorUsage func()
 	// stopDeveloperCosts stops counting what agents cost per user.
 	stopDeveloperCosts func()
+	// stopBypassFindings stops the comparison of vendors' use with the gateways'.
+	stopBypassFindings func()
 	// stopLedgerRoller stops the ledger's rollups, on the leader as well.
 	stopLedgerRoller func()
 	// stopWhatIf stops the what-if runs, on the leader as well.
@@ -1096,6 +1099,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	}
 	s.stopVendorUsage = vendorusage.StartImport(s.db, studioLeader{lease: s.leadership})
 	s.stopDeveloperCosts = developercosts.StartRoller(s.db, studioLeader{lease: s.leadership})
+	s.stopBypassFindings = bypassfindings.Start(s.db, studioLeader{lease: s.leadership})
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
 	s.stopLedgerRoller = ledger.StartRoller(s.db, studioLeader{lease: s.leadership})
 	s.stopWhatIf = ledger.StartWhatIf(s.db, studioLeader{lease: s.leadership})
@@ -1258,6 +1262,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	}
 	if s.stopDeveloperCosts != nil {
 		s.stopDeveloperCosts()
+	}
+	if s.stopBypassFindings != nil {
+		s.stopBypassFindings()
 	}
 	if s.stopVendorUsage != nil {
 		s.stopVendorUsage()

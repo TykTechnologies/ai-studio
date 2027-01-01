@@ -65,6 +65,19 @@ const (
 // written.
 const policyConfirmInterval = 5 * time.Minute
 
+const (
+	// PolicyFetchInterval is how long a client in use can go without asking:
+	// Claude Code asks every hour, and Codex keeps its copy for one.
+	PolicyFetchInterval = time.Hour
+	policyFetchGrace    = 15 * time.Minute
+)
+
+// PolicyFetchDeadline is how long after its policy changed a client in use, with
+// tokens that live for ttl, can be without the new one.
+func PolicyFetchDeadline(ttl time.Duration) time.Duration {
+	return max(ttl, PolicyFetchInterval) + policyFetchGrace
+}
+
 // SavePolicyClientToken records that c's sign-in was issued a token, with
 // the policy assigned then. What the client was served stays.
 func SavePolicyClientToken(db *gorm.DB, c PolicyClient) error {

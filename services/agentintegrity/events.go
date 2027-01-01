@@ -1,7 +1,7 @@
 // Package agentintegrity tells administrators about integrity alerts of coding
 // agents (Enterprise, TAS-110 and TAS-111): the events, and the notifications made
-// of them. What opens an alert is in models (StoreToolDefinitions,
-// StoreInstructionFiles).
+// of them and of bypass findings (services/bypassfindings). What opens an alert is
+// in models (StoreToolDefinitions, StoreInstructionFiles).
 package agentintegrity
 
 import (

@@ -186,6 +186,9 @@ const (
 const (
 	BypassOpen         = "open"
 	BypassAcknowledged = "acknowledged"
+	// BypassGateway: the Actor is the gateway's own at the vendor, so its use is
+	// the gateway's. It opens no finding again, of any type.
+	BypassGateway = "gateway"
 )
 
 // BypassFinding is a user or key that seems to use a coding agent around the
@@ -198,7 +201,9 @@ type BypassFinding struct {
 	Actor     string     `json:"actor" gorm:"size:255;not null;default:'';uniqueIndex:idx_bypass_findings_actor,where:actor <> '',priority:3"` // VendorUsageDay.Actor
 	AgentType string     `json:"agent_type" gorm:"size:64;not null;default:'';uniqueIndex:idx_bypass_findings_actor,where:actor <> '',priority:4;uniqueIndex:idx_bypass_findings_user,where:actor = '',priority:3"`
 	UserID    uint       `json:"user_id" gorm:"not null;default:0;uniqueIndex:idx_bypass_findings_user,where:actor = '',priority:4;index"` // 0 = not matched
-	// Detail is what was seen last, such as the client's version.
+	// Detail is what was seen, comma-separated, as far as it fits: the client's
+	// versions, the policy pack that applies to the user, or the features that the
+	// vendor reports.
 	Detail         string     `json:"detail" gorm:"size:255;not null;default:''"`
 	Status         string     `json:"status" gorm:"size:16;not null;default:'open';index:idx_bypass_findings_status,priority:1"`
 	FirstSeenAt    time.Time  `json:"first_seen_at" gorm:"not null"`
@@ -209,3 +214,8 @@ type BypassFinding struct {
 
 // TableName pins the table name.
 func (BypassFinding) TableName() string { return "bypass_findings" }
+
+// DeleteUserBypassFindings deletes the findings about a user, with the user.
+func DeleteUserBypassFindings(db *gorm.DB, userID uint) error {
+	return db.Where("user_id = ?", userID).Delete(&BypassFinding{}).Error
+}

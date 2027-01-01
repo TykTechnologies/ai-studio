@@ -18,29 +18,46 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/bypassfindings"
 	"github.com/TykTechnologies/midsommar/v2/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 const (
-	// capPerHour is how many of these notifications a user gets in a UTC hour. The
-	// rest are counted in one more.
-	capPerHour = 10
-	// notificationType is the Type of the notifications.
-	notificationType = "integrity_alert"
-	bodyTemplate     = "integrity_alert.tmpl"
+	// capPerHour is how many notifications of one kind a user gets in a UTC hour.
+	// The rest are counted in one more.
+	capPerHour   = 10
+	bodyTemplate = "integrity_alert.tmpl"
 )
 
-var hourlyCap = notifications.HourlyCap{
-	PerHour:      capPerHour,
-	Kind:         "integrity alert",
-	Type:         notificationType,
-	CountedType:  "integrity_alert_overflow",
-	Prefix:       "integrity_alert",
-	CountedTitle: "Integrity alert (counted in the summary)",
-	SummaryTitle: "More integrity alerts",
-	SummaryText:  "%d more integrity alerts of coding agents since %s UTC. Open the list to see them all.",
+// kind is what a notification is about.
+type kind struct {
+	notifications.HourlyCap
+	page string
 }
+
+var (
+	alerts = kind{notifications.HourlyCap{
+		PerHour:      capPerHour,
+		Kind:         "integrity alert",
+		Type:         "integrity_alert",
+		CountedType:  "integrity_alert_overflow",
+		Prefix:       "integrity_alert",
+		CountedTitle: "Integrity alert (counted in the summary)",
+		SummaryTitle: "More integrity alerts",
+		SummaryText:  "%d more integrity alerts of coding agents since %s UTC. Open the list to see them all.",
+	}, page}
+	findings = kind{notifications.HourlyCap{
+		PerHour:      capPerHour,
+		Kind:         "bypass finding",
+		Type:         "bypass_finding",
+		CountedType:  "bypass_finding_overflow",
+		Prefix:       "bypass_finding",
+		CountedTitle: "Bypass finding (counted in the summary)",
+		SummaryTitle: "More bypass findings",
+		SummaryText:  "%d more findings of coding agents used around the gateway or its policy since %s UTC. Open the list to see them all.",
+	}, bypassfindings.Page}
+)
 
 // Mailer emails a recorded notification to its user, if they want emails
 // (services.NotificationService.EmailOne).
@@ -48,10 +65,10 @@ type Mailer interface {
 	EmailOne(n *models.Notification) error
 }
 
-// Notifications tells the administrators about integrity alerts: users with
-// IsAdmin who want notifications, whatever RBAC role others have. It is a handler of
-// the governance outbox. Emails go through a queue of their own, so a mail server
-// that hangs or fails is no matter for the event.
+// Notifications tells the administrators about integrity alerts and bypass
+// findings: users with IsAdmin who want notifications, whatever RBAC role others
+// have. It is a handler of the governance outbox. Emails go through a queue of their
+// own, so a mail server that hangs or fails is no matter for the event.
 type Notifications struct {
 	db   *gorm.DB
 	tmpl *template.Template
@@ -88,14 +105,27 @@ func (n *Notifications) Stop() {
 // Handle is a governanceoutbox.Handler. An event that comes again notifies only
 // whom it did not notify before.
 func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
-	if e.Topic != agentgovernance.TopicIntegrityAlertOpened {
+	var k kind
+	var title, body, to string
+	var err error
+	switch e.Topic {
+	case agentgovernance.TopicIntegrityAlertOpened:
+		var ev agentgovernance.IntegrityAlertV2
+		if err := json.Unmarshal(e.Payload, &ev); err != nil {
+			return fmt.Errorf("decode integrity alert event %s: %w", e.ID, err)
+		}
+		k, to = alerts, link(ev.AlertID)
+		title, body, err = n.text(ev)
+	case agentgovernance.TopicBypassFindingOpened:
+		var ev agentgovernance.BypassFindingV1
+		if err := json.Unmarshal(e.Payload, &ev); err != nil {
+			return fmt.Errorf("decode bypass finding event %s: %w", e.ID, err)
+		}
+		k, to = findings, bypassfindings.Link(ev.FindingID)
+		title, body, err = n.findingText(ev)
+	default:
 		return nil
 	}
-	var ev agentgovernance.IntegrityAlertV2
-	if err := json.Unmarshal(e.Payload, &ev); err != nil {
-		return fmt.Errorf("decode integrity alert event %s: %w", e.ID, err)
-	}
-	title, body, err := n.text(ev)
 	if err != nil {
 		return err
 	}
@@ -105,11 +135,11 @@ func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
 	}
 	var failed []error
 	for _, id := range admins {
-		m := &models.Notification{NotificationID: hourlyCap.Prefix + ":" + e.ID + ":" + strconv.FormatUint(uint64(id), 10),
-			UserID: id, Type: notificationType, Title: title, Content: body, Link: link(ev.AlertID), SentAt: n.now().UTC()}
-		created, err := hourlyCap.Store(n.db.WithContext(ctx), m, page)
+		m := &models.Notification{NotificationID: k.Prefix + ":" + e.ID + ":" + strconv.FormatUint(uint64(id), 10),
+			UserID: id, Type: k.Type, Title: title, Content: body, Link: to, SentAt: n.now().UTC()}
+		created, err := k.Store(n.db.WithContext(ctx), m, k.page)
 		if err != nil {
-			failed = append(failed, fmt.Errorf("notify user %d of integrity alert event %s: %w", id, e.ID, err))
+			failed = append(failed, fmt.Errorf("notify user %d of event %s: %w", id, e.ID, err))
 			continue
 		}
 		if created != nil && n.mail != nil {
@@ -181,9 +211,48 @@ func (n *Notifications) text(ev agentgovernance.IntegrityAlertV2) (title, body s
 	if ev.AppID != 0 && !tooMany {
 		add("App", strconv.FormatUint(uint64(ev.AppID), 10))
 	}
+	body, err = n.render(headline, facts, advice, ev.URL)
+	return title, body, err
+}
+
+func (n *Notifications) render(headline string, facts []fact, advice, url string) (string, error) {
 	var b bytes.Buffer
-	if err := n.tmpl.Execute(&b, map[string]any{"Headline": headline, "Facts": facts, "Advice": advice, "URL": ev.URL}); err != nil {
-		return "", "", fmt.Errorf("render %s: %w", bodyTemplate, err)
+	if err := n.tmpl.Execute(&b, map[string]any{"Headline": headline, "Facts": facts, "Advice": advice, "URL": url}); err != nil {
+		return "", fmt.Errorf("render %s: %w", bodyTemplate, err)
 	}
-	return title, strings.TrimSpace(b.String()), nil
+	return strings.TrimSpace(b.String()), nil
+}
+
+// findingText is the title and the text about a bypass finding. The vendor's
+// address or key is on the page only.
+func (n *Notifications) findingText(ev agentgovernance.BypassFindingV1) (title, body string, err error) {
+	var headline string
+	switch models.BypassType(ev.Type) {
+	case models.BypassNotOnGateway:
+		title = "Coding agent used around the gateway"
+		headline = "A vendor reports the use of a coding agent on a day on which the user made no call with it through the gateway."
+	case models.BypassUnknownKey:
+		title = "Unknown key at a vendor of coding agents"
+		headline = "A vendor reports the use of a coding agent with a key or service account that no administrator has confirmed."
+	case models.BypassUnverifiedPolicy:
+		title = "Coding agent without a verified policy"
+		headline = "A coding agent called the gateway without a verified managed policy."
+	case models.BypassOldClient:
+		title = "Coding agent with a version that is not allowed"
+		headline = "A coding agent called the gateway with a version that the agent type catalog does not accept."
+	default:
+		title = "Coding agent may go around the gateway"
+		headline = "A coding agent seems to be used around the gateway or its policy."
+	}
+	var facts []fact
+	for _, f := range []fact{{"Vendor", show(ev.Vendor)}, {"Agent type", show(ev.AgentType)}} {
+		if f.Value != "" {
+			facts = append(facts, f)
+		}
+	}
+	if ev.UserID != 0 {
+		facts = append(facts, fact{"User", strconv.FormatUint(uint64(ev.UserID), 10)})
+	}
+	body, err = n.render(headline, facts, "The finding says who or which key it is, and what you can do.", ev.URL)
+	return title, body, err
 }

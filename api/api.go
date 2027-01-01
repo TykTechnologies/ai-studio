@@ -1276,6 +1276,8 @@ func (a *API) setupRoutes() error {
 	v1.POST("/vendor-identities/:vendor/import", authz.Write("vendor-usage"), a.importVendorIdentities)
 	v1.PUT("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.setVendorIdentity)
 	v1.DELETE("/vendor-identities/:vendor/:id", authz.Write("vendor-usage"), a.deleteVendorIdentity)
+	v1.GET("/bypass-findings", authz.Read("vendor-usage"), requireBypassFindings, a.listBypassFindings)
+	v1.PUT("/bypass-findings/:id/status", authz.Write("vendor-usage"), requireBypassFindings, a.setBypassFindingStatus)
 
 	// Retention (TAS-108). The runs' error texts hold SQL for a repair.
 	v1.GET("/retention-settings", authz.FullAdmin, a.getRetentionSettings)

@@ -36,13 +36,6 @@ const (
 // PolicyStates are all states.
 var PolicyStates = []PolicyState{PolicyStateCurrent, PolicyStatePending, PolicyStateBehind, PolicyStateNotInUse, PolicyStateUnknown, PolicyStateNone}
 
-const (
-	// policyFetchInterval is how long a client in use can go without asking:
-	// Claude Code asks every hour, and Codex keeps its copy for one.
-	policyFetchInterval = time.Hour
-	policyFetchGrace    = 15 * time.Minute
-)
-
 // Notes on what is not known of a client.
 const (
 	policyNoteNeverAsked   = "This client has not asked Studio for its policy: it has the policy from a file on the machine, or none."
@@ -69,8 +62,8 @@ func policyClientState(c models.PolicyClient, assigned *models.AgentPolicyAssign
 	sameAsToken := c.ServedPackID == c.AssignedPackID && c.ServedVersion == c.AssignedVersion
 	// A token issued this long after the assignment shows that the client was
 	// in use when it should have asked. One that is switched off isn't behind.
-	usedSince := !c.TokenIssuedAt.Before(c.AssignedAt.Add(policyFetchInterval))
-	if !sameAsToken && usedSince && !now.Before(c.AssignedAt.Add(max(ttl, policyFetchInterval)+policyFetchGrace)) {
+	usedSince := !c.TokenIssuedAt.Before(c.AssignedAt.Add(models.PolicyFetchInterval))
+	if !sameAsToken && usedSince && !now.Before(c.AssignedAt.Add(models.PolicyFetchDeadline(ttl))) {
 		return PolicyStateBehind
 	}
 	if !now.Before(c.TokenIssuedAt.Add(ttl)) {
