@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolcall"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -186,6 +187,7 @@ type ruleRun struct {
 	matches models.WhatIfMatches
 	unclear map[models.WhatIfReason]int64
 	found   map[models.SessionKey]*models.WhatIfMatchedSession
+	listed  []models.SessionKey // those of found that the result has
 }
 
 func (r *ruleRun) add(key models.SessionKey, record *models.LLMChatRecord, tool *askedTool) {
@@ -281,6 +283,7 @@ func (s *whatIfScope) matchRules(ctx context.Context, db *gorm.DB, inputs ToolIn
 }
 
 func (s *whatIfScope) finishRules(db *gorm.DB, calls, checked int64, incomplete []models.WhatIfReason) error {
+	var listed []models.SessionKey // by all rules
 	for _, r := range s.rules {
 		if checked == 0 { // which is not the same as no matches
 			r.out.Skipped = models.WhatIfNoCalls
@@ -302,20 +305,42 @@ func (s *whatIfScope) finishRules(db *gorm.DB, calls, checked int64, incomplete 
 			return cmp.Or(cmp.Compare(y.Matched, x.Matched), cmp.Compare(y.NotEvaluable, x.NotEvaluable), y.Calls[0].At.Compare(x.Calls[0].At),
 				cmp.Compare(a.AppID, b.AppID), cmp.Compare(a.UserID, b.UserID), cmp.Compare(a.SessionID, b.SessionID))
 		})
-		for _, key := range keys[:min(len(keys), maxWhatIfItems)] {
-			var ids []uint
-			if err := ofSession(db.Model(&models.LedgerSessionRollup{}), requestOf(key)).Limit(1).Pluck("id", &ids).Error; err != nil {
-				return err
-			}
-			one := *r.found[key]
-			if len(ids) > 0 {
-				one.SessionRollupID = ids[0]
-			}
-			m.Sessions = append(m.Sessions, one)
-		}
+		r.listed = keys[:min(len(keys), maxWhatIfItems)]
+		listed = append(listed, r.listed...)
 		r.out.Matches = &m
 	}
+	ids, err := rollupIDs(db, listed)
+	if err != nil {
+		return err
+	}
+	for _, r := range s.rules {
+		for _, key := range r.listed {
+			one := *r.found[key]
+			one.SessionRollupID = ids[key]
+			r.out.Matches.Sessions = append(r.out.Matches.Sessions, one)
+		}
+	}
 	return nil
+}
+
+// rollupIDs are the ids of the sessions that have a rollup.
+func rollupIDs(db *gorm.DB, keys []models.SessionKey) (map[models.SessionKey]uint, error) {
+	out := map[models.SessionKey]uint{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	var apps, users []uint
+	var sessions []string
+	for _, k := range keys {
+		apps, users, sessions = append(apps, k.AppID), append(users, k.UserID), append(sessions, k.SessionID)
+	}
+	// Also those of other combinations of the three, which no key asks for.
+	var rows []models.LedgerSessionRollup
+	err := db.Select("id", "app_id", "user_id", "session_id").Where("app_id IN ? AND user_id IN ? AND session_id IN ?", apps, users, sessions).Find(&rows).Error
+	for i := range rows {
+		out[sessionOf(&rows[i])] = rows[i].ID
+	}
+	return out, err
 }
 
 // periodCalls are the calls of the period in all currencies. old says that some are
@@ -383,11 +408,31 @@ func (c *ruleScan) period(s *whatIfScope, kept time.Time) error {
 		if start.Before(from) {
 			start = from
 		}
-		if err := c.read(c.db.Where("called_at >= ? AND called_at < ?", start, to)); err != nil {
+		if err := c.read(f.ledgerCalls(c.db).Where("called_at >= ? AND called_at < ?", start, to)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ledgerCalls leaves out calls that no chat record of the filter's project and agent
+// type belongs to, so that they don't count for the limit. Some that it keeps are not of
+// the filter either: what a client declares can name a type in several ways. All calls of
+// a request stay, as ledger.match needs them.
+func (f *TotalsFilter) ledgerCalls(db *gorm.DB) *gorm.DB {
+	var of []string
+	var args []any
+	if f.ProjectID != nil {
+		of, args = append(of, "COALESCE(r.project_id, 0) = ?"), append(args, *f.ProjectID)
+	}
+	if f.AgentType != nil && *f.AgentType != "" {
+		of, args = append(of, "(r.agent_type_id = ? OR r.agent_type_source = ?)"), append(args, *f.AgentType, authidentity.AgentTypeDeclared)
+	}
+	if len(of) == 0 {
+		return db
+	}
+	return db.Where("EXISTS (SELECT 1 FROM llm_chat_records r WHERE r.request_id = ledger_calls.request_id AND r.app_id = ledger_calls.app_id AND r.llm_id = ledger_calls.llm_id AND "+
+		strings.Join(of, " AND ")+")", args...)
 }
 
 // read gives the rules the tool calls of the model calls that q selects.

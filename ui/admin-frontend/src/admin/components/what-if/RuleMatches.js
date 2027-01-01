@@ -51,6 +51,7 @@ const summary = ({ matched, tool_calls: tools, not_evaluable: unchecked, checked
       : `Of ${formatTokens(tools)} tool calls, none of the ${formatTokens(tools - unchecked)} that could be checked ${done}. It is not known for the other ${formatTokens(unchecked)}.`;
   }
   if (matched > 0) return `Of ${formatTokens(tools)} tool calls, ${formatTokens(matched)} ${done}.`;
+  if (tools === 0 && !partial) return `The ${formatTokens(checked)} model calls asked for no tool calls of this kind.`;
   return partial
     ? `No tool calls in the ${formatTokens(checked)} model calls that were checked ${done}.`
     : `None of the ${formatTokens(tools)} tool calls ${done}.`;

@@ -383,6 +383,38 @@ func TestJudgeInputs_OneIDInManyCalls(t *testing.T) {
 	assert.Fail(t, "one id takes longer", "%s, and %s with others", one, other)
 }
 
+// Each read writes an audit record for each of its sessions, so one has few sessions.
+func TestJudgeInputs_BySession(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, db.AutoMigrate(models.AgentTraceModels()...))
+	key, err := contextledger.NewKey(1, testSecret)
+	require.NoError(t, err)
+	rule := &toolRule{Rule: "shell:git push", Outcome: toolrule.Deny}
+	require.NoError(t, rule.prepare())
+	c := &ruleScan{ctx: t.Context(), db: db, rules: []*ruleRun{{toolRule: rule}}, keys: map[int32]*contextledger.Key{1: key}}
+	const spans, sessions = 2 * inputSpans, 4
+	session, audited, read := map[string]string{}, 0, 0
+	c.inputs = func(_ context.Context, _ uint, ids [][]byte, _ func([]byte, agenttracing.ToolInput)) error {
+		of := map[string]bool{}
+		for _, id := range ids {
+			of[session[string(id)]] = true
+		}
+		audited, read = audited+len(of), read+len(ids)
+		return nil
+	}
+	var tools []*askedTool
+	for i := range spans { // in turns
+		id := fmt.Sprintf("%08d", i)
+		ref := key.ToolRef(id)
+		session[id] = fmt.Sprint("s", i%sessions)
+		tools = append(tools, &askedTool{name: "Bash", agent: "claude_code", ref: string(ref[:]), span: []byte(id), call: &models.LedgerCall{AppID: 1, KeyID: 1, CalledAt: today()}})
+		require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte(id), ParentSpanID: []byte(id), TraceID: []byte("trace"), SessionID: session[id], Kind: clientTool, Name: "x",
+			ToolName: "Bash", StartTime: today(), Status: "ok", ContentState: "full", ToolCallIDs: []string{id}}).Error)
+	}
+	require.NoError(t, c.judgeInputs(tools))
+	assert.Equal(t, []int{spans, sessions}, []int{read, audited})
+}
+
 // The runs of a user that may not read content any more, or whose reads cannot be
 // audited, fail and say so.
 func TestNextWhatIf_ToolInputs(t *testing.T) {

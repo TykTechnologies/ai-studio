@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -241,7 +242,7 @@ func (t *askedTool) needsInput() bool {
 
 func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]*askedTool) error {
 	var rows []models.AgentTraceSpan
-	if err := c.db.Select("span_id", "parent_span_id", "tool_name", "tool_call_ids").
+	if err := c.db.Select("span_id", "session_id", "parent_span_id", "tool_name", "tool_call_ids").
 		Where("app_id = ? AND kind = ? AND start_time >= ? AND start_time <= ?", app, clientTool, from, to).
 		Order("start_time, span_id").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
 		return err
@@ -250,7 +251,7 @@ func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]
 		return errRowLimit
 	}
 	of := map[string][]*askedTool{} // by span
-	var ids [][]byte
+	var spans []*models.AgentTraceSpan
 	for i := range rows {
 		for _, id := range rows[i].ToolCallIDs {
 			for key, k := range c.keys {
@@ -262,15 +263,22 @@ func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]
 				}
 				delete(wanted, at) // the first span counts
 				if of[string(rows[i].SpanID)] == nil {
-					ids = append(ids, rows[i].SpanID)
+					spans = append(spans, &rows[i])
 				}
 				of[string(rows[i].SpanID)] = append(of[string(rows[i].SpanID)], tools...)
 			}
 		}
 	}
-	slices.SortFunc(ids, slices.Compare[[]byte])
-	for some := range slices.Chunk(ids, inputSpans) {
-		if err := c.inputs(c.ctx, app, some, func(id []byte, in agenttracing.ToolInput) {
+	// By session: each read has an audit record for each of its sessions.
+	slices.SortFunc(spans, func(a, b *models.AgentTraceSpan) int {
+		return cmp.Or(cmp.Compare(a.SessionID, b.SessionID), slices.Compare(a.SpanID, b.SpanID))
+	})
+	for some := range slices.Chunk(spans, inputSpans) {
+		ids := make([][]byte, len(some))
+		for i, s := range some {
+			ids[i] = s.SpanID
+		}
+		if err := c.inputs(c.ctx, app, ids, func(id []byte, in agenttracing.ToolInput) {
 			for _, tool := range of[string(id)] {
 				for rule, j := range tool.verdicts {
 					if j.reason == models.WhatIfInputNotCaptured {

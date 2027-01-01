@@ -228,6 +228,12 @@ it("shows that a rule matches nothing when all calls were checked", async () => 
   expect(screen.queryByText(/^Not all calls were checked/)).not.toBeInTheDocument();
 });
 
+it("says when the calls asked for no tools of the rule's kind", async () => {
+  await showRule({ tool_calls: 0 });
+  expect(screen.getByText("The 10 model calls asked for no tool calls of this kind.")).toBeInTheDocument();
+  expect(screen.queryByText(/^None of/)).not.toBeInTheDocument();
+});
+
 const rows = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 
 it("says what happens to calls that were not checked", async () => {

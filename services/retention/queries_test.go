@@ -197,7 +197,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"services/ledger/rollup.go", recordsOnly, "agentCalls", "the context ledger (ContextLedger)"},
 	{"services/ledger/store.go", recordsOnly, "loadRecords addLater", "the context ledger (ContextLedger)"},
 	{"services/ledger/whatif_levers.go", recordsOnly, "recordedWrites", "what-if runs; the guard warns (WhatIf)"},
-	{"services/ledger/whatif_rule.go", recordsOnly, "records", "what-if runs; the guard warns (WhatIf)"},
+	{"services/ledger/whatif_rule.go", recordsOnly, "ledgerCalls records", "what-if runs; the guard warns (WhatIf)"},
 	{"services/performance/recompute.go", recordsOnly, "var chatQuery logQuery routerQuery logPages forEachLogPage", "the performance roller (PerformanceRollups)"},
 	{"services/performance/roller.go", recordsOnly, "rollNew maxIDs", "the performance roller (PerformanceRollups)"},
 	{"services/prices.go", recordsOnly, "recalculateChatRecordCosts chatRecordsPricedBySQL BackfillUnpricedHistory CountUnpricedHistory", "prices records; sealed days keep their cost"},

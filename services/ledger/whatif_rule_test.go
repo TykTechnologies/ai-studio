@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -217,6 +218,89 @@ func TestWhatIfRule_Incomplete(t *testing.T) {
 		assert.Equal(t, models.WhatIfRawExpired, l.Skipped)
 		assert.Nil(t, l.Matches)
 	})
+}
+
+// Newer calls of others don't use up the limit of a run for one project or agent type.
+func TestWhatIfRule_LimitOfAScope_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := newHub(t, db)
+		old := ruleLimits
+		ruleLimits = ruleLimit{4, time.Minute}
+		t.Cleanup(func() { ruleLimits = old })
+		for i, session := range []string{"mine", "others"} {
+			g := h.session(session)
+			g.at = today().Add(time.Hour + time.Duration(i)*time.Minute)
+			for range 4 {
+				g.call(user("go"), asksFor("mcp__jira__delete_issue"))
+			}
+			rows, project := named(g), uint(7+i)
+			for j := range rows.records {
+				r := &rows.records[j]
+				r.ProjectID, r.AgentTypeID, r.AgentTypeSource = &project, "claude_code", string(authidentity.AgentTypeDetected)
+				if session == "mine" { // the client can spell it in two ways
+					r.AgentTypeID, r.AgentTypeSource = []string{"acme-bot", "acme_bot"}[j%2], string(authidentity.AgentTypeDeclared)
+				}
+			}
+			h.put(rows)
+		}
+		h.work()
+		mine, _ := h.stored("mine")
+		project, none := uint(7), uint(0)
+		for name, filter := range map[string]func(*models.WhatIfScope){
+			"project":    func(s *models.WhatIfScope) { s.ProjectID = &project },
+			"agent type": func(s *models.WhatIfScope) { s.AgentType = "acme_bot" },
+			"both":       func(s *models.WhatIfScope) { s.ProjectID, s.AgentType = &project, "acme_bot" },
+		} {
+			m := whatIf(t, db, theDay(filter), toolRuleOf("mcp:jira/*")).Levers[0].Matches
+			require.NotNil(t, m, name)
+			assert.Equal(t, []int64{4, 4, 4}, []int64{m.Calls, m.CheckedCalls, m.Matched}, name)
+			assert.Empty(t, m.Incomplete, name)
+			assert.Equal(t, mine.ID, m.Sessions[0].SessionRollupID, name)
+		}
+		// The calls without a project are those of project 0.
+		require.NoError(t, db.Exec("UPDATE llm_chat_records SET project_id = NULL WHERE project_id = 7").Error)
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			return models.RequestLedgerRoll(tx, models.SessionKey{AppID: 1, UserID: 2, SessionID: "mine"}, today(), h.at)
+		}))
+		h.work()
+		m := whatIf(t, db, theDay(func(s *models.WhatIfScope) { s.ProjectID = &none }), toolRuleOf("mcp:jira/*")).Levers[0].Matches
+		require.NotNil(t, m)
+		assert.Equal(t, []int64{4, 4}, []int64{m.CheckedCalls, m.Matched})
+	})
+}
+
+// The sessions of all rules are looked up together, and each is its own App's and user's.
+func TestFinishRules_Sessions(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	newHub(t, db)
+	s, want := &whatIfScope{}, map[models.SessionKey]uint{}
+	for app := uint(1); app <= 2; app++ {
+		for person := uint(1); person <= 2; person++ {
+			one := models.LedgerSessionRollup{AppID: app, UserID: person, SessionID: "same", StartedAt: today(), EndedAt: today()}
+			if app != person {
+				require.NoError(t, db.Create(&one).Error)
+			}
+			want[sessionOf(&one)] = one.ID // 0 if it has none
+		}
+	}
+	for range 3 {
+		r := &ruleRun{out: &models.WhatIfLever{}, found: map[models.SessionKey]*models.WhatIfMatchedSession{}}
+		for key := range want {
+			r.found[key] = &models.WhatIfMatchedSession{Matched: int64(10*key.AppID + key.UserID), Calls: []models.WhatIfMatchedCall{{At: today()}}}
+		}
+		s.rules = append(s.rules, r)
+	}
+	queries := 0
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }))
+	require.NoError(t, s.finishRules(db, 4, 4, nil))
+	assert.Equal(t, 1, queries)
+	for _, r := range s.rules {
+		var ids []uint
+		for _, one := range r.out.Matches.Sessions {
+			ids = append(ids, one.SessionRollupID)
+		}
+		assert.Equal(t, []uint{0, want[models.SessionKey{AppID: 2, UserID: 1, SessionID: "same"}], want[models.SessionKey{AppID: 1, UserID: 2, SessionID: "same"}], 0}, ids)
+	}
 }
 
 // A call belongs to the day of its chat record, as in the daily figures.
