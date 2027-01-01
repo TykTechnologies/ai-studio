@@ -79,7 +79,9 @@ An acknowledged finding opens again when:
 
 - it comes back after more than 30 days without it,
 - for **No verified policy**, another policy applies to the person, or
-- the address at the vendor was that of a deleted AI Studio user, and a new user has it now.
+- it is now about another AI Studio user, or about none. That happens when a user's email address in AI Studio changes, or when you change or remove who a GitHub user is.
+
+If a finding belonged to no AI Studio user and gets one for the first time, it stays acknowledged: it is still the same account at the vendor. Only an address that a deleted user had before [starts anew](#personal-data).
 
 **An acknowledged key stays known,** however long it isn't used. A new client version or Copilot feature is added to the finding, but doesn't open it.
 
