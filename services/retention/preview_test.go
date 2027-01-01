@@ -195,6 +195,23 @@ func TestPreview_Limits_Postgres(t *testing.T) {
 		assert.False(t, p.More)
 		require.NoError(t, db.Callback().Row().Remove("test:slow"))
 
+		// Too slow only for the date: the number is there.
+		s.previewCount = 5
+		asked = false
+		require.NoError(t, db.Callback().Row().Before("*").Register("test:slow", func(tx *gorm.DB) {
+			if slices.Equal(tx.Statement.Selects, []string{"time_stamp"}) {
+				asked = true
+				<-tx.Statement.Context.Done()
+				_ = tx.AddError(tx.Statement.Context.Err())
+			}
+		}))
+		p, err = s.Preview(ctx, logs, 36)
+		require.NoError(t, err)
+		assert.True(t, asked)
+		assert.EqualValues(t, 5, *p.Records)
+		assert.Nil(t, p.Oldest)
+		require.NoError(t, db.Callback().Row().Remove("test:slow"))
+
 		gone, cancel := context.WithCancel(ctx)
 		cancel()
 		_, err = s.Preview(gone, logs, 36)

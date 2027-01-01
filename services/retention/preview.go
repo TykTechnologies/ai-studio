@@ -67,18 +67,6 @@ func (s *Service) search(ctx context.Context, dataset models.RetentionDataset, o
 		expired = s.expiredChatRecords(db, sealedBefore, out.Cutoff)
 	}
 	expired = expired.Session(&gorm.Session{})
-	order, dated := "time_stamp", "isfinite(time_stamp)" // -infinity has no date
-	if !isPostgres(db) {
-		order, dated = sqliteUTC(order), "1 = 1" // text, in the zone of its writer
-	}
-	var oldest []struct{ TimeStamp time.Time }
-	if err := expired.Select("time_stamp").Where(dated).Order(order).Limit(1).Scan(&oldest).Error; err != nil {
-		return err
-	}
-	if len(oldest) > 0 {
-		at := oldest[0].TimeStamp.UTC()
-		out.Oldest = &at
-	}
 	var n int64
 	if err := db.Table("(?) AS expired", expired.Select("1 AS one").Limit(int(s.previewCount)+1)).Count(&n).Error; err != nil {
 		return err
@@ -98,6 +86,19 @@ func (s *Service) search(ctx context.Context, dataset models.RetentionDataset, o
 		n, out.More = s.previewCount, true
 	}
 	out.Records = &n
+	// Last, as the number matters more: SQLite sorts all that has expired for it.
+	order, dated := "time_stamp", "isfinite(time_stamp)" // -infinity has no date
+	if !isPostgres(db) {
+		order, dated = sqliteUTC(order), "1 = 1" // text, in the zone of its writer
+	}
+	var oldest []struct{ TimeStamp time.Time }
+	if err := expired.Select("time_stamp").Where(dated).Order(order).Limit(1).Scan(&oldest).Error; err != nil {
+		return err
+	}
+	if len(oldest) > 0 {
+		at := oldest[0].TimeStamp.UTC()
+		out.Oldest = &at
+	}
 	return nil
 }
 

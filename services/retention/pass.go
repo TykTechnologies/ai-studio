@@ -63,10 +63,14 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) (runs []Run, err
 		u.watch.mu.Unlock()
 		return nil, unread
 	}
-	off, holdsLease := false, leads
+	off, expires, holdsLease := false, true, leads
 	defer func() {
+		end := err
+		if !expires && errors.Is(err, ErrClock) {
+			end = nil // it only holds up deletions, and there are none
+		}
 		if !off {
-			u.reportEnd(ctx, holdsLease, err)
+			u.reportEnd(ctx, holdsLease, end)
 		}
 	}()
 	runs, err = u.interrupted(ctx)
@@ -77,6 +81,7 @@ func (s *Service) Purge(ctx context.Context, leads func() bool) (runs []Run, err
 	if err != nil {
 		return runs, err
 	}
+	expires = slices.ContainsFunc(settings, func(r models.RetentionSetting) bool { _, ok := daysInEffect(r, 0); return ok })
 	sealedBefore, err := models.SealedBefore(u.db.WithContext(ctx))
 	if err != nil {
 		return runs, err
