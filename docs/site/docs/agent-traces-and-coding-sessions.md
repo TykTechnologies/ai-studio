@@ -130,7 +130,9 @@ Reading the ledger takes the server some work, so it does only a few of these re
 
 ## Tool decisions in a trace
 
-If you use [tool rules](./coding-agent-tool-rules.md), a trace shows what they decided about the agent's tool calls. You need `tool-decisions` read as well as `traces` read.
+A trace can show what your [tool rules](./coding-agent-tool-rules.md) decided about the agent's tool calls. You need `tool-decisions` read as well as `traces` read.
+
+**Writing tool rules is not enough to see decisions here.** The `tyk-ai` hook makes them, so they appear only once it runs on the developer's machine. Without it, a trace shows none.
 
 AI Studio places each decision as exactly as the IDs from the agent allow:
 
@@ -172,7 +174,7 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 
 ## Privacy
 
-**Pseudonyms in traces don't hide people from everyone who can read traces.** Without `trace-content` read, a trace shows end users, the users that agents acted for and external session IDs as pseudonyms. These permissions are enough to find out who is behind one:
+**Pseudonyms in traces don't hide people from everyone who can read traces.** Without `trace-content` read, a trace shows end users, the users that agents acted for and external session IDs as pseudonyms. These are the known ways to find out who is behind one:
 
 | Permissions | How |
 |---|---|
@@ -181,7 +183,7 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 | `traces` and `tool-decisions` read | A tool decision belongs to a user, and its IDs lead to a place in the trace: for Claude Code the exact step, for Codex the turn |
 | `traces` read alone | Someone who already knows a person's ID, email address or session ID can filter by it, and so find that person's sessions and pseudonym |
 
-The built-in roles Viewer, Editor and Auditor have both `traces` and `analytics` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs` and `tool-decisions` read closes the first three ways, but not the last. Anything else that shows a user next to a call's request ID or session ID can also connect the two.
+The built-in roles Viewer, Editor and Auditor have both `traces` and `analytics` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs` and `tool-decisions` read closes the first three of these ways, but not the last. **There can be others:** anything that shows a user next to a call's request ID or session ID can connect the two. So don't rely on a role to keep people in traces anonymous.
 
 **Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, proxy logs (without their bodies), the context ledger, tool decisions and compliance events.
 
