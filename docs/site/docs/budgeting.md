@@ -223,7 +223,9 @@ This provides **eventually-accurate** budget control. There may be a slight over
 
 ### After a gateway restart
 
-From 2.4 a Microgateway stores the spend of LLM budgets, and of the [budgets per user and per agent type](#budgets-per-user-and-per-agent-type-enterprise), in its own database, as it already does for Apps. After a restart it counts on from there. This needs a database that survives the restart. By default a Microgateway doesn't start while AI Studio can't be reached. With `EDGE_START_FROM_LAST_KNOWN_GOOD=true` it can, and then it counts on without AI Studio. See [Starting without a control plane](./edge-gateways.md#starting-without-a-control-plane).
+From 2.4 a Microgateway stores the spend of LLM budgets, and of the [budgets per user and per agent type](#budgets-per-user-and-per-agent-type-enterprise), in its own database, as it already does for Apps. After a restart it counts on from there. This needs a database that survives the restart.
+
+**If AI Studio can't be reached at the restart,** a Microgateway exits by default. With [`EDGE_START_FROM_LAST_KNOWN_GOOD=true`](./edge-gateways.md#starting-without-a-control-plane) it can start and count on, unless it has been without AI Studio for more than 72 hours (the default limit). To also accept App keys then, it needs [full credential sync](./edge-gateways.md#full-credential-sync-enterprise) (`EDGE_CREDENTIAL_SYNC=full`, Enterprise), which works for 24 hours by default. Without it, requests get a 503 until AI Studio is back.
 
 *   **What can be missing:** when the process is killed, the spend since its last write is lost. Writes follow each other within a fraction of a second while there is traffic. A normal shutdown writes everything.
 *   **When the stored spend can't be read at the start:** the blocks and limits the gateway has stored still hold, and it counts from zero until the read works or the next budget pulse arrives. It tries again every 5 seconds. If the stored blocks and limits can't be read either, they aren't enforced until they can be read or the next pulse arrives.
