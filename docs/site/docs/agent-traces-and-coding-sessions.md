@@ -158,7 +158,7 @@ AI Studio never guesses by time. What to expect:
 - **A trace that [sampling](./agent-tracing.md#retention-sampling-and-purge) left out** has no steps or turns to place decisions at.
 - **A decision can arrive late,** because developers' machines send them in the background. Reload the page to see new ones.
 - **A decision never contains the command, the path or the arguments.** What the trace shows of them comes from [content capture](./agent-tracing.md#content-capture).
-- **On a shared account, a decision can have the wrong user.** Decisions made while nobody is signed in belong to whoever signs in next for that agent on that account of the machine.
+- **Before the first sign-in:** decisions made before the first sign-in are recorded for whoever signs in next for that agent on that OS account, which on a shared account may be someone else.
 
 ### When a trace shows no decisions
 
