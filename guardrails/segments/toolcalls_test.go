@@ -339,6 +339,13 @@ func TestGoal(t *testing.T) {
 			guardrails.SegmentContext{UserGoal: "just a string", System: "S"}},
 		{FormatOpenAIResponses, `{"input":[{"role":"developer","content":"D"},{"role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]},{"type":"function_call_output","call_id":"x","output":"o"}]}`,
 			guardrails.SegmentContext{UserGoal: "a\nb", System: "D"}},
+		// A developer message is part of the system prompt on both APIs.
+		{FormatOpenAI, `{"messages":[{"role":"developer","content":"D"},{"role":"user","content":"one"}]}`,
+			guardrails.SegmentContext{UserGoal: "one", System: "D"}},
+		{FormatOpenAI, `{"messages":[{"role":"system","content":"S"},{"role":"user","content":"one"},{"role":"developer","content":[{"type":"text","text":"D"}]}]}`,
+			guardrails.SegmentContext{UserGoal: "one", System: "S\n\nD"}},
+		{FormatOpenAI, `{"messages":[{"role":"developer","content":"D"}]}`, guardrails.SegmentContext{System: "D"}},
+		{FormatOpenAIResponses, `{"input":[{"role":"developer","content":"D"}]}`, guardrails.SegmentContext{System: "D"}},
 		{FormatOpenAI, `not json`, guardrails.SegmentContext{}},
 	}
 	for i, tc := range cases {
