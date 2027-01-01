@@ -6,7 +6,7 @@ import { retentionService } from "../../services/retentionService";
 import { useUnsavedChangesGuard } from "../../../components/unsaved-changes";
 import { PrimaryButton } from "../../styles/sharedStyles";
 import ConfirmRetentionDialog from "./ConfirmRetentionDialog";
-import { NAMES, daysText, methodText, nameOf, needsConfirmation, outcomeText, recordsText, utcDate, utcTime, warningsFor } from "./text";
+import { NAMES, daysText, goesOn, methodText, nameOf, needsConfirmation, outcomeText, recordsText, utcDate, utcTime, warningsFor } from "./text";
 
 const DESCRIPTIONS = {
   llm_chat_records:
@@ -15,7 +15,7 @@ const DESCRIPTIONS = {
   compliance_events: "What filters and guardrails blocked or changed.",
 };
 
-const LastRun = ({ run }) => {
+const LastRun = ({ run, again }) => {
   const text = `${methodText(run.method)}, ${utcTime(run.started_at)}: ${recordsText(run.rows_removed)} removed${
     run.method === "late" ? "" : `, from before ${utcDate(run.cutoff)}`
   }. ${outcomeText(run.outcome)}.`;
@@ -32,7 +32,9 @@ const LastRun = ({ run }) => {
       <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", my: 1 }}>
         {run.error}
       </Typography>
-      Each check tries again. This stays here until a later run has something to do.
+      {again
+        ? "Each check tries again. This stays here until a later run has something to do."
+        : "Everything is kept now, so this isn't tried again."}
     </Alert>
   );
 };
@@ -146,7 +148,7 @@ const DatasetSection = ({ stored, purge, notice, onSaved, onConflict, onUnknown 
           </Typography>
         )}
         {stored.last_runs.map((run) => (
-          <LastRun key={run.id} run={run} />
+          <LastRun key={run.id} run={run} again={goesOn(stored, run)} />
         ))}
       </Stack>
       {preview && (

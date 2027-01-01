@@ -1,6 +1,6 @@
 import React from "react";
 import { Alert, Stack, Typography } from "@mui/material";
-import { NAMES, NEXT_CHECK, daysText, nameOf, utcTime } from "./text";
+import { NAMES, NEXT_CHECK, daysText, goesOn, nameOf, utcTime } from "./text";
 
 const describe = ({ state, step, dataset, reason }) => {
   switch (state) {
@@ -27,7 +27,7 @@ const describe = ({ state, step, dataset, reason }) => {
 /** What the purge does now. "idle" says nothing of a data set whose run failed, so that is added. */
 const PurgeStatus = ({ purge, datasets }) => {
   const [severity, text] = describe(purge);
-  const failed = datasets.filter((d) => d.last_runs.some((r) => r.outcome === "failed")).map((d) => NAMES[d.dataset]);
+  const failed = datasets.filter((d) => d.last_runs.some((r) => r.outcome === "failed" && goesOn(d, r))).map((d) => NAMES[d.dataset]);
   const totals = purge.daily_totals;
   return (
     <Stack spacing={1}>

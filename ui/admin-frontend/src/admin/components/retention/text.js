@@ -27,6 +27,12 @@ const OUTCOMES = {
 };
 export const outcomeText = (outcome) => OUTCOMES[outcome] || outcome;
 
+/**
+ * Whether the checks still do what a run did: without a period nothing is deleted,
+ * but late records are still added to the daily totals.
+ */
+export const goesOn = (stored, run) => run.method === "late" || stored.days_in_effect !== null;
+
 /** The warnings that apply to a period of that many days. */
 export const warningsFor = (warnings, days) => warnings.filter((w) => w.below_days === 0 || days < w.below_days);
 

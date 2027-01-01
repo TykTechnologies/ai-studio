@@ -5,8 +5,10 @@ import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import theme from "../theme";
 import apiClient from "../utils/apiClient";
+import { useUnsavedChangesGuard } from "../../components/unsaved-changes";
 import RetentionSettings from "./RetentionSettings";
 
+jest.mock("../../components/unsaved-changes", () => ({ useUnsavedChangesGuard: jest.fn() }));
 jest.mock("../utils/apiClient", () => ({ get: jest.fn(), put: jest.fn() }));
 
 const SEEN = "2026-12-01T10:11:12.123456Z";
@@ -178,6 +180,44 @@ describe("RetentionSettings", () => {
     expect(apiClient.put).not.toHaveBeenCalled();
   });
 
+  it("saves nothing when the dialog is closed with Escape or a click beside it", async () => {
+    await renderPage();
+    const closings = [
+      (dialog) => fireEvent.keyDown(dialog, { key: "Escape" }),
+      (dialog) => {
+        const beside = dialog.closest(".MuiDialog-container");
+        fireEvent.mouseDown(beside);
+        fireEvent.click(beside);
+      },
+    ];
+    for (const close of closings) {
+      enter("Proxy logs", "90");
+      fireEvent.click(saveButton("Proxy logs"));
+      close(await screen.findByRole("dialog"));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    }
+    expect(apiClient.put).not.toHaveBeenCalled();
+  });
+
+  it("saves once, and can't be closed while it saves", async () => {
+    await renderPage();
+    enter("Proxy logs", "90");
+    fireEvent.click(saveButton("Proxy logs"));
+    const dialog = await screen.findByRole("dialog");
+    const answer = apiClient.put.getMockImplementation();
+    let finish;
+    apiClient.put.mockImplementation((...args) => new Promise((resolve) => (finish = () => resolve(answer(...args)))));
+    const button = within(dialog).getByRole("button", { name: "Save and delete" });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await act(async () => finish());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(apiClient.put).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [{ records: 1000000, more_records: true }, "This deletes more than 1,000,000 records."],
     [{ records: 1000000, more_records: true, up_to: true }, "More than 1,000,000 records are that old, and are deleted."],
@@ -192,6 +232,9 @@ describe("RetentionSettings", () => {
     fireEvent.click(saveButton("Chat records"));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(text);
+    const canStay = "Some of them can stay for now: those of a day whose daily total has to be repaired first.";
+    if (over.up_to) expect(dialog).toHaveTextContent(canStay);
+    else expect(dialog).not.toHaveTextContent(canStay);
     if (over.oldest === null) expect(dialog).not.toHaveTextContent("The oldest");
     expect(dialog).toHaveTextContent(
       "Chat records are first added up into daily totals, so their deletion can start later than that of other records. With a lot of history, removing everything can take many hours.",
@@ -208,6 +251,16 @@ describe("RetentionSettings", () => {
     expect(dialog).not.toHaveTextContent("10 minutes");
   });
 
+  it.each([
+    [{ state: "failed", reason: "no space." }, "The last check failed, and nothing is deleted until one succeeds: no space."],
+    [{ state: "overdue" }, "No replica has reported a check lately. Nothing is deleted until one does."],
+  ])("says what the deletion depends on: %j", async (purge, text) => {
+    await renderPage({ purge });
+    enter("Proxy logs", "90");
+    fireEvent.click(saveButton("Proxy logs"));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(text);
+  });
+
   it("saves a longer period, and keeping everything, without asking", async () => {
     await renderPage({ logs: kept(90) });
     enter("Proxy logs", "120");
@@ -215,6 +268,7 @@ describe("RetentionSettings", () => {
     await waitFor(() => expect(section("Proxy logs").getByText("Saved.")).toBeInTheDocument());
     expect(apiClient.put).toHaveBeenLastCalledWith("/retention-settings/proxy_logs", { retention_days: 120, updated_at: SEEN, confirm: false });
     fireEvent.click(section("Proxy logs").getByLabelText("Keep everything"));
+    expect(section("Proxy logs").getByText(/Once saved, no more proxy logs expire/)).toBeInTheDocument();
     fireEvent.click(saveButton("Proxy logs"));
     await waitFor(() =>
       expect(apiClient.put).toHaveBeenLastCalledWith("/retention-settings/proxy_logs", {
@@ -334,8 +388,34 @@ describe("RetentionSettings", () => {
     const alert = section("Chat records").getByRole("alert");
     expect(alert).toHaveTextContent("Deletion, 2026-12-31 10:00 UTC: 1,234 records removed, from before 2026-10-01. Failed.");
     expect(alert).toHaveTextContent("expired chat records that were not deleted: 7");
+    expect(alert).toHaveTextContent("Each check tries again.");
     expect(section("Chat records").getByText(/Adding late records to daily totals, 2026-12-31 11:00 UTC/)).toBeInTheDocument();
     expect(section("Last runs").getByText("Failed: expired chat records that were not deleted: 7")).toBeInTheDocument();
+  });
+
+  it("doesn't say that a failed deletion is tried again once everything is kept", async () => {
+    const late = run({ id: 2, method: "late", outcome: "failed", error: "still tried" });
+    await renderPage({ logs: { last_runs: [run({ dataset: "proxy_logs", outcome: "failed", error: "old" })] }, chats: { last_runs: [late] } });
+    expect(section("Proxy logs").getByRole("alert")).toHaveTextContent("Everything is kept now, so this isn't tried again.");
+    expect(section("Chat records").getByRole("alert")).toHaveTextContent("Each check tries again.");
+    expect(section("Status").getByText("The last run failed for: Chat records. See below.")).toBeInTheDocument();
+  });
+
+  it("warns before a typed period is lost", async () => {
+    await renderPage();
+    expect(useUnsavedChangesGuard).not.toHaveBeenCalledWith(true);
+    enter("Proxy logs", "90");
+    expect(useUnsavedChangesGuard).toHaveBeenCalledWith(true);
+  });
+
+  it("says when the last runs can't be loaded", async () => {
+    await renderPage();
+    apiClient.get.mockImplementation((url) =>
+      url === "/retention-runs" ? Promise.reject(failure(500, "no runs")) : Promise.resolve({ data: { data: answers[url] } }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("no runs")).toBeInTheDocument();
+    expect(section("Last runs").queryByText("Nothing was deleted yet.")).not.toBeInTheDocument();
   });
 
   it.each([
