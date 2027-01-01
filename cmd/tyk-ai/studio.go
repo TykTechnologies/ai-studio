@@ -46,8 +46,8 @@ func (a *app) get(ctx context.Context, t cliflags.Target, path, etag string, tok
 	return a.ask(ctx, t, http.MethodGet, path, etag, nil, tokenTimeout, timeout)
 }
 
-// post is get for sending body, which is JSON. Its errors are also errBusy and
-// errRefused.
+// post is get for sending body, which is JSON. Its errors are also errBusy,
+// errRefused and errTooLarge.
 func (a *app) post(ctx context.Context, t cliflags.Target, path string, body []byte, tokenTimeout, timeout time.Duration) (*answer, error) {
 	return a.ask(ctx, t, http.MethodPost, path, "", body, tokenTimeout, timeout)
 }
@@ -57,8 +57,13 @@ type errBusy struct{ after time.Duration }
 
 func (e errBusy) Error() string { return "AI Studio is busy" }
 
-// errRefused is a 400 or 413 to a post: the same body gets the same answer.
-var errRefused = errors.New("AI Studio refuses the request")
+// errRefused is a 400 or 413 to a post with the error invalid_request: the same
+// body gets the same answer. Studio has that one, but so can a sign-in proxy in
+// front of it.
+var errRefused = errors.New("the request is refused, by AI Studio or by something in front of it")
+
+// errTooLarge is any other 413 to a post, which a smaller body may not get.
+var errTooLarge = errors.New("something in front of AI Studio does not take a request of this size")
 
 func (a *app) ask(ctx context.Context, t cliflags.Target, method, path, etag string, body []byte, tokenTimeout, timeout time.Duration) (*answer, error) {
 	tokenCtx, cancel := context.WithTimeout(ctx, tokenTimeout)
@@ -120,8 +125,10 @@ func (a *app) ask(ctx context.Context, t cliflags.Target, method, path, etag str
 	case method == http.MethodPost && res.StatusCode == http.StatusTooManyRequests:
 		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After")) // the nearest int if it is out of range
 		return nil, fmt.Errorf("%w: %w", login.ErrUnavailable, errBusy{time.Duration(min(max(seconds, 1), int(syncTimeout/time.Second))) * time.Second})
-	case method == http.MethodPost && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusRequestEntityTooLarge):
+	case method == http.MethodPost && refused.Error == "invalid_request" && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusRequestEntityTooLarge):
 		return nil, fmt.Errorf("%w: %s", errRefused, detail)
+	case method == http.MethodPost && res.StatusCode == http.StatusRequestEntityTooLarge:
+		return nil, fmt.Errorf("%w: %s", errTooLarge, detail)
 	case res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests:
 		return nil, unavailable(detail)
 	case res.StatusCode == http.StatusUnauthorized && refused.Error == "invalid_token":

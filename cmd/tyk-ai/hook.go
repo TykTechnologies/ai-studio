@@ -277,6 +277,19 @@ func (a *app) replaced(t cliflags.Target, id string) bool {
 	return err == nil && now != id
 }
 
+// isUploadResult reports whether body is what Studio answers once it has dealt
+// with an upload (toolrules.Result): an object with at least its three numbers.
+// Something else can answer 200 in its place, such as a proxy, or an older Studio
+// with its web page. Then nothing was stored.
+func isUploadResult(body []byte) bool {
+	var r struct {
+		Stored  *uint `json:"stored"`
+		NotKept *uint `json:"not_kept"`
+		Refused *uint `json:"refused"`
+	}
+	return json.Unmarshal(body, &r) == nil && r.Stored != nil && r.NotKept != nil && r.Refused != nil
+}
+
 func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error {
 	send := func(ctx context.Context, body any, size int) error {
 		raw, err := json.Marshal(body)
@@ -284,7 +297,10 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 			return err
 		}
 		for {
-			_, err := a.post(ctx, t, "/tool-rules/decisions", raw, httpx.Timeout, 3*httpx.Timeout)
+			res, err := a.post(ctx, t, "/tool-rules/decisions", raw, httpx.Timeout, 3*httpx.Timeout)
+			if err == nil && !isUploadResult(res.body) {
+				err = fmt.Errorf("%w: %d, but not the result of an upload; check the address of AI Studio", login.ErrUnexpected, res.status)
+			}
 			var busy errBusy
 			switch {
 			case errors.As(err, &busy):
@@ -295,6 +311,8 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 				continue
 			case errors.Is(err, errRefused):
 				err = fmt.Errorf("%w: %w", hook.ErrRefused, err)
+			case errors.Is(err, errTooLarge):
+				return fmt.Errorf("%w: %w", hook.ErrRefused, err) // Studio did not get it, so it needs no pause
 			case err != nil:
 				return err
 			}
@@ -309,16 +327,12 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 		Dropped   *hook.Dropped   `json:"dropped,omitempty"`
 	}
 	err := q.Send(ctx, func(ctx context.Context, d []hook.Decision) error { return send(ctx, batch{Decisions: d}, len(d)) })
-	if err != nil {
+	if err != nil && !errors.Is(err, hook.ErrGivenUp) {
 		return err
 	}
-	return q.SendDropped(ctx, func(ctx context.Context, d hook.Dropped) error {
-		err := send(ctx, batch{Decisions: []hook.Decision{}, Dropped: &d}, 1)
-		if errors.Is(err, hook.ErrRefused) {
-			return nil
-		}
-		return err
-	})
+	return errors.Join(err, q.SendDropped(ctx, func(ctx context.Context, d hook.Dropped) error {
+		return send(ctx, batch{Decisions: []hook.Decision{}, Dropped: &d}, 1)
+	}))
 }
 
 // sleep waits for d, or until ctx ends.

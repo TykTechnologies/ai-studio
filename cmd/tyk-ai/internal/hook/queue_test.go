@@ -2,6 +2,7 @@ package hook
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -99,9 +101,10 @@ func TestQueue_Refused(t *testing.T) {
 		}
 		return true, nil
 	}
-	require.NoError(t, q.Send(t.Context(), s.send))
+	require.ErrorIs(t, q.Send(t.Context(), s.send), ErrGivenUp)
 	assert.Len(t, s.stored, 8, "only the bad one is lost")
 	assert.NotContains(t, s.stored, "id4")
+	assert.Equal(t, 1, q.dropped("dropped.json")[""].Count)
 }
 
 func TestQueue_SameCall(t *testing.T) {
@@ -329,4 +332,245 @@ func TestQueue_Busy(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	require.ErrorIs(t, q.Add(ctx, decision("one")), errBusy)
+}
+
+// behindLimit is a studio behind something that takes at most limit bytes.
+func behindLimit(limit int) (s *studio, tries *int) {
+	tries = new(int)
+	s = &studio{stored: map[string]int{}}
+	s.answer = func(batch []Decision) (bool, error) {
+		*tries++
+		if raw, _ := json.Marshal(batch); len(raw) > limit {
+			return false, ErrRefused
+		}
+		return true, nil
+	}
+	return s, tries
+}
+
+func large(d *Decision) { d.SessionID = strings.Repeat("s", 2000) }
+
+// TestQueue_TooLarge: a decision that is too large on its own does not hold up the
+// others, wherever it is. It is counted, and the error says so.
+func TestQueue_TooLarge(t *testing.T) {
+	for _, at := range [][]int{{0}, {7}, {18}, {0, 1}, {0, 1, 2, 3, 17}} {
+		q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+		for i := range 20 {
+			d := decision(fmt.Sprint("id", i))
+			if slices.Contains(at, i) {
+				large(d)
+			}
+			require.NoError(t, q.Add(t.Context(), d))
+		}
+		s, _ := behindLimit(1000)
+		err := q.Send(t.Context(), s.send)
+		require.ErrorIs(t, err, ErrGivenUp, at)
+		assert.ErrorContains(t, err, fmt.Sprintf(": %d, which are refused also on their own", len(at)))
+		assert.Len(t, s.stored, 20-len(at), at)
+		assert.Equal(t, len(at), q.dropped("dropped.json")["u"].Count, at)
+		for id, n := range s.stored {
+			assert.Equal(t, 1, n, id)
+		}
+		require.NoError(t, q.Send(t.Context(), s.send), "nothing is left")
+	}
+}
+
+// TestQueue_LargeOnesWait: what is too large waits if no other one is left that can
+// show that it is the decision. The next ones do.
+func TestQueue_LargeOnesWait(t *testing.T) {
+	q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+	s, _ := behindLimit(1000)
+	add := func(id string, change ...func(*Decision)) {
+		require.NoError(t, q.Add(t.Context(), decision(id, change...)))
+	}
+	add("small1")
+	add("large1", large)
+	add("large2", large)
+	for range 2 {
+		err := q.Send(t.Context(), s.send)
+		require.ErrorIs(t, err, ErrRefused)
+		require.NotErrorIs(t, err, ErrGivenUp)
+	}
+	assert.Equal(t, map[string]int{"small1": 1}, s.stored)
+	assert.Empty(t, q.dropped("dropped.json"))
+	add("small2")
+	add("small3")
+	require.ErrorIs(t, q.Send(t.Context(), s.send), ErrGivenUp)
+	assert.Equal(t, map[string]int{"small1": 1, "small2": 1, "small3": 1}, s.stored)
+	assert.Equal(t, 2, q.dropped("dropped.json")["u"].Count)
+	require.NoError(t, q.Send(t.Context(), s.send))
+}
+
+// TestQueue_GivenUpWhileHooksCount: both change the same number.
+func TestQueue_GivenUpWhileHooksCount(t *testing.T) {
+	const each = 50
+	q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range each {
+			unlock, err := q.lock(context.Background(), "queue.lock")
+			if assert.NoError(t, err) {
+				assert.NoError(t, q.drop(map[string]int{"u": 1}))
+				unlock()
+			}
+		}
+	}()
+	for i := range each {
+		require.NoError(t, q.Add(t.Context(), decision(fmt.Sprint("large", i), large)))
+		require.NoError(t, q.Add(t.Context(), decision(fmt.Sprint("small", i))))
+		s, _ := behindLimit(1000)
+		require.ErrorIs(t, q.Send(t.Context(), s.send), ErrGivenUp)
+	}
+	<-done
+	assert.Equal(t, 2*each, q.dropped("dropped.json")["u"].Count)
+}
+
+// TestQueue_NothingGetsThrough: if single decisions are all too large, all of them
+// stay, with few tries. It is the same with only one, until another one comes that
+// gets through.
+func TestQueue_NothingGetsThrough(t *testing.T) {
+	q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+	for i := range 400 {
+		require.NoError(t, q.Add(t.Context(), decision(fmt.Sprint("id", i))))
+	}
+	s, tries := behindLimit(10)
+	for range 3 {
+		*tries = 0
+		require.ErrorIs(t, q.Send(t.Context(), s.send), ErrRefused)
+		assert.LessOrEqual(t, *tries, 13)
+	}
+	assert.Empty(t, q.dropped("dropped.json"))
+	s, _ = behindLimit(1 << 20)
+	require.NoError(t, q.Send(t.Context(), s.send))
+	assert.Len(t, s.stored, 400)
+
+	require.NoError(t, q.Add(t.Context(), decision("large", large)))
+	s, _ = behindLimit(1000)
+	for range 2 {
+		require.ErrorIs(t, q.Send(t.Context(), s.send), ErrRefused)
+	}
+	assert.Empty(t, q.dropped("dropped.json"))
+	require.NoError(t, q.Add(t.Context(), decision("later")))
+	require.ErrorIs(t, q.Send(t.Context(), s.send), ErrGivenUp)
+	assert.Equal(t, map[string]int{"later": 1}, s.stored)
+	assert.Equal(t, 1, q.dropped("dropped.json")["u"].Count)
+}
+
+// TestQueue_StopsGettingThrough: from some time on nothing gets through any more.
+// No decision is given up for what got through before.
+func TestQueue_StopsGettingThrough(t *testing.T) {
+	q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+	for i := range 100 {
+		require.NoError(t, q.Add(t.Context(), decision(fmt.Sprint("id", i))))
+	}
+	all, _ := behindLimit(300)
+	none, _ := behindLimit(10)
+	uploads := 0
+	require.ErrorIs(t, q.Send(t.Context(), func(ctx context.Context, d []Decision) error {
+		if uploads++; uploads > 20 {
+			return none.send(ctx, d)
+		}
+		return all.send(ctx, d)
+	}), ErrRefused)
+	assert.NotEmpty(t, all.stored)
+	assert.Empty(t, q.dropped("dropped.json"))
+	require.NoError(t, q.Send(t.Context(), func(ctx context.Context, d []Decision) error {
+		for _, d := range d {
+			assert.Zero(t, all.stored[d.ID], "%s is stored already", d.ID)
+			all.stored[d.ID]++
+		}
+		return nil
+	}))
+	assert.Len(t, all.stored, 100)
+}
+
+// TestQueue_Progress: what Studio has stored is not sent again when a later upload
+// fails, so that a limit for a few decisions only takes more syncs.
+func TestQueue_Progress(t *testing.T) {
+	q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+	for i := range 300 {
+		require.NoError(t, q.Add(t.Context(), decision(fmt.Sprintf("id%03d", i))))
+	}
+	s, _ := behindLimit(300) // two or three
+	ended := errors.New("the time is over")
+	syncs := 0
+	for err := error(nil); ; syncs++ {
+		stored := len(s.stored)
+		uploads := 0
+		err = q.Send(t.Context(), func(ctx context.Context, d []Decision) error {
+			if uploads++; uploads > 50 {
+				return ended
+			}
+			return s.send(ctx, d)
+		})
+		if err == nil {
+			break
+		}
+		require.ErrorIs(t, err, ended)
+		require.Greater(t, len(s.stored), stored+20)
+	}
+	assert.Positive(t, syncs)
+	assert.Len(t, s.stored, 300)
+	for id, n := range s.stored {
+		assert.Equal(t, 1, n, id)
+	}
+}
+
+// TestQueue_ManyRefused: several that are refused on their own, also the shortest
+// ones, do not hold up the others for ever.
+func TestQueue_ManyRefused(t *testing.T) {
+	q, s := Queue{Dir: t.TempDir(), Login: "l", User: "u"}, &studio{stored: map[string]int{}}
+	for i := range 20 {
+		id := fmt.Sprint("b", i)
+		if i%2 == 1 {
+			id = fmt.Sprint("good", i)
+		}
+		require.NoError(t, q.Add(t.Context(), decision(id)))
+	}
+	s.answer = func(batch []Decision) (bool, error) {
+		if slices.ContainsFunc(batch, func(d Decision) bool { return d.ID[0] == 'b' }) {
+			return false, ErrRefused
+		}
+		return true, nil
+	}
+	for range 200 {
+		_ = q.Send(t.Context(), s.send)
+	}
+	assert.Len(t, s.stored, 10)
+	// The last ones wait if no other one is left.
+	left, err := readQueue(q.path("sending.jsonl"))
+	require.NoError(t, err)
+	assert.Equal(t, 10, q.dropped("dropped.json")["u"].Count+len(left))
+}
+
+// TestQueue_GivenUpThenFails: some are given up, and a later upload fails. The
+// error is that one, with the number, which goes out with a later sync.
+func TestQueue_GivenUpThenFails(t *testing.T) {
+	q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+	require.NoError(t, q.Add(t.Context(), decision("large", large)))
+	for i := range 5 {
+		require.NoError(t, q.Add(t.Context(), decision(fmt.Sprint("id", i))))
+	}
+	s, _ := behindLimit(1000)
+	offline := errors.New("offline")
+	err := q.Send(t.Context(), func(ctx context.Context, d []Decision) error {
+		if len(s.stored) > 0 {
+			return offline
+		}
+		return s.send(ctx, d)
+	})
+	require.ErrorIs(t, err, offline)
+	require.NotErrorIs(t, err, ErrGivenUp)
+	assert.ErrorContains(t, err, "1 given up")
+	assert.Len(t, s.stored, 1)
+
+	require.NoError(t, q.Send(t.Context(), s.send))
+	assert.Len(t, s.stored, 5)
+	count := 0
+	require.NoError(t, q.SendDropped(t.Context(), func(_ context.Context, d Dropped) error {
+		count += d.Count
+		return nil
+	}))
+	assert.Equal(t, 1, count)
 }
