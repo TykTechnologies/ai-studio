@@ -2,11 +2,15 @@ import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter } from "react-router-dom";
 import testTheme from "../utils/testTheme";
 import apiClient from "../utils/apiClient";
 import DeveloperCosts, { progressText } from "./DeveloperCosts";
 
 jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+
+let mockGranted;
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }) }));
 
 const usd = (amount) => ({ currency: "USD", amount });
 const eur = (amount) => ({ currency: "EUR", amount });
@@ -46,17 +50,27 @@ const respond = () =>
 const renderPage = () =>
   render(
     <ThemeProvider theme={testTheme}>
-      <DeveloperCosts />
+      <MemoryRouter>
+        <DeveloperCosts />
+      </MemoryRouter>
     </ThemeProvider>,
   );
 const lastParams = () => apiClient.get.mock.calls[apiClient.get.mock.calls.length - 1][1].params;
 
 describe("DeveloperCosts", () => {
   beforeEach(() => {
+    mockGranted = () => true;
     progress = complete;
     respond();
   });
   afterEach(() => jest.resetAllMocks());
+
+  test("asks for nothing without the permission to read analytics", async () => {
+    mockGranted = (p) => p === "vendor-usage:read";
+    renderPage();
+    expect(await screen.findByTestId("permission-denied-panel")).toHaveTextContent("Analytics: read");
+    expect(apiClient.get.mock.calls.filter(([path]) => path.includes("developer-costs"))).toEqual([]);
+  });
 
   test("shows each currency on its own, and says what is not in the total", async () => {
     renderPage();

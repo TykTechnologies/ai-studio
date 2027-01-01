@@ -239,13 +239,14 @@ func (b *builder) vendors() error {
 	passed := map[string]map[string]bool{}
 	for vendor, all := range actors {
 		slices.Sort(all)
-		p, err := vendorusage.LoadPeople(b.db, vendor, slices.Compact(all))
+		all = slices.Compact(all)
+		p, err := vendorusage.LoadPeople(b.db, vendor, all)
 		if err != nil {
 			return err
 		}
 		people[vendor], passed[vendor] = p, map[string]bool{}
 		var some []string
-		for _, actor := range slices.Compact(all) {
+		for _, actor := range all {
 			if gone, ok := p.Until(actor); ok && !gone.Before(b.from) && gone.Before(last) {
 				some = append(some, actor)
 				passed[vendor][actor] = true

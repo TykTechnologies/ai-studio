@@ -18,6 +18,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import ConfirmationDialog from "../common/ConfirmationDialog";
 import Section from "../common/Section";
 import { useLoaded } from "../agent-policies/useAgentPolicies";
 import { formatMoney } from "../coding-agents/format";
@@ -28,6 +29,8 @@ import { PrimaryButton } from "../../styles/sharedStyles";
 const today = () => new Date().toISOString().slice(0, 10);
 
 const PriceDialog = ({ vendors, price, onClose, onSaved }) => {
+  // A price is stored by vendor and day: with another one, it would be a second price.
+  const exists = price.id !== undefined;
   const [input, setInput] = useState({
     vendor: price.vendor || vendors[0]?.id || "",
     valid_from: price.valid_from || `${today().slice(0, 7)}-01`,
@@ -69,7 +72,7 @@ const PriceDialog = ({ vendors, price, onClose, onSaved }) => {
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             {error && <Alert severity="error">{error}</Alert>}
-            <TextField select label="Vendor" value={input.vendor} onChange={set("vendor")}>
+            <TextField select label="Vendor" value={input.vendor} onChange={set("vendor")} disabled={exists}>
               {vendors.map((v) => (
                 <MenuItem key={v.id} value={v.id}>
                   {v.name}
@@ -82,8 +85,13 @@ const PriceDialog = ({ vendors, price, onClose, onSaved }) => {
               type="date"
               value={input.valid_from}
               onChange={set("valid_from")}
+              disabled={exists}
               InputLabelProps={{ shrink: true }}
-              helperText="Applies from this day until the next price of the vendor. A price for the same day is replaced."
+              helperText={
+                exists
+                  ? "To change the vendor or the day, delete this price and add another one."
+                  : "Applies from this day until the next price of the vendor. A price for the same day is replaced."
+              }
             />
             <TextField label="Price of a seat per month" type="number" inputProps={{ min: 0, step: "any" }} value={input.price} onChange={set("price")} />
             <TextField label="Currency" value={input.currency} onChange={set("currency")} helperText="A code of three letters, such as USD." />
@@ -113,13 +121,17 @@ const PriceDialog = ({ vendors, price, onClose, onSaved }) => {
 const SeatPrices = ({ canWrite, canDelete }) => {
   const { data, error, reload } = useLoaded(listSeatPrices);
   const [editing, setEditing] = useState(null);
+  const [removing, setRemoving] = useState(null);
   const [failed, setFailed] = useState("");
   const names = Object.fromEntries((data?.vendors || []).map((v) => [v.id, v.name]));
 
-  const remove = async (p) => {
+  const nameOf = (p) => `${names[p.vendor] || p.vendor} from ${p.valid_from}`;
+
+  const remove = async () => {
+    setRemoving(null);
     setFailed("");
     try {
-      await deleteSeatPrice(p.id);
+      await deleteSeatPrice(removing.id);
       await reload();
     } catch (err) {
       setFailed(errorDetail(err, "The price could not be deleted."));
@@ -150,7 +162,7 @@ const SeatPrices = ({ canWrite, canDelete }) => {
             </TableHead>
             <TableBody>
               {data.data.map((p) => {
-                const name = `${names[p.vendor] || p.vendor} from ${p.valid_from}`;
+                const name = nameOf(p);
                 return (
                   <TableRow key={p.id}>
                     <TableCell>{names[p.vendor] || p.vendor}</TableCell>
@@ -165,7 +177,7 @@ const SeatPrices = ({ canWrite, canDelete }) => {
                           </Button>
                         )}
                         {canDelete && (
-                          <Button size="small" color="error" onClick={() => remove(p)} aria-label={`Delete the price of ${name}`}>
+                          <Button size="small" color="error" onClick={() => setRemoving(p)} aria-label={`Delete the price of ${name}`}>
                             Delete
                           </Button>
                         )}
@@ -185,6 +197,24 @@ const SeatPrices = ({ canWrite, canDelete }) => {
           </Box>
         )}
       </Stack>
+      <ConfirmationDialog
+        open={Boolean(removing)}
+        title="Delete this seat price?"
+        message={
+          removing
+            ? `This is the price of ${nameOf(removing)}. Without it, the vendor's earlier price applies until the next one. If there is no earlier price, the seats of those days cost nothing. This also changes the costs of past months.`
+            : ""
+        }
+        buttonLabel="Delete seat price"
+        onConfirm={remove}
+        onCancel={() => setRemoving(null)}
+        iconName="triangle-exclamation"
+        iconColor="background.buttonCritical"
+        titleColor="text.criticalDefault"
+        backgroundColor="background.surfaceCriticalDefault"
+        borderColor="border.criticalDefaultSubdue"
+        primaryButtonComponent="danger"
+      />
       {editing && (
         <PriceDialog
           vendors={data.vendors}

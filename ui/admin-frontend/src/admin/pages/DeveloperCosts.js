@@ -3,6 +3,8 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import DataTable from "../components/common/DataTable";
 import DateRangePicker from "../components/common/DateRangePicker";
 import Section from "../components/common/Section";
+import RequirePermission from "../components/rbac/RequirePermission";
+import { P } from "../rbac/permissions";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
 import { apiError, daysAgo, formatMoney, formatTime } from "../components/coding-agents/format";
 import { getDeveloperCostEntries, getDeveloperCosts } from "../services/developerCostsService";
@@ -130,7 +132,7 @@ const VIEWS = [
   { id: "unmatched", label: "Without a Studio user", search: "Search users and keys of vendors" },
 ];
 
-const DeveloperCosts = () => {
+const DeveloperCostsReport = () => {
   const [range, setRange] = useState(() => ({ start_date: daysAgo(30), end_date: daysAgo(0) }));
   const [view, setView] = useState("developer");
   const [search, setSearch] = useState("");
@@ -310,5 +312,12 @@ const DeveloperCosts = () => {
     </>
   );
 };
+
+// The route needs the right to read vendor usage, the API this one too.
+const DeveloperCosts = () => (
+  <RequirePermission permission={P.ANALYTICS_READ}>
+    <DeveloperCostsReport />
+  </RequirePermission>
+);
 
 export default DeveloperCosts;

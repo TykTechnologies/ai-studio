@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -233,6 +234,11 @@ func (a *API) getDeveloperCosts(c *gin.Context) {
 		}
 		team = int64(id)
 	}
+	groupBy := c.DefaultQuery("group_by", "developer")
+	if !slices.Contains([]string{"developer", "team", "unmatched"}, groupBy) {
+		analyticsBadRequest(c, "group_by must be developer, team or unmatched")
+		return
+	}
 	report, err := developercosts.Read(a.service.DB.WithContext(c.Request.Context()), from, to, time.Now())
 	if err != nil {
 		developerCostError(c, err)
@@ -251,7 +257,7 @@ func (a *API) getDeveloperCosts(c *gin.Context) {
 		teams[t.ID] = t.Name
 	}
 	var rows []DeveloperCostRow
-	switch c.DefaultQuery("group_by", "developer") {
+	switch groupBy {
 	case "developer":
 		for i := range report.Developers {
 			if d := &report.Developers[i]; found(d.Name, d.Email) && (team < 0 || int64(d.TeamID) == team) {
@@ -274,9 +280,6 @@ func (a *API) getDeveloperCosts(c *gin.Context) {
 				rows = append(rows, row)
 			}
 		}
-	default:
-		analyticsBadRequest(c, "group_by must be developer, team or unmatched")
-		return
 	}
 	out := DeveloperCostReport{Data: append([]DeveloperCostRow{}, costRowsPage(rows, page, size)...), Total: developerCosts(&report.Total),
 		Progress:   DeveloperCostProgress{CountedAt: report.Progress.At, Complete: report.Progress.Filled, Recounting: report.Progress.Recounting},
