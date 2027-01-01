@@ -30,7 +30,9 @@ tyk := import("tyk")
 findings := []
 for msg in input.messages {
     if msg.role == "user" {
-        findings = append(findings, tyk.detect(msg.content, ["secrets"])...)
+        for f in tyk.detect(msg.content, ["secrets"]) {
+            findings = append(findings, f)
+        }
     }
 }
 
