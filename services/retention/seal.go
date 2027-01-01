@@ -36,7 +36,8 @@ import (
 const (
 	// settleTime is how long Settle gives transactions to end.
 	settleTime = 2 * time.Minute
-	// lateBatch is how many records AddLate moves in one transaction.
+	// lateBatch is how many records AddLate moves in one transaction, if the disk
+	// is fast enough (batchSize).
 	lateBatch = 1000
 	// insertBatch keeps an insert below the parameter limits of both databases.
 	insertBatch = 500
@@ -361,10 +362,13 @@ func (s *Service) addLate(ctx context.Context, run *models.RetentionRun, next fu
 		return 0, err
 	}
 	var total int64
-	for batch := range slices.Chunk(late, lateBatch) {
+	for len(late) > 0 {
 		if err := next(); err != nil {
 			return total, err
 		}
+		n := min(len(late), s.batchSize(lateBatch))
+		batch := late[:n]
+		late = late[n:]
 		moved, err := s.addLateBatch(ctx, batch, run)
 		total += moved
 		if err != nil {
