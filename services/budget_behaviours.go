@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -38,13 +38,15 @@ type budgetBehaviourKey struct {
 // them on each request, and few budgets have any. The lock is never held while
 // the database is read.
 type budgetBehaviourCache struct {
-	mu       sync.Mutex
-	rows     map[budgetBehaviourKey]models.BudgetBehaviour
-	loadedAt time.Time
-	loading  chan struct{} // closed when the load that runs has ended; nil without one
-	failedAt time.Time     // of the last load, when it failed
-	err      error
-	clears   uint64 // counts them, so a load that began before one is not kept
+	mu   sync.Mutex
+	rows map[budgetBehaviourKey]models.BudgetBehaviour
+	// downgrades: one of rows has the downgrade action.
+	downgrades bool
+	loadedAt   time.Time
+	loading    chan struct{} // closed when the load that runs has ended; nil without one
+	failedAt   time.Time     // of the last load, when it failed
+	err        error
+	clears     uint64 // counts them, so a load that began before one is not kept
 }
 
 // ClearBudgetBehaviours makes the next read of budget settings load them.
@@ -60,6 +62,29 @@ func (s *Service) ClearBudgetBehaviours() {
 // Until they are first read, callers wait for the one load that runs, and get
 // its error for budgetBehaviourRetry.
 func (s *Service) BudgetBehaviour(scope models.BudgetScope, scopeID uint) (models.BudgetBehaviour, error) {
+	rows, err := s.budgetBehaviourRows()
+	if rows == nil {
+		return models.BudgetBehaviour{}, err
+	}
+	b := rows[budgetBehaviourKey{scope, scopeID}]
+	b.Thresholds = slices.Clone(b.Thresholds)
+	return b, nil
+}
+
+// AnyBudgetDowngrades implements budget.DowngradeSource, for budgets. Settings
+// that are not known downgrade nothing.
+func (s *Service) AnyBudgetDowngrades() bool {
+	if rows, _ := s.budgetBehaviourRows(); rows == nil {
+		return false
+	}
+	s.behaviours.mu.Lock()
+	defer s.behaviours.mu.Unlock()
+	return s.behaviours.downgrades
+}
+
+// budgetBehaviourRows are the settings to use now, nil with the error of the last
+// load while there are none.
+func (s *Service) budgetBehaviourRows() (map[budgetBehaviourKey]models.BudgetBehaviour, error) {
 	c := &s.behaviours
 	c.mu.Lock()
 	for c.rows == nil && c.loading != nil {
@@ -79,12 +104,7 @@ func (s *Service) BudgetBehaviour(scope models.BudgetScope, scopeID uint) (model
 	if load {
 		rows, err = s.loadBudgetBehaviours(clears)
 	}
-	if rows == nil {
-		return models.BudgetBehaviour{}, err
-	}
-	b := rows[budgetBehaviourKey{scope, scopeID}]
-	b.Thresholds = slices.Clone(b.Thresholds)
-	return b, nil
+	return rows, err
 }
 
 // loadBudgetBehaviours reads all settings and keeps them, unless the cache was
@@ -118,6 +138,7 @@ func (s *Service) loadBudgetBehaviours(clears uint64) (map[budgetBehaviourKey]mo
 		rows = c.rows
 	case c.clears == clears || c.rows == nil:
 		c.rows = rows
+		c.downgrades = slices.ContainsFunc(stored, func(b models.BudgetBehaviour) bool { return b.Action == models.BudgetActionDowngrade })
 	}
 	if c.clears == clears {
 		c.loadedAt = time.Now()
@@ -170,10 +191,22 @@ func (s *Service) UpdateBudgetBehaviour(ctx context.Context, scope models.Budget
 		}
 		id, createdAt := b.ID, b.CreatedAt
 		before = b.Mode
+		exhaustion := b.BudgetExhaustion
 		change(&b)
 		b.ID, b.Scope, b.ScopeID, b.CreatedAt = id, scope, scopeID, createdAt
 		if err := checkBudgetBehaviour(&b); err != nil {
 			return err
+		}
+		if b.Action == models.BudgetActionDowngrade && !reflect.DeepEqual(b.BudgetExhaustion, exhaustion) {
+			// An amount that is raised later to the hard limit makes the
+			// downgrade a block (budget.Exhausted).
+			amount, err := budgetAmount(tx, scope, scopeID)
+			if err != nil {
+				return err
+			}
+			if err := b.BudgetExhaustion.Check(amount); err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalidBudgetBehaviour, err)
+			}
 		}
 		return tx.Save(&b).Error
 	})
@@ -226,13 +259,44 @@ func checkBudgetBehaviour(b *models.BudgetBehaviour) error {
 	default:
 		return refuse("mode %q must be %s or %s", b.Mode, models.BudgetModeEnforce, models.BudgetModeLogOnly)
 	}
-	switch b.Action {
-	case models.BudgetActionBlock, models.BudgetActionDowngrade:
-	default:
-		return refuse("action %q must be %s or %s", b.Action, models.BudgetActionBlock, models.BudgetActionDowngrade)
+	if b.Action == "" {
+		return refuse(`action "" must be %s or %s`, models.BudgetActionBlock, models.BudgetActionDowngrade)
 	}
-	if h := b.HardLimit; h != nil && (math.IsNaN(*h) || math.IsInf(*h, 0) || *h <= 0) {
-		return refuse("the hard limit must be more than 0")
+	if err := b.BudgetExhaustion.Check(nil); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidBudgetBehaviour, err)
 	}
 	return nil
+}
+
+// budgetAmount is the amount of a budget, nil for none.
+func budgetAmount(tx *gorm.DB, scope models.BudgetScope, id uint) (*float64, error) {
+	q, column := tx.Where("id = ?", id), "monthly_budget"
+	switch scope {
+	case models.BudgetScopeApp:
+		q = q.Model(&models.App{})
+	case models.BudgetScopeLLM:
+		q = q.Model(&models.LLM{})
+	case models.BudgetScopeProject:
+		q = q.Model(&models.Project{})
+	case models.BudgetScopeProjectMember:
+		q = tx.Model(&models.App{}).Where("id = (SELECT app_id FROM project_members WHERE id = ?)", id)
+	case models.BudgetScopeTeam:
+		q = tx.Model(&models.TeamBudget{}).Where("group_id = ?", id)
+	case models.BudgetScopeIdentity:
+		q, column = q.Model(&models.IdentityBudget{}), "amount"
+	}
+	var amounts []float64
+	if err := q.Where(column+" IS NOT NULL").Pluck(column, &amounts).Error; err != nil || len(amounts) == 0 {
+		return nil, err
+	}
+	return &amounts[0], nil
+}
+
+// AppliesBudgetDowngrade reports whether this build can switch the requests of a
+// used-up budget of scope to a cheaper model.
+func (s *Service) AppliesBudgetDowngrade(scope models.BudgetScope) bool {
+	_, checks := s.Budget.(budget.LogOnlyChecker)
+	_, refuses := s.Budget.(budget.EdgeRefuser)
+	_, downgrades := s.Budget.(budget.DowngradeSource)
+	return checks && refuses && downgrades && s.AppliesBudgetBehaviour(scope)
 }

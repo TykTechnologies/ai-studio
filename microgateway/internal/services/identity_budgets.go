@@ -102,6 +102,9 @@ func (b *IdentityBudgets) current(k identityBudgetKey, now time.Time) *identityB
 type identityRefusal struct {
 	budget.Refusal
 	noDetails bool
+	// spent is budget.Unspendable where the spend does not count, or this
+	// gateway does not know the spend behind a block.
+	spent float64
 }
 
 // Refusals returns one for each budget of the verified user and agent type
@@ -134,7 +137,11 @@ func (b *IdentityBudgets) Refusals(userID uint, agentType string) (refusals []id
 		default:
 			continue
 		}
-		refusals = append(refusals, identityRefusal{noDetails: e.limit > 0 && (e.mixed || e.id == 0 && e.block != ""), Refusal: budget.Refusal{
+		spent := e.spent
+		if e.limit <= 0 || e.mixed || spent < e.limit {
+			spent = budget.Unspendable
+		}
+		refusals = append(refusals, identityRefusal{spent: spent, noDetails: e.limit > 0 && (e.mixed || e.id == 0 && e.block != ""), Refusal: budget.Refusal{
 			Budget: name, Scope: models.BudgetScopeIdentity, ScopeID: e.id, ResetsAt: e.end.Add(time.Second), Err: errors.New("budget exceeded: " + reason)}})
 	}
 	return refusals

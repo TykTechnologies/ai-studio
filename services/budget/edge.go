@@ -18,6 +18,13 @@ type BlockingBudget struct {
 	Scope    models.BudgetScope `json:"scope"`
 	ScopeID  uint               `json:"scope_id"`
 	ResetsAt time.Time          `json:"resets_at"`
+	// Downgrade says that the budget is under its hard limit, so that its
+	// requests may go on with a cheaper model (EdgeBudgetSettings). An older
+	// edge blocks, and an older control plane never says it.
+	Downgrade bool `json:"downgrade,omitempty"`
+	// More are the other budgets of the App that are used up, when none of
+	// them blocks.
+	More []BlockingBudget `json:"more,omitempty"`
 }
 
 // EdgeSettings are the settings of budgets that change a refusal.
@@ -47,7 +54,8 @@ type EdgeBudgetSettings struct {
 
 // EdgeRefuser is implemented by budget and team budget services that say which
 // budget blocks an App (Enterprise): EdgeBlocks with errors for texts, each a
-// *Refusal when a budget is used up.
+// *Refusal when a budget is used up, or Refusals when several budgets are and
+// none of them blocks by itself.
 type EdgeRefuser interface {
 	EdgeRefusals() (map[uint]error, error)
 }

@@ -104,6 +104,12 @@ func (m *edgeBudgetModes) of(scope models.BudgetScope, id uint) *budget.EdgeBudg
 	return &m.settings.Budgets[i]
 }
 
+// downgrades reports whether a budget only wants a cheaper model at spent.
+func (m *edgeBudgetModes) downgrades(scope models.BudgetScope, id uint, spent float64) bool {
+	set := m.of(scope, id)
+	return set != nil && budget.Exhausted(set.BudgetExhaustion, spent).Action == models.BudgetActionDowngrade
+}
+
 // ofApp is of for an App's own budget: that of a project member's App is the
 // member's.
 func (m *edgeBudgetModes) ofApp(appID uint) *budget.EdgeBudgetSettings {

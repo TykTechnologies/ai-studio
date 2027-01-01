@@ -21,8 +21,11 @@ type SessionCap struct {
 	// Amount is above 0. Like a budget, it has no currency.
 	Amount float64 `json:"amount"`
 	// AutonomyClass is empty for every session, or autonomous for those that the
-	// agent says run without a person. The lower cap applies.
+	// agent says run without a person. Each cap acts when it is reached.
 	AutonomyClass string `json:"autonomy_class,omitempty" enums:"autonomous"`
+	// OnExhaustion is what happens to the session's next requests; left out, they
+	// are refused.
+	OnExhaustion *BudgetOnExhaustion `json:"on_exhaustion,omitempty"`
 }
 
 // SessionCapsBody is every cap of a project or agent type: at most one for every
@@ -43,6 +46,11 @@ type SessionCapsView struct {
 	// EdgesWithoutSessionCaps lists those Microgateways, only for callers who
 	// may list Microgateways (edges:read, as GET /edges).
 	EdgesWithoutSessionCaps []services.OlderProjectEdge `json:"edges_without_session_caps,omitempty"`
+	// SomeEdgesWithoutBudgetDowngrade and EdgesWithoutBudgetDowngrade are the
+	// same for Microgateways that refuse requests instead of switching them to
+	// a cheaper model.
+	SomeEdgesWithoutBudgetDowngrade *bool                       `json:"some_edges_without_budget_downgrade" extensions:"x-nullable"`
+	EdgesWithoutBudgetDowngrade     []services.OlderProjectEdge `json:"edges_without_budget_downgrade,omitempty"`
 }
 
 // SessionCapsResponse is the answer of the session cap routes.
@@ -83,25 +91,38 @@ func sessionCapsError(c *gin.Context, err error) {
 	}
 }
 
+func newSessionCap(amount float64, class string, e models.BudgetExhaustion) SessionCap {
+	out := SessionCap{Amount: amount, AutonomyClass: class}
+	if e.Action == models.BudgetActionDowngrade {
+		on := newBudgetOnExhaustion(e)
+		out.OnExhaustion = &on
+	}
+	return out
+}
+
 func (a *API) writeSessionCaps(c *gin.Context, caps []models.SessionCap) {
 	out := SessionCapsView{Caps: make([]SessionCap, len(caps))}
 	edgesWithout := a.service.EdgeService.EdgesWithoutSessionCaps
 	for i, r := range caps {
-		out.Caps[i] = SessionCap{Amount: r.Amount, AutonomyClass: string(r.AutonomyClass)}
+		out.Caps[i] = newSessionCap(r.Amount, string(r.AutonomyClass), r.BudgetExhaustion)
 		if r.AutonomyClass != "" {
 			edgesWithout = a.service.EdgeService.EdgesWithoutSessionClassCaps
 		}
 	}
-	edges, err := edgesWithout(c.Request.Context())
-	if err != nil {
-		logger.Errorf("session caps: listing Microgateways: %v", err)
-	} else {
-		some := len(edges) > 0
-		out.SomeEdgesWithoutSessionCaps = &some
-		if a.holds(c, authz.Read("edges")) {
-			out.EdgesWithoutSessionCaps = edges
+	list := func(edges []services.OlderProjectEdge, err error) (*bool, []services.OlderProjectEdge) {
+		if err != nil {
+			logger.Errorf("session caps: listing Microgateways: %v", err)
+			return nil, nil
 		}
+		some := len(edges) > 0
+		if !a.holds(c, authz.Read("edges")) {
+			edges = nil
+		}
+		return &some, edges
 	}
+	ctx := c.Request.Context()
+	out.SomeEdgesWithoutSessionCaps, out.EdgesWithoutSessionCaps = list(edgesWithout(ctx))
+	out.SomeEdgesWithoutBudgetDowngrade, out.EdgesWithoutBudgetDowngrade = list(a.service.EdgeService.EdgesWithoutBudgetDowngrade(ctx, ""))
 	c.JSON(http.StatusOK, SessionCapsResponse{Data: out})
 }
 
@@ -129,6 +150,9 @@ func (a *API) replaceSessionCaps(c *gin.Context, scope, id string) {
 	caps := make([]models.SessionCap, len(in.Caps))
 	for i, r := range in.Caps {
 		caps[i] = models.SessionCap{Amount: r.Amount, AutonomyClass: models.Autonomy(r.AutonomyClass)}
+		if e := r.OnExhaustion; e != nil {
+			caps[i].BudgetExhaustion = models.BudgetExhaustion{Action: e.Action, Model: e.Model, HardLimit: e.HardLimit}
+		}
 	}
 	before, after, err := a.service.SetSessionCaps(c.Request.Context(), scope, id, caps)
 	if err != nil {
@@ -159,7 +183,7 @@ func (a *API) getProjectSessionCaps(c *gin.Context) {
 }
 
 // @Summary Set a project's session spend caps
-// @Description Replaces every cap of the project; an empty list removes them. A session is what the coding agent names one, within its App and its verified user. Hub-managed Enterprise Microgateways refuse its next request once it has spent the cap; Studio's embedded gateway does not enforce caps. A request without a session or a verified user is not capped. If the project and the agent type have a cap, the lower one applies. A cap with the autonomy_class autonomous counts for sessions that the agent says run without a person, such as claude -p and codex exec, beside the one for every session: the lower one applies. The agent says so itself, so a hard limit for CI needs an App or agent identity of its own, with a budget. A cap is no budget: a client that starts another session gets a new count. Needs projects write. Enterprise.
+// @Description Replaces every cap of the project; an empty list removes them. A session is what the coding agent names one, within its App and its verified user. Hub-managed Enterprise Microgateways refuse its next request once it has spent the cap, or switch it to a cheaper model up to a hard limit (on_exhaustion); Studio's embedded gateway does not enforce caps. A request without a session or a verified user is not capped. A cap with the autonomy_class autonomous counts for sessions that the agent says run without a person, such as claude -p and codex exec, beside the one for every session. If several caps apply to a session, such as those of the project and the agent type, each acts on its own when it is reached: a cap that switches the model does so until a cap that refuses is reached, whichever is lower, and at the same amount requests are refused. The agent says so itself, so a hard limit for CI needs an App or agent identity of its own, with a budget. A cap is no budget: a client that starts another session gets a new count. Needs projects write. Enterprise.
 // @Tags session-caps
 // @Accept json
 // @Produce json

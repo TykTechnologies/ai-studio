@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import apiClient from "../../utils/apiClient";
+import BudgetDowngrade, { ACTION_BLOCK, ACTION_DOWNGRADE, exhaustionDraft, parseExhaustion, sameExhaustion } from "./BudgetDowngrade";
 
 const MAX_THRESHOLDS = 10;
 export const DEFAULT_THRESHOLDS = [80, 100];
@@ -46,7 +47,7 @@ const hitsText = (hits) =>
     : "No request would have been refused in this budget period.";
 
 /**
- * The settings of one budget (alert thresholds and mode), kept apart from the form around it:
+ * The settings of one budget (alert thresholds, mode and what happens once it is used up), kept apart from the form around it:
  * path is the budget's object ("/apps/3"), empty while there is none, and url
  * its settings where they are not below it. applied
  * is false until they are loaded, and stays false where the server does not
@@ -56,10 +57,12 @@ export const useBudgetAlerts = (path, url = path && `${path}/budget-settings`) =
   const [settings, setSettings] = useState(null);
   const [text, setText] = useState("");
   const [mode, setMode] = useState(MODE_ENFORCE);
+  const [exhaustion, setExhaustion] = useState(exhaustionDraft());
   const show = useCallback((data) => {
     setSettings(data);
     setText((data?.alert_thresholds || []).join(", "));
     setMode(data?.mode || MODE_ENFORCE);
+    setExhaustion(exhaustionDraft(data?.on_exhaustion));
   }, []);
 
   useEffect(() => {
@@ -78,21 +81,31 @@ export const useBudgetAlerts = (path, url = path && `${path}/budget-settings`) =
     const applied = settings?.applied === true;
     const stored = settings?.alert_thresholds || [];
     const defaults = settings?.default_alert_thresholds || DEFAULT_THRESHOLDS;
-    const { thresholds, error } = parseThresholds(text);
-    const textDirty = applied && (error !== "" || thresholds.join() !== stored.join());
+    const { thresholds, error: textError } = parseThresholds(text);
+    const textDirty = applied && (textError !== "" || thresholds.join() !== stored.join());
     const modeAvailable = settings?.mode_available === true;
     const modeDirty = applied && modeAvailable && mode !== (settings.mode || MODE_ENFORCE);
-    const dirty = textDirty || modeDirty;
+    const downgradeAvailable = settings?.downgrade_available === true;
+    const exhaustionDirty = applied && downgradeAvailable && !sameExhaustion(exhaustion, exhaustionDraft(settings.on_exhaustion));
+    const { value: onExhaustion, error: exhaustionError } = parseExhaustion(exhaustion);
+    const error = textError || (exhaustionDirty ? exhaustionError : "");
+    const dirty = textDirty || modeDirty || exhaustionDirty;
     return {
       applied,
       text,
       setText,
       error,
+      textError,
       dirty,
       mode,
       setMode,
       modeAvailable,
       modeDirty,
+      exhaustion,
+      setExhaustion,
+      downgradeAvailable,
+      someEdgesWithoutDowngrade: settings?.some_edges_without_budget_downgrade === true,
+      edgesWithoutDowngrade: settings?.edges_without_budget_downgrade || [],
       hits: settings?.log_only_hits,
       someOlderEdges: settings?.some_edges_without_log_only_budgets === true,
       olderEdges: settings?.edges_without_log_only_budgets || [],
@@ -106,6 +119,7 @@ export const useBudgetAlerts = (path, url = path && `${path}/budget-settings`) =
           const r = await apiClient.patch(url, {
             ...(textDirty && { alert_thresholds: thresholds }),
             ...(modeDirty && { mode }),
+            ...(exhaustionDirty && { on_exhaustion: onExhaustion }),
           });
           show(r.data.data);
           return null;
@@ -114,30 +128,48 @@ export const useBudgetAlerts = (path, url = path && `${path}/budget-settings`) =
         }
       },
     };
-  }, [settings, text, mode, url, show]);
+  }, [settings, text, mode, exhaustion, url, show]);
 };
 
 const BudgetMode = ({ alerts, disabled, pushed, testId }) => {
   const logOnly = alerts.mode === MODE_LOG_ONLY;
+  const downgrade = alerts.exhaustion.action === ACTION_DOWNGRADE;
+  // Log only leaves the other choice as it is: it is what would have happened.
+  const choose = (value) => {
+    if (alerts.modeAvailable) alerts.setMode(value === MODE_LOG_ONLY ? MODE_LOG_ONLY : MODE_ENFORCE);
+    if (value !== MODE_LOG_ONLY) alerts.setExhaustion({ ...alerts.exhaustion, action: value === ACTION_DOWNGRADE ? ACTION_DOWNGRADE : ACTION_BLOCK });
+  };
+  const helperText = () => {
+    if (logOnly) return "Nothing is refused. Requests over the budget go on and are counted; the count can be up to an hour behind.";
+    if (downgrade) return "Requests over the budget go on with a cheaper model until the hard limit; then they are refused.";
+    return "Requests over the budget are refused.";
+  };
   return (
     <>
       <TextField
         select
         fullWidth
         label="When the budget is used up"
-        value={alerts.mode}
-        onChange={(e) => alerts.setMode(e.target.value)}
+        value={!logOnly && downgrade ? ACTION_DOWNGRADE : alerts.mode}
+        onChange={(e) => choose(e.target.value)}
         disabled={disabled}
         inputProps={{ "data-testid": testId }}
-        helperText={
-          logOnly
-            ? "Nothing is refused. Requests over the budget go on and are counted; the count can be up to an hour behind."
-            : "Requests over the budget are refused."
-        }
+        helperText={helperText()}
       >
         <MenuItem value={MODE_ENFORCE}>Refuse requests</MenuItem>
-        <MenuItem value={MODE_LOG_ONLY}>Log only</MenuItem>
+        {(alerts.downgradeAvailable || downgrade) && <MenuItem value={ACTION_DOWNGRADE}>Switch to a cheaper model</MenuItem>}
+        {alerts.modeAvailable && <MenuItem value={MODE_LOG_ONLY}>Log only</MenuItem>}
       </TextField>
+      {downgrade && !logOnly && (
+        <BudgetDowngrade
+          draft={alerts.exhaustion}
+          onChange={alerts.setExhaustion}
+          disabled={disabled}
+          testId={testId}
+          someOlderEdges={alerts.someEdgesWithoutDowngrade}
+          olderEdges={alerts.edgesWithoutDowngrade}
+        />
+      )}
       {logOnly && !alerts.modeDirty && (
         <Typography variant="body2" color="text.secondary" data-testid={`${testId}-hits`}>
           {hitsText(alerts.hits)}
@@ -172,11 +204,11 @@ const BudgetAlertThresholds = ({ alerts, disabled = false, testId = "budget-aler
         placeholder={alerts.defaults.join(", ")}
         InputLabelProps={{ shrink: true }}
         disabled={disabled}
-        error={Boolean(alerts.error)}
-        helperText={alerts.error || help}
+        error={Boolean(alerts.textError)}
+        helperText={alerts.textError || help}
         inputProps={{ "data-testid": testId }}
       />
-      {alerts.modeAvailable && <BudgetMode alerts={alerts} disabled={disabled} pushed={pushed} testId={`${testId}-mode`} />}
+      {(alerts.modeAvailable || alerts.downgradeAvailable) && <BudgetMode alerts={alerts} disabled={disabled} pushed={pushed} testId={`${testId}-mode`} />}
     </Stack>
   );
 };

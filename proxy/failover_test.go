@@ -178,7 +178,14 @@ type vendorCall struct {
 type fakeVendor struct {
 	mu       sync.Mutex
 	requests []vendorCall
+	other    http.HandlerFunc // instead of the one it was made with
 	server   *httptest.Server
+}
+
+func (v *fakeVendor) serveWith(serve http.HandlerFunc) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.other = serve
 }
 
 func newFakeVendor(t *testing.T, serve http.HandlerFunc) *fakeVendor {
@@ -188,6 +195,10 @@ func newFakeVendor(t *testing.T, serve http.HandlerFunc) *fakeVendor {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		v.mu.Lock()
 		v.requests = append(v.requests, vendorCall{Path: r.URL.Path, Query: r.URL.RawQuery, Headers: r.Header.Clone(), Body: body})
+		serve := serve
+		if v.other != nil {
+			serve = v.other
+		}
 		v.mu.Unlock()
 		serve(w, r)
 	}))

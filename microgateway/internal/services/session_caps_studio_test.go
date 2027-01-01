@@ -65,14 +65,14 @@ func TestSessionCapFor_AsStudioShowsIt(t *testing.T) {
 					}
 					if shown == nil {
 						spends.Record(of, 1000)
-						assert.False(t, spends.Reached(of, caps), "%+v", of)
+						assert.Empty(t, spends.Reached(of, caps), "%+v", of)
 						chosen[0]++
 						continue
 					}
 					spends.Record(of, shown.Amount*0.75)
-					assert.False(t, spends.Reached(of, caps), "%+v below %v", of, shown)
+					assert.Empty(t, spends.Reached(of, caps), "%+v below %v", of, shown)
 					spends.Record(of, shown.Amount*0.25)
-					assert.True(t, spends.Reached(of, caps), "%+v at %v", of, shown)
+					assert.NotEmpty(t, spends.Reached(of, caps), "%+v at %v", of, shown)
 					chosen[shown.Amount]++
 				}
 			}

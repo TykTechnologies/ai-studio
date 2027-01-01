@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -433,6 +434,20 @@ func (s *Service) GetOrCreateModelPriceByName(modelName string) (*models.ModelPr
 		return nil, err
 	}
 	return modelPrice, nil
+}
+
+// FindModelPrice returns the price of a model, nil when it has no row. Unlike
+// GetModelPriceByModelNameAndVendor it creates none.
+func (s *Service) FindModelPrice(modelName, vendor string) (*models.ModelPrice, error) {
+	price := &models.ModelPrice{}
+	err := price.GetByModelNameAndVendor(s.DB, modelName, vendor)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return price, nil
 }
 
 // GetModelPriceByModelNameAndVendor implements ServiceInterface. A model

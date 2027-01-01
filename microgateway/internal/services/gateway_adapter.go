@@ -735,6 +735,11 @@ func (a *GatewayServiceAdapter) GetModelPriceByModelNameAndVendor(modelName, ven
 	return &price, nil
 }
 
+// FindModelPrice is GetModelPriceByModelNameAndVendor, which stores no price here.
+func (a *GatewayServiceAdapter) FindModelPrice(modelName, vendor string) (*models.ModelPrice, error) {
+	return a.GetModelPriceByModelNameAndVendor(modelName, vendor)
+}
+
 // loadModelPrice reads a price from the database. A missing price is the zero
 // price, not an error.
 func (a *GatewayServiceAdapter) loadModelPrice(modelName, vendor string) (models.ModelPrice, error) {

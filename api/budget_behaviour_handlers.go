@@ -44,6 +44,42 @@ type BudgetSettings struct {
 	// EdgesWithoutLogOnlyBudgets lists those Microgateways, only for callers
 	// who may list Microgateways (edges:read, as GET /edges).
 	EdgesWithoutLogOnlyBudgets []services.OlderProjectEdge `json:"edges_without_log_only_budgets,omitempty"`
+	// OnExhaustion is what happens to requests once the budget is used up.
+	OnExhaustion BudgetOnExhaustion `json:"on_exhaustion"`
+	// DowngradeAvailable says whether this installation can switch requests to
+	// a cheaper model.
+	DowngradeAvailable bool `json:"downgrade_available"`
+	// SomeEdgesWithoutBudgetDowngrade says that a connected Microgateway cannot
+	// switch models, because it predates that or is a Community Edition build:
+	// it refuses the requests. Left out when it could not be checked.
+	SomeEdgesWithoutBudgetDowngrade *bool `json:"some_edges_without_budget_downgrade,omitempty"`
+	// EdgesWithoutBudgetDowngrade lists those Microgateways, only for callers
+	// who may list Microgateways (edges:read, as GET /edges).
+	EdgesWithoutBudgetDowngrade []services.OlderProjectEdge `json:"edges_without_budget_downgrade,omitempty"`
+}
+
+// BudgetOnExhaustion is what happens to requests once a budget or session cap is
+// used up.
+type BudgetOnExhaustion struct {
+	// Action is "block" (they are refused) or "downgrade" (they go on with a
+	// cheaper model of the same LLM provider, up to the hard limit).
+	Action string `json:"action" enums:"block,downgrade"`
+	// Model is the cheaper model. It must be allowed on the LLM provider of a
+	// request, and have prices for output and input tokens there; otherwise the
+	// request is refused. A request keeps its own model if that is cheaper:
+	// its price per output token is lower, or the same with a lower one per
+	// input token. A model without both prices is never cheaper.
+	Model string `json:"model,omitempty"`
+	// HardLimit is the spend from which requests are refused. It must be higher
+	// than the budget or cap.
+	HardLimit *float64 `json:"hard_limit,omitempty"`
+}
+
+func newBudgetOnExhaustion(e models.BudgetExhaustion) BudgetOnExhaustion {
+	if e.Action != models.BudgetActionDowngrade {
+		return BudgetOnExhaustion{Action: models.BudgetActionBlock}
+	}
+	return BudgetOnExhaustion{Action: e.Action, Model: e.Model, HardLimit: e.HardLimit}
 }
 
 // BudgetLogOnlyHits counts the requests that a budget in log-only mode would
@@ -68,6 +104,9 @@ type BudgetSettingsPatch struct {
 	// Mode is "enforce" or "log_only". Teams and projects have none, and a
 	// project role is not enough to change that of a member's budget.
 	Mode *string `json:"mode" enums:"enforce,log_only"`
+	// OnExhaustion is replaced as a whole. As for the mode, a project role is
+	// not enough to change that of a member's budget.
+	OnExhaustion *BudgetOnExhaustion `json:"on_exhaustion"`
 }
 
 // budgetSettingsLicensed answers 402 in the Community Edition.
@@ -91,11 +130,35 @@ func (a *API) writeBudgetSettings(c *gin.Context, scope models.BudgetScope, id u
 		if thresholds == nil {
 			thresholds = []int{}
 		}
-		out := BudgetSettings{AlertThresholds: thresholds, DefaultAlertThresholds: budget.DefaultAlertThresholds(), Applied: a.service.AppliesBudgetBehaviour(scope)}
+		out := BudgetSettings{AlertThresholds: thresholds, DefaultAlertThresholds: budget.DefaultAlertThresholds(), Applied: a.service.AppliesBudgetBehaviour(scope),
+			OnExhaustion: newBudgetOnExhaustion(b.BudgetExhaustion), DowngradeAvailable: a.service.AppliesBudgetDowngrade(scope)}
+		a.addBudgetDowngradeEdges(c, &out, scope, id)
 		if scope != models.BudgetScopeTeam && scope != models.BudgetScopeProject {
 			a.addBudgetMode(c, &out, scope, id, b.Mode)
 		}
 		c.JSON(http.StatusOK, BudgetSettingsBody{Data: out})
+	}
+}
+
+// addBudgetDowngradeEdges adds the Microgateways that cannot switch models.
+// Failing to list them does not fail the request, as in addBudgetMode.
+func (a *API) addBudgetDowngradeEdges(c *gin.Context, out *BudgetSettings, scope models.BudgetScope, id uint) {
+	if !out.DowngradeAvailable || a.service.EdgeService == nil {
+		return
+	}
+	namespace, ok := a.budgetNamespace(c, scope, id)
+	if !ok {
+		return
+	}
+	edges, err := a.service.EdgeService.EdgesWithoutBudgetDowngrade(c.Request.Context(), namespace)
+	if err != nil {
+		logger.Errorf("budget settings: listing Microgateways that cannot switch models: %v", err)
+		return
+	}
+	some := len(edges) > 0
+	out.SomeEdgesWithoutBudgetDowngrade = &some
+	if a.holds(c, authz.Read("edges")) {
+		out.EdgesWithoutBudgetDowngrade = edges
 	}
 }
 
@@ -164,7 +227,8 @@ func (a *API) showBudgetSettings(c *gin.Context, scope models.BudgetScope, id ui
 }
 
 // patchBudgetSettings answers a PATCH for the budget of (scope, id). mayMode
-// says whether the caller may change its mode, which can switch off a refusal.
+// says whether the caller may change its mode and what happens once it is used up,
+// which can switch off a refusal.
 func (a *API) patchBudgetSettings(c *gin.Context, scope models.BudgetScope, id uint, mayMode bool) {
 	var in BudgetSettingsPatch
 	d := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
@@ -186,7 +250,23 @@ func (a *API) patchBudgetSettings(c *gin.Context, scope models.BudgetScope, id u
 			return
 		}
 	}
+	if e := in.OnExhaustion; e != nil {
+		switch {
+		case !mayMode:
+			projectRoleLimit(c, "a project role may not change what happens when a member's budget is used up: this needs projects write")
+			return
+		case e.Action != models.BudgetActionBlock && e.Action != models.BudgetActionDowngrade:
+			simpleError(c, http.StatusBadRequest, "Bad Request", "on_exhaustion.action must be "+models.BudgetActionBlock+" or "+models.BudgetActionDowngrade)
+			return
+		case e.Action == models.BudgetActionDowngrade && !a.service.AppliesBudgetDowngrade(scope):
+			simpleError(c, http.StatusConflict, "Conflict", "this installation cannot switch requests to a cheaper model and would go on refusing them")
+			return
+		}
+	}
 	b, err := a.service.UpdateBudgetBehaviour(c.Request.Context(), scope, id, func(b *models.BudgetBehaviour) {
+		if e := in.OnExhaustion; e != nil {
+			b.BudgetExhaustion = models.BudgetExhaustion{Action: e.Action, Model: e.Model, HardLimit: e.HardLimit}
+		}
 		if in.Mode != nil {
 			b.Mode = *in.Mode
 		}

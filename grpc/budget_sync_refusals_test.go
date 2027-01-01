@@ -89,6 +89,51 @@ func TestBudgetSyncService_BlockBudgets(t *testing.T) {
 	assert.Empty(t, p.BlockBudgets)
 }
 
+// A budget that switches to a cheaper model is still a block, which is all that an
+// older edge reads. Newer ones read beside it that it only switches, and every such
+// budget of the App. One that blocks holds over the others.
+func TestBudgetSyncService_BlocksThatSwitch(t *testing.T) {
+	s := newIdentitySyncTest(t)
+	require.NoError(t, s.db.AutoMigrate(&models.LLM{}))
+	one, hard := 1.0, 3.0
+	switches := models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small", HardLimit: &hard}
+	for id, spent := range map[uint]float64{1: 2, 2: 3, 3: 2} { // under the hard limit, at it, and a budget that blocks
+		require.NoError(t, s.db.Create(&models.LLM{ID: id, Name: fmt.Sprint("llm ", id), MonthlyBudget: &one}).Error)
+		s.add(models.LLMChatRecord{AppID: 90, LLMID: id, Cost: spent * 10000, TimeStamp: s.now.Add(-time.Hour)})
+		if id != 3 {
+			require.NoError(t, s.db.Create(&models.BudgetBehaviour{Scope: models.BudgetScopeLLM, ScopeID: id, BudgetExhaustion: switches}).Error)
+		}
+	}
+	refusal := func(scope models.BudgetScope, e models.BudgetExhaustion) *budget.Refusal {
+		return &budget.Refusal{Budget: string(scope) + " monthly budget", Scope: scope, ScopeID: 4, BudgetExhaustion: e, Err: errors.New(string(scope) + " monthly budget exceeded")}
+	}
+	block := models.BudgetExhaustion{Action: models.BudgetActionBlock}
+	s.restart(&fakeEdgeRefuser{refusals: map[uint]error{
+		1: refusal(models.BudgetScopeTeam, switches),
+		2: budget.Combine(refusal(models.BudgetScopeTeam, switches), refusal(models.BudgetScopeProject, switches)),
+		3: budget.Combine(refusal(models.BudgetScopeTeam, block), refusal(models.BudgetScopeProject, switches)),
+		4: budget.Combine(refusal(models.BudgetScopeTeam, switches), refusal(models.BudgetScopeProject, block)),
+	}})
+	p, _ := s.sync()
+
+	assert.Equal(t, map[uint32]string{1: "team monthly budget exceeded", 2: "team monthly budget exceeded",
+		3: "team monthly budget exceeded", 4: "project monthly budget exceeded"}, p.Blocks, "an older edge refuses them all")
+	of := func(scope models.BudgetScope, switches bool, more ...budget.BlockingBudget) budget.BlockingBudget {
+		return budget.BlockingBudget{Budget: string(scope) + " monthly budget", Scope: scope, ScopeID: 4, Downgrade: switches, More: more}
+	}
+	assert.Equal(t, map[uint32]budget.BlockingBudget{
+		1: of(models.BudgetScopeTeam, true),
+		2: of(models.BudgetScopeTeam, true, of(models.BudgetScopeProject, true)),
+		3: of(models.BudgetScopeTeam, false),
+		4: of(models.BudgetScopeProject, false),
+	}, p.BlockBudgets)
+
+	assert.Len(t, p.LLMBlocks, 3, "an older edge refuses them all")
+	for id, want := range map[uint32]bool{1: true, 2: false, 3: false} {
+		assert.Equal(t, want, p.LLMBlockBudgets[id].Downgrade, "LLM %d", id)
+	}
+}
+
 // Edges get the settings that change a refusal, and which member an App is of.
 func TestBudgetSyncService_Settings(t *testing.T) {
 	s := newIdentitySyncTest(t)
@@ -192,9 +237,10 @@ func TestBudgetSyncService_SessionCaps(t *testing.T) {
 	s.restart(&fakeEdgeBudget{err: errors.New("db down")})
 	p, _ = s.sync()
 	assert.True(t, p.SessionCapsIncluded)
-	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 2},
-		{Scope: "agent_type", ScopeID: "codex", Amount: 0.5}}, p.SessionCaps, "an older edge takes all of these for every session")
-	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 1, AutonomyClass: "autonomous"}}, p.SessionClassCaps)
+	block := models.BudgetExhaustion{Action: models.BudgetActionBlock}
+	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 2, BudgetExhaustion: block},
+		{Scope: "agent_type", ScopeID: "codex", Amount: 0.5, BudgetExhaustion: block}}, p.SessionCaps, "an older edge takes all of these for every session")
+	assert.Equal(t, []budget.SessionCapData{{Scope: "project", ScopeID: "7", Amount: 1, AutonomyClass: "autonomous", BudgetExhaustion: block}}, p.SessionClassCaps)
 
 	require.NoError(t, s.db.Migrator().DropTable(&models.SessionCap{}))
 	p, _ = s.sync()

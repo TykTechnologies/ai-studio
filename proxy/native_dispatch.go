@@ -493,11 +493,7 @@ func (c *nativeCall) requestBody(w http.ResponseWriter) ([]byte, bool) {
 	if c.r.Body == nil {
 		return nil, true
 	}
-	limit := int64(nativeMaxRequestBody)
-	if c.op.Admit != nil {
-		limit = c.p.config.nativeMaxBodyBytes()
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, c.r.Body, limit))
+	body, err := io.ReadAll(http.MaxBytesReader(w, c.r.Body, c.p.config.nativeBodyLimit(c.op)))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {

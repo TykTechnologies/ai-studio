@@ -85,6 +85,7 @@ func respondBudgetDenial(w http.ResponseWriter, r *http.Request, vendor models.V
 		Fields([]any{"client_message", msg, "status", status, "error", err}).
 		Msg("api client error")
 	apiErr := budgetDenialError(status, msg, err)
+	clearServedHeaders(w) // of a switch to a cheaper model
 	if r.Header.Get(hdrInternalHop) != "" {
 		writeOAIError(w, status, apiErr)
 		return

@@ -123,4 +123,47 @@ describe("SessionCaps", () => {
     expect(await screen.findByLabelText(CAP)).toBeDisabled();
     expect(screen.getByLabelText(AUTONOMOUS)).toBeDisabled();
   });
+
+  it("saves a switch to a cheaper model", async () => {
+    apiClient.get.mockResolvedValue(answer([{ amount: 5 }], { some_edges_without_session_caps: false, some_edges_without_budget_downgrade: true }));
+    const on = { action: "downgrade", model: "small", hard_limit: 9 };
+    apiClient.put.mockResolvedValue(answer([{ amount: 5, on_exhaustion: on }]));
+    renderForm();
+    fireEvent.change(await screen.findByTestId("session-caps-action"), { target: { value: "downgrade" } });
+    expect(button()).toBeDisabled();
+    expect(screen.getByTestId("session-caps-no-downgrade-edges")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("session-caps-model"), { target: { value: "small" } });
+    fireEvent.change(screen.getByTestId("session-caps-hard-limit"), { target: { value: "9" } });
+    fireEvent.click(button());
+    await waitFor(() => expect(saved).toBeNull());
+    expect(apiClient.put).toHaveBeenCalledWith("/projects/3/session-caps", { caps: [{ amount: 5, on_exhaustion: on }] });
+    expect(button()).toBeDisabled();
+  });
+
+  it("keeps what happens at each cap apart", async () => {
+    const on = { action: "downgrade", model: "small", hard_limit: 9 };
+    const own = { amount: 2, autonomy_class: "autonomous", on_exhaustion: on };
+    apiClient.get.mockResolvedValue(answer([{ amount: 5 }, own]));
+    apiClient.put.mockResolvedValue(answer([{ amount: 5 }, own]));
+    renderForm();
+    expect(await screen.findByTestId("session-caps-action")).toHaveValue("block");
+    expect(screen.getByTestId("session-caps-autonomous-action")).toHaveValue("downgrade");
+    expect(screen.getByTestId("session-caps-autonomous-model")).toHaveValue("small");
+    expect(screen.queryByTestId("session-caps-model")).not.toBeInTheDocument();
+    expect(screen.getByTestId("session-caps")).toHaveTextContent("each acts on its own when it is reached");
+    expect(screen.getByTestId("session-caps")).toHaveTextContent("If both are reached at the same amount, requests are refused.");
+    expect(button()).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("session-caps-autonomous-model"), { target: { value: "tiny" } });
+    fireEvent.click(button());
+    await waitFor(() => expect(saved).toBeNull());
+    expect(apiClient.put).toHaveBeenCalledWith("/projects/3/session-caps", {
+      caps: [{ amount: 5 }, { ...own, on_exhaustion: { ...on, model: "tiny" } }],
+    });
+
+    fireEvent.change(screen.getByTestId("session-caps-autonomous-model"), { target: { value: " " } });
+    expect(button()).toBeDisabled();
+    type(AUTONOMOUS, "");
+    expect(button()).toBeEnabled();
+  });
 });

@@ -473,4 +473,29 @@ func (l *loopbackRelay) applyTo(dst http.Header) {
 	for k, v := range l.h {
 		dst[k] = v
 	}
+	if l.end == nil {
+		return
+	}
+	if served := l.end.served.Load(); served != nil {
+		deleteServedLLMHeader(dst)
+		dst[hdrServedLLM] = []string{served.slug}
+		dst.Set(hdrServedModel, served.model)
+	}
+}
+
+// servedModel is the model that answered on the inner hop, which was asked for
+// model.
+func (l *loopbackRelay) servedModel(model string) string {
+	if l == nil {
+		return model
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.end == nil {
+		return model
+	}
+	if served := l.end.served.Load(); served != nil {
+		return served.model
+	}
+	return model
 }
