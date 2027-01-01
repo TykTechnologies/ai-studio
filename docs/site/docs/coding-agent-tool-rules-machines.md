@@ -34,7 +34,7 @@ The [setup in the Portal](./coding-agent-setup.md) doesn't install the hook. Dev
 
 **To check a machine,** publish a rule in log-only mode that matches a harmless command, let the agent run that command in a new session, and look for it under **Agents > Tool decisions**. Decisions [arrive with a delay](#when-decisions-reach-ai-studio).
 
-### If the install script stops
+### If the install script stops or needs attention
 
 The script first checks `tyk-ai`. It stops and changes nothing if `tyk-ai` is missing, doesn't run or is too old, or if someone other than an administrator can change it or a folder above it. The message says what is wrong.
 
@@ -143,7 +143,7 @@ The rules still count as far as they could be checked: a call that is not fully 
 
 ### Codex
 
-When a policy locks the Codex sandbox, the agent can't change most of the shell start-up files that Codex loads before our checks. With bash, some of these files stay unprotected if Codex may write to the developer's whole home folder, so let Codex work in project folders only. On Linux and macOS, the install script also stops a developer's own zsh settings from skipping the checks. These protections don't stop a developer who deliberately sets out to avoid the checks, for example by changing their login shell. If a policy has tool rules for Codex but doesn't lock the sandbox, Studio warns you before you publish.
+When a policy locks the Codex sandbox, the agent can't change most of the shell start-up files that Codex loads before our checks. With bash, some of these files stay unprotected if Codex may write to the developer's whole home folder, so let Codex work in project folders only. Whether or not the sandbox is locked, the line that the install script adds to the system-wide settings of zsh on Linux and macOS stops a developer's own zsh settings from skipping the checks. If the script could not add it, it ends with [exit status 3](#if-the-install-script-stops-or-needs-attention). These protections don't stop a developer who deliberately sets out to avoid the checks, for example by changing their login shell. If a policy has tool rules for Codex but doesn't lock the sandbox, Studio warns you before you publish.
 
 - **`read:` rules cover hardly anything in Codex.** It reads files with shell commands, so of its tools only the one that opens images is checked by them. To protect files, deny reading them in the policy's [`permissions`](./coding-agent-policies.md#what-each-agent-enforces), and add `shell:` rules.
 - **Lock the section `tool_rules` too,** so that only hooks of an administrator run.
