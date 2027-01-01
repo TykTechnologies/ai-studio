@@ -712,8 +712,8 @@ func TestHook_RetryAfter(t *testing.T) {
 	}
 }
 
-// TestHook_Dropped: Studio is told how many decisions were lost, once, and a
-// refusal ends it.
+// TestHook_Dropped: Studio is told how many decisions were lost, once. If that is
+// refused, the number waits for the next sync.
 func TestHook_Dropped(t *testing.T) {
 	for _, refused := range []bool{false, true} {
 		f := newHookFixture(t)
@@ -732,17 +732,20 @@ func TestHook_Dropped(t *testing.T) {
 			}
 			return !refused
 		}
+		if refused {
+			for range 2 {
+				require.ErrorContains(t, f.sync(), "the request is refused")
+			}
+			assert.Empty(t, f.dropped)
+			f.answer = nil
+		}
 		uploads := f.uploads
 		for range 2 {
 			require.NoError(t, f.sync())
 		}
 		assert.Equal(t, uploads+1, f.uploads)
 		assert.Equal(t, 0, f.sent[len(f.sent)-1], "a list without decisions")
-		want := map[string][]int{"ann": {7}}
-		if refused {
-			want = map[string][]int{}
-		}
-		assert.Equal(t, want, f.dropped)
+		assert.Equal(t, map[string][]int{"ann": {7}}, f.dropped)
 	}
 }
 

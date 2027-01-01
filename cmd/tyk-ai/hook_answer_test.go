@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/hook"
 )
 
 // queueDir is where the decisions wait. There have to be some.
@@ -30,7 +32,10 @@ func always(stored bool, status int, body string) func(int, http.ResponseWriter)
 	}
 }
 
-const webPage = "<!doctype html><html><body>AI Studio</body></html>"
+const (
+	webPage        = "<!doctype html><html><body>AI Studio</body></html>"
+	invalidRequest = `{"error":"invalid_request","error_description":"No."}`
+)
 
 // TestHook_NotStudio: something else answers in the place of AI Studio, such as
 // an older release that serves its web page for any address, or the sign-in of a
@@ -60,6 +65,9 @@ func TestHook_NotStudio(t *testing.T) {
 		"413, web page":       {http.StatusRequestEntityTooLarge, webPage},
 		"413, empty":          {http.StatusRequestEntityTooLarge, ""},
 		"413, another object": {http.StatusRequestEntityTooLarge, `{"message":"too large"}`},
+
+		"400, invalid_request": {http.StatusBadRequest, invalidRequest},
+		"413, invalid_request": {http.StatusRequestEntityTooLarge, invalidRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHookFixture(t)
@@ -72,7 +80,10 @@ func TestHook_NotStudio(t *testing.T) {
 			f.answer = always(false, other.status, other.body)
 			message, tries := "check the address of AI Studio", 1
 			if other.status == http.StatusRequestEntityTooLarge {
-				message, tries = "something in front of AI Studio does not take a request of this size", 5 // of 10, 5, 2, 1 and another 1
+				message, tries = "something in front of AI Studio does not take a request of this size", 8 // of 10, 5, 2, 1 and four others alone
+			}
+			if other.body == invalidRequest { // a proxy can have the same error as Studio
+				message, tries = "the request is refused, by AI Studio or by something in front of it", 8
 			}
 			for i := range 3 {
 				err := f.sync()
@@ -83,6 +94,7 @@ func TestHook_NotStudio(t *testing.T) {
 			f.answer = nil
 			require.NoError(t, f.sync())
 			assert.Len(t, f.stored, 10)
+			assert.Empty(t, f.dropped, "none is counted as lost")
 
 			require.NoError(t, os.WriteFile(lost, []byte(`{"":{"id":"0123456789abcdef","count":7}}`), 0o600))
 			f.answer = always(false, other.status, other.body)
@@ -138,7 +150,7 @@ func TestHook_OneTooLarge(t *testing.T) {
 		return true
 	}
 	f.waited = nil
-	require.ErrorContains(t, f.sync(), "decisions are given up: 1, which are too large for something in front of AI Studio")
+	require.ErrorContains(t, f.sync(), "decisions are given up: 1, which are refused also on their own")
 	assert.Len(t, f.stored, 6)
 	assert.Equal(t, map[string][]int{"ann": {1}}, f.dropped)
 	assert.Less(t, len(f.waited), len(f.sent), "no pause after what Studio did not get")
@@ -147,8 +159,8 @@ func TestHook_OneTooLarge(t *testing.T) {
 	assert.Equal(t, uploads, f.uploads, "nothing is left")
 }
 
-// TestHook_Refused: of a batch that Studio itself refuses, only the decision
-// that it does not take is given up.
+// TestHook_Refused: of a batch that is refused, only the decision that is refused
+// on its own is given up. Studio gets its number in the same sync, which says so.
 func TestHook_Refused(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
 		f := newHookFixture(t)
@@ -163,12 +175,13 @@ func TestHook_Refused(t *testing.T) {
 				single++
 			}
 			if f.sent[n-1] > 1 || single == 1 {
-				return always(false, status, `{"error":"invalid_request","error_description":"No."}`)(n, w)
+				return always(false, status, invalidRequest)(n, w)
 			}
 			return true
 		}
-		require.NoError(t, f.sync())
+		require.ErrorContains(t, f.sync(), "decisions are given up: 1, which are refused also on their own")
 		assert.Len(t, f.stored, 4, status)
+		assert.Equal(t, map[string][]int{"ann": {1}}, f.dropped)
 		uploads := f.uploads
 		require.NoError(t, f.sync())
 		assert.Equal(t, uploads, f.uploads, "nothing is left")
@@ -202,7 +215,7 @@ func TestHook_StudioResult(t *testing.T) {
 // TestHook_NotStudioForDays: the queue keeps its limit when nothing is stored
 // for long. What does not fit is counted, and Studio gets the rest and the count.
 func TestHook_NotStudioForDays(t *testing.T) {
-	const limit = 4 << 20 // of the queue, and of what is on its way
+	const limit = hook.QueueLimit // and that of what is on its way
 	f := newHookFixture(t)
 	f.seed()
 	f.signIn()

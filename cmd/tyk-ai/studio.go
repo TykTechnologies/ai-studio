@@ -57,12 +57,12 @@ type errBusy struct{ after time.Duration }
 
 func (e errBusy) Error() string { return "AI Studio is busy" }
 
-// errRefused is Studio's own 400 or 413 to a post, which has the error
-// invalid_request: the same body gets the same answer.
-var errRefused = errors.New("AI Studio refuses the request")
+// errRefused is a 400 or 413 to a post with the error invalid_request: the same
+// body gets the same answer. Studio has that one, but so can a sign-in proxy in
+// front of it.
+var errRefused = errors.New("the request is refused, by AI Studio or by something in front of it")
 
-// errTooLarge is a 413 to a post that is not from Studio, which a smaller body
-// may not get.
+// errTooLarge is any other 413 to a post, which a smaller body may not get.
 var errTooLarge = errors.New("something in front of AI Studio does not take a request of this size")
 
 func (a *app) ask(ctx context.Context, t cliflags.Target, method, path, etag string, body []byte, tokenTimeout, timeout time.Duration) (*answer, error) {

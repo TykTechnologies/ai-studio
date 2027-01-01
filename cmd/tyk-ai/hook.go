@@ -293,7 +293,7 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 			case errors.Is(err, errRefused):
 				err = fmt.Errorf("%w: %w", hook.ErrRefused, err)
 			case errors.Is(err, errTooLarge):
-				return fmt.Errorf("%w: %w", hook.ErrTooLarge, err) // Studio did not get it, so it needs no pause
+				return fmt.Errorf("%w: %w", hook.ErrRefused, err) // Studio did not get it, so it needs no pause
 			case err != nil:
 				return err
 			}
@@ -312,11 +312,7 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 		return err
 	}
 	return errors.Join(err, q.SendDropped(ctx, func(ctx context.Context, d hook.Dropped) error {
-		err := send(ctx, batch{Decisions: []hook.Decision{}, Dropped: &d}, 1)
-		if errors.Is(err, hook.ErrRefused) {
-			return nil
-		}
-		return err
+		return send(ctx, batch{Decisions: []hook.Decision{}, Dropped: &d}, 1)
 	}))
 }
 
