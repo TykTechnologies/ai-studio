@@ -378,9 +378,15 @@ Your policies and sign-ins aren't in the database of 2.3, and the fallback pack 
 
 **With tool rules, the files have to be new.** AI Studio signs the rules, and the files tell the machine which key to trust. The database of 2.3 has no such key, so 2.4 makes a new one. A machine with older files doesn't know it and refuses the new rules: the check in step 4 says `the signature of the tool rules is not valid`. Until you install the new files, the tool rules of the fallback pack still apply there, but new and changed rules don't arrive.
 
-**If you have the backup of the 2.4 database,** you can restore it instead, with the same `TYK_AI_SECRET_KEY`. Your policies and the signing key are in it, so the machines accept the tool rules even with older files. What you changed in 2.3 is lost. You still have to replace the fallback pack, because it makes the agents use the key of an App.
+**If you have the backup of the 2.4 database,** you can restore it instead, with the same `TYK_AI_SECRET_KEY`. Your policies and the signing key are in it, so the machines accept the tool rules even with older files. Steps 2 and 3 still apply: the fallback pack makes the agents use the key of an App.
 
-**Decisions that wait on the machines** are [sent after the next `tyk-ai login`](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio), up to the limit of the queue. Those older than the retention time are dropped.
+**With that backup, everything you changed in 2.3 is undone.** Before you let users back in, repeat what protects access:
+
+- **App keys that you deactivated in 2.3 work again,** also those that got out. Deactivate them again.
+- **Users that you removed or blocked in 2.3 have access again.** Remove or block them again.
+- **Users, Apps and keys that you made in 2.3 are gone.**
+
+**Decisions that wait on the machines** are [sent after the next `tyk-ai login`](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio), up to the limit of the queue. Those older than the retention time are dropped. This is only certain for users who are in the database that you upgrade or restore. If you have to create a user again, for example one who was added after the backup for 2.3, the earlier decisions may never arrive, or may be shown for another user who signs in on the same account of that machine.
 
 #### Protect the App keys
 
