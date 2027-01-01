@@ -151,8 +151,8 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 			return err
 		}
 		c.required()
-	} else if used := c.used(); len(used) > 0 && c.Locks(c.policy.Gateway.Section) {
-		c.out.Warn(emit.WarnExposes, used[0].field(), "The policy locks the gateway, but Copilot reads it only from the user's own settings: users can send their prompts to another address, or to GitHub. Limit the hosts that developer machines can reach.")
+	} else {
+		c.GatewayNotLocked(c.policy, "The policy locks the gateway, but Copilot reads it only from the user's own settings: users can send their prompts to another address, or to GitHub. Limit the hosts that developer machines can reach.")
 	}
 	c.defaultModel()
 	c.sandbox()

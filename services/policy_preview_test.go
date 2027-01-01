@@ -555,7 +555,7 @@ func TestPolicyConfirmation_OpenCodeGateway(t *testing.T) {
 			})
 			switch agentType {
 			case models.AgentTypeOpenCode:
-			case models.AgentTypeCopilot:
+			case models.AgentTypeCopilot, models.AgentTypeGeminiCLI:
 				// The policy's gateway is not in the settings at all.
 				var want []emit.Field
 				if tc.gateway == "lock" {

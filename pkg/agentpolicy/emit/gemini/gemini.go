@@ -88,10 +88,6 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		setting.Note = environment
 	}
 	rule := d.InManaged(emit.LockOnly)
-	mode := emit.NoMCPMode("Gemini CLI does not run the hook that records them.")
-	if d == emit.User {
-		mode = emit.NoMCPMode("Only an administrator can install the hook that records them.")
-	}
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        no(format),
 		gatewayField:                         inEnv(gateway),
@@ -104,7 +100,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"models.default":                     setting,
 		"mcp.allow":                          rule,
 		"mcp.deny":                           rule,
-		"mcp.mode":                           mode,
+		"mcp.mode":                           emit.NoMCPMode("Gemini CLI does not run the hook that records them."),
 		"mcp.required":                       setting,
 		"permissions.allow":                  rule,
 		"permissions.ask":                    rule,
@@ -264,9 +260,7 @@ func (c *compiler) gateway() error {
 	if g != nil {
 		base = strings.TrimRight(g.BaseURLs[agentpolicy.GoogleAI], "/")
 	}
-	if c.Managed() && base != "" && c.Locks(g.Section) {
-		c.out.Warn(emit.WarnExposes, gatewayField, "The policy locks the gateway, but in Gemini CLI it is only an environment variable: users can send their prompts to another address, or to Google. Limit the hosts that developer machines can reach.")
-	}
+	c.GatewayNotLocked(c.policy, "The policy locks the gateway, but in Gemini CLI it is only an environment variable: users can send their prompts to another address, or to Google. Limit the hosts that developer machines can reach.")
 	static := cred == nil && !c.Managed() || cred != nil && cred.Mode == agentpolicy.CredentialStatic
 	usable := static || cred != nil && cred.Mode == agentpolicy.CredentialHelper
 	if base == "" || !usable {

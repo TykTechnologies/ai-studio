@@ -23,14 +23,14 @@
     "message": "The agent has no such setting, so it can still do what the policy forbids here. It is part of the gateway's settings, which are in the user's own ~/.copilot/providers.json."
   },
   {
+    "code": "exposes",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The policy locks the gateway, but Copilot reads it only from the user's own settings: users can send their prompts to another address, or to GitHub. Limit the hosts that developer machines can reach."
+  },
+  {
     "code": "unsupported",
     "field": "gateway.base_urls.anthropic",
     "message": "The agent has no such setting. Copilot CLI reads its gateway only from the user's own ~/.copilot/providers.json, which the setup in the Portal gives them. VS Code does not read that file."
-  },
-  {
-    "code": "exposes",
-    "field": "gateway.base_urls.openai_responses",
-    "message": "The policy locks the gateway, but Copilot reads it only from the user's own settings: users can send their prompts to another address, or to GitHub. Limit the hosts that developer machines can reach."
   },
   {
     "code": "unsupported",
