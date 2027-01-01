@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,4 +134,50 @@ func TestQueue_OlderLines(t *testing.T) {
 		return nil
 	}))
 	assert.Equal(t, map[string][2]string{"old": {}, "new": {"toolu_1", "t"}}, got)
+}
+
+// TestQueue_FullCallIDs: when a full queue is trimmed, each decision that is kept
+// has its own ids still, however long they are, and the rest is counted for its user.
+func TestQueue_FullCallIDs(t *testing.T) {
+	const each = 60
+	dir := t.TempDir()
+	as := func(user string) Queue { return Queue{Dir: dir, Login: "of " + user, User: user, limit: 20_000} }
+	idsOf := func(id string) [2]string {
+		return [2]string{id + strings.Repeat("-", 255-len(id)), "0199c0de-0000-7000-8000-000000000" + id[1:]}
+	}
+	trimmed := false
+	for i := range 2 * each {
+		q := as([]string{"ann", "bob"}[i%2])
+		id := fmt.Sprintf("%s%03d", q.User[:1], i)
+		require.NoError(t, q.Add(t.Context(), decision(id, func(d *Decision) {
+			d.ToolCallID, d.TurnID = idsOf(id)[0], idsOf(id)[1]
+			if i < 10 {
+				d.Outcome = "deny"
+			}
+		})))
+		info, err := os.Stat(q.path("queue.jsonl"))
+		require.NoError(t, err)
+		require.LessOrEqual(t, info.Size(), q.limit)
+		trimmed = trimmed || len(q.dropped("dropped.json")) > 0
+	}
+	require.True(t, trimmed)
+
+	denied := 0
+	for _, user := range []string{"bob", "ann"} {
+		kept, q := 0, as(user)
+		require.NoError(t, q.Send(t.Context(), func(_ context.Context, batch []Decision) error {
+			for _, d := range batch {
+				kept++
+				assert.Equal(t, user[:1], d.ID[:1])
+				assert.Equal(t, idsOf(d.ID), [2]string{d.ToolCallID, d.TurnID}, d.ID)
+				if d.Outcome == "deny" {
+					denied++
+				}
+			}
+			return nil
+		}))
+		assert.Positive(t, kept, user)
+		assert.Equal(t, each, kept+q.dropped("dropped.json")[user].Count, user)
+	}
+	assert.Equal(t, 10, denied, "the ones that are worth most")
 }
