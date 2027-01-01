@@ -110,6 +110,8 @@ export default defineConfig({
           { text: 'Sign In from Coding Tools (Enterprise)', link: '/docs/coding-agent-sign-in' }, // TAS-122
           { text: 'Install tyk-ai', link: '/docs/tyk-ai-install' }, // Sign-in helper; the Portal links this page
           { text: 'Coding Agent Policies', link: '/docs/coding-agent-policies' }, // TAS-100, TAS-102
+          { text: 'GitHub Copilot', link: '/docs/coding-agent-copilot' }, // TAS-117
+          { text: 'Gemini CLI', link: '/docs/coding-agent-gemini-cli' }, // TAS-117
           { text: 'Integrity Alerts (Enterprise)', link: '/docs/coding-agent-integrity-alerts' }, // TAS-110, TAS-111
           { text: 'Tool Rules (Enterprise)', link: '/docs/coding-agent-tool-rules' }, // TAS-109
           { text: "Tool Rules on Developers' Machines (Enterprise)", link: '/docs/coding-agent-tool-rules-machines' }, // TAS-109
