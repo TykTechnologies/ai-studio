@@ -524,6 +524,41 @@ func TestHook_OtherUser(t *testing.T) {
 	assert.Equal(t, map[string]int{"ann": 4, "bob": 2}, f.users())
 }
 
+// TestHook_OtherUserCallIDs: the ids of calls and turns wait with their decisions
+// while another user is signed in, and come to Studio with those and their user.
+func TestHook_OtherUserCallIDs(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	type ids struct{ user, call, turn string }
+	call := func(of ids) ids {
+		t.Helper()
+		code, _, errOut := f.run(`{"hook_event_name":"PreToolUse","session_id":"s","cwd":"/w","tool_name":"Bash","tool_use_id":"`+of.call+`","turn_id":"`+of.turn+`","tool_input":{"command":"make"}}`, "hook", "codex")
+		require.Equal(t, 0, code, errOut)
+		return of
+	}
+	uploaded := func() (out []ids) {
+		for id, d := range f.stored {
+			assert.Equal(t, 1, f.got[id])
+			out = append(out, ids{f.by[id], d.ToolCallID, d.TurnID})
+		}
+		return out
+	}
+	const turn = "0199c0de-0000-7000-8000-00000000000"
+	f.signInAs("ann")
+	ann := []ids{call(ids{"ann", "exec-a1", turn + "1"}), call(ids{"ann", "exec-a2", turn + "1"}), call(ids{"ann", "exec-a3", turn + "2"})}
+
+	f.signInAs("bob")
+	bob := []ids{call(ids{"bob", "exec-b1", turn + "3"}), call(ids{"bob", "exec-b2", turn + "4"})}
+	for range 2 {
+		require.NoError(t, f.sync())
+		assert.ElementsMatch(t, bob, uploaded(), "those of ann wait")
+	}
+
+	f.signInAs("ann")
+	require.NoError(t, f.sync())
+	assert.ElementsMatch(t, append(ann, bob...), uploaded())
+}
+
 // TestHook_DamagedSignIn: when it can't be read who is signed in, the rules of the
 // machine pack apply, and a decision isn't kept: it could become another user's.
 func TestHook_DamagedSignIn(t *testing.T) {

@@ -45,6 +45,10 @@ type Decision struct {
 	ID        string    `json:"id"`
 	DecidedAt time.Time `json:"decided_at"`
 	SessionID string    `json:"session_id,omitempty"`
+	// ToolCallID and TurnID say where in the session the call was, if the agent
+	// tells. One that is not an id is stored as "" and refuses nothing.
+	ToolCallID OptionalID `json:"tool_call_id,omitempty" swaggertype:"string"`
+	TurnID     OptionalID `json:"turn_id,omitempty" swaggertype:"string"` // a UUID
 	// ToolKind is shell, read, write or mcp. Only mcp has a server and tool.
 	ToolKind  string `json:"tool_kind"`
 	MCPServer string `json:"mcp_server,omitempty"`
@@ -127,7 +131,7 @@ func Save(db *gorm.DB, from Client, batch []*Decision, now time.Time) (Result, e
 		row := &models.ToolDecision{
 			DecisionID: d.ID, DecidedAt: d.DecidedAt,
 			AppID: from.AppID, UserID: from.UserID, ProjectID: from.ProjectID, AgentType: from.AgentType,
-			SessionID: name(d.SessionID), ToolKind: d.ToolKind,
+			SessionID: name(d.SessionID), ToolCallID: d.ToolCallID.toolCallID(), TurnID: d.TurnID.turnID(), ToolKind: d.ToolKind,
 			PackID: d.PackID, PackVersion: d.PackVersion, RuleID: d.RuleID,
 			Outcome: d.Outcome, Mode: d.Mode, Gap: d.Gap,
 		}

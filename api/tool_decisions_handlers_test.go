@@ -19,9 +19,11 @@ import (
 
 type decisionPage struct {
 	Data []struct {
-		ID        string `json:"decision_id"`
-		UserName  string `json:"user_name"`
-		UserEmail string `json:"user_email"`
+		ID         string `json:"decision_id"`
+		ToolCallID string `json:"tool_call_id"`
+		TurnID     string `json:"turn_id"`
+		UserName   string `json:"user_name"`
+		UserEmail  string `json:"user_email"`
 	}
 	NextCursor *string `json:"next_cursor"`
 }
@@ -40,7 +42,7 @@ func TestToolDecisionsAPI(t *testing.T) {
 	db := f.api.service.DB
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	for _, d := range []models.ToolDecision{
-		{DecisionID: "a-00000000000000", DecidedAt: now, UserID: f.member.ID, Outcome: "deny", PackID: "eng", RuleID: "rm"},
+		{DecisionID: "a-00000000000000", DecidedAt: now, UserID: f.member.ID, Outcome: "deny", PackID: "eng", RuleID: "rm", ToolCallID: "toolu_1", TurnID: "turn-1"},
 		{DecisionID: "b-00000000000000", DecidedAt: now.Add(-time.Minute), UserID: f.member.ID, SessionID: "s", Gap: "not_evaluable"},
 		{DecisionID: "c-00000000000000", DecidedAt: now.Add(-2 * time.Minute), UserID: f.admin.ID, AgentType: models.AgentTypeCodex, Outcome: "ask"},
 		{DecisionID: "d-00000000000000", DecidedAt: now.Add(-3 * 24 * time.Hour), UserID: 99999, Outcome: "allow"},
@@ -86,6 +88,7 @@ func TestToolDecisionsAPI(t *testing.T) {
 	_, page := get("?limit=2")
 	assert.Equal(t, "ab", page.ids())
 	assert.Equal(t, f.member.Email, page.Data[0].UserEmail)
+	assert.Equal(t, []string{"toolu_1", "turn-1", "", ""}, []string{page.Data[0].ToolCallID, page.Data[0].TurnID, page.Data[1].ToolCallID, page.Data[1].TurnID})
 	require.NotNil(t, page.NextCursor)
 	_, page = get("?limit=2&cursor=" + *page.NextCursor)
 	assert.Equal(t, "c", page.ids())

@@ -47,6 +47,9 @@ type Event struct {
 	SessionStart bool
 	// Session and ToolUse are the client's ids, "" if it says none.
 	Session, ToolUse string
+	// Turn is the client's id of the turn, or of the prompt that started it, ""
+	// if it says none.
+	Turn string
 	// Kind is "" if no rule can be about the event.
 	Kind permission.Kind
 	// Calls are what the tool call does. All of them have to be allowed.
@@ -153,7 +156,8 @@ func parse(agent string, raw []byte, m machine) (*Event, error) {
 	if json.Unmarshal(raw, &in) != nil || in == nil {
 		return nil, errPayload
 	}
-	e := &Event{Session: in.text("session_id", "sessionId", "conversation_id"), ToolUse: in.text("tool_use_id", "toolUseId")}
+	e := &Event{Session: in.text("session_id", "sessionId", "conversation_id"), ToolUse: in.text("tool_use_id", "toolUseId"),
+		Turn: in.text("prompt_id", "turn_id")} // of Claude Code, of Codex
 	cwd := in.text("cwd")
 	if cwd == "" {
 		var roots []string

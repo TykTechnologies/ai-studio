@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
@@ -25,6 +26,8 @@ type Decision struct {
 	ID          string    `json:"id"`
 	DecidedAt   time.Time `json:"decided_at"`
 	SessionID   string    `json:"session_id,omitempty"`
+	ToolCallID  string    `json:"tool_call_id,omitempty"`
+	TurnID      string    `json:"turn_id,omitempty"`
 	ToolKind    string    `json:"tool_kind"`
 	MCPServer   string    `json:"mcp_server,omitempty"`
 	Tool        string    `json:"tool,omitempty"`
@@ -52,6 +55,21 @@ func randomID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// The ids that Studio stores (toolrules.OptionalID). It would leave out any
+// other, but a long one could make the upload too large.
+var (
+	toolCallPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,255}$`)
+	turnPattern     = regexp.MustCompile(`^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$`)
+)
+
+// fitting is id if it matches pattern, and "" otherwise.
+func fitting(id string, pattern *regexp.Regexp) string {
+	if !pattern.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 func callKey(e *Event) string {
