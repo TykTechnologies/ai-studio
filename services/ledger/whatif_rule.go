@@ -109,7 +109,7 @@ func (t *toolRule) judge(agentType, tool string) judgement {
 	asked := agentTool{agentType, tool}
 	j, ok := t.known[asked]
 	if !ok {
-		j = t.judgeName(hookOf(agentType), tool)
+		j = t.judgeName(agentType, tool)
 		if len(t.known) < 10_000 { // models can make names up
 			t.known[asked] = j
 		}
@@ -117,8 +117,11 @@ func (t *toolRule) judge(agentType, tool string) judgement {
 	return j
 }
 
-func (t *toolRule) judgeName(agent, tool string) judgement {
+func (t *toolRule) judgeName(agentType, tool string) judgement {
+	agent, unknown := hookOf(agentType), unknownAgent(agentType)
 	switch own := ownName(tool); {
+	case unknown && (toolcall.RunsTools(toolcall.Codex, own) || toolcall.CallsMCP(toolcall.GrokBuild, own)):
+		return judgement{about: true, verdict: ruleUnclear, reason: models.WhatIfAgentUnknown}
 	case toolcall.RunsTools(agent, own):
 		return judgement{about: true, verdict: ruleUnclear, reason: models.WhatIfCallsInside}
 	case toolcall.CallsMCP(agent, own):
@@ -126,10 +129,14 @@ func (t *toolRule) judgeName(agent, tool string) judgement {
 	}
 	var calls [][2]string
 	hooked, reason := false, models.WhatIfNoHook
+	if unknown {
+		reason = models.WhatIfAgentUnknown
+	}
 	switch rest, ok := strings.CutPrefix(tool, "mcp__"); {
 	case agent == toolcall.GrokBuild && strings.Contains(tool, "__"): // server__tool, also for a server mcp
 		hooked, calls = true, splits(tool, "__")
 	case ok:
+		// Claude Code and Codex name them so, and it counts as theirs without a type.
 		// Codex sends the server as a namespace: mcp__server/tool. Its hook gets
 		// mcp__server__tool.
 		hooked, calls = true, splits(strings.Replace(rest, "/", "__", 1), "__")

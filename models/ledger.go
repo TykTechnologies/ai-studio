@@ -711,6 +711,7 @@ const (
 	WhatIfCallsInside      WhatIfReason = "calls_inside"   // it runs code that can call other tools
 	WhatIfHookUndecided    WhatIfReason = "hook_undecided" // the hook cannot decide it either
 	WhatIfNoHook           WhatIfReason = "no_hook"        // no hook sees the call
+	WhatIfAgentUnknown     WhatIfReason = "agent_unknown"  // the call does not say which agent it is from
 )
 
 // WhatIfLever is a lever of a run and what it comes to. Each is calculated on

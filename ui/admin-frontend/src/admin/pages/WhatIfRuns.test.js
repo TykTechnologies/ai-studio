@@ -231,9 +231,9 @@ it("shows that a rule matches nothing when all calls were checked", async () => 
 const rows = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 
 it("says what happens to calls that were not checked", async () => {
-  const reasons = [{ reason: "input_redacted", calls: 2 }, { reason: "calls_inside", calls: 1 }, { reason: "hook_undecided", calls: 2 }, { reason: "no_hook", calls: 1 }];
-  await showRule({ not_evaluable: 6, reasons });
-  expect(screen.getByText("It is not known whether any of the 6 tool calls would have been blocked.")).toBeInTheDocument();
+  const reasons = [{ reason: "input_redacted", calls: 2 }, { reason: "calls_inside", calls: 1 }, { reason: "hook_undecided", calls: 2 }, { reason: "no_hook", calls: 1 }, { reason: "agent_unknown", calls: 3 }];
+  await showRule({ tool_calls: 9, not_evaluable: 9, reasons });
+  expect(screen.getByText("It is not known whether any of the 9 tool calls would have been blocked.")).toBeInTheDocument();
   expect(screen.queryByText(/^None of/)).not.toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: 'With "Block when a check fails"' })).toBeInTheDocument();
   expect(rows().map(([, ...rest]) => rest)).toEqual([
@@ -241,7 +241,14 @@ it("says what happens to calls that were not checked", async () => {
     ["1", "Checked on the developer's machine. If that is not possible: not blocked", "Checked on the developer's machine. If that is not possible: blocked"],
     ["2", "Not blocked", "Blocked"],
     ["1", "Not blocked", "Not blocked"],
+    ["3", "Not known. Without a hook: not blocked", "Not known. Without a hook: not blocked"],
   ]);
+});
+
+it("says which calls are recorded", async () => {
+  renderAt("/admin/what-if");
+  const text = await screen.findByText(/Only calls that an Enterprise Microgateway recorded count, not those through AI Studio's own gateway\./);
+  expect(text).toHaveTextContent("Calls without a session ID are not recorded, and those of Grok Build usually have none.");
 });
 
 it("does not say none when some calls could not be checked", async () => {

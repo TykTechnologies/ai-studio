@@ -242,6 +242,8 @@ func TestAbout(t *testing.T) {
 		{"codex", "update_plan", "shell:git *", false, ""},
 		{"claude_code", "exec", "shell:git *", false, ""},
 		{"opencode", "bash", "shell:git *", true, models.WhatIfNoHook},
+		{"", "run_terminal_command", "shell:git *", true, models.WhatIfAgentUnknown},
+		{"generic", "exec", "read:**/.env", true, models.WhatIfAgentUnknown},
 	} {
 		l, err := leverOf(LeverToolRule, toolRuleOf(c.rule).Params)
 		require.NoError(t, err)

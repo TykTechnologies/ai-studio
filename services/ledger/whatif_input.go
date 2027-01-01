@@ -67,6 +67,12 @@ func hookOf(agentType string) string {
 	return ""
 }
 
+// unknownAgent reports whether an agent type does not say which agent it is. It can be
+// one that has a hook: a gateway does not recognise every agent by itself.
+func unknownAgent(agentType string) bool {
+	return agentType == models.AgentTypeGeneric || !slices.Contains(models.BuiltinAgentTypes, agentType)
+}
+
 // about says whether the rule, one that reads inputs, can be about a tool, and why
 // it cannot be decided in any case.
 func (t *toolRule) about(agentType, tool string) (about bool, unclear models.WhatIfReason) {
@@ -85,6 +91,9 @@ func (t *toolRule) about(agentType, tool string) (about bool, unclear models.Wha
 	}
 	if contextledger.MCPServer(tool) != "" {
 		return false, ""
+	}
+	if unknownAgent(agentType) {
+		return true, models.WhatIfAgentUnknown
 	}
 	return true, models.WhatIfNoHook // what the tools of other agents do is not known
 }

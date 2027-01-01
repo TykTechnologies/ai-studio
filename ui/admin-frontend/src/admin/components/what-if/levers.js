@@ -107,11 +107,13 @@ const UNCHECKED = {
   place_unknown: { why: "It depends on the folder or the operating system, which are not recorded.", known: true },
   calls_inside: { why: "The call runs code that can use other tools. Which ones is not recorded.", known: true },
   hook_undecided: { why: "The rule cannot be decided for what the call does, also not on the developer's machine." },
-  no_hook: { why: "The agent has no hook that checks this call, or it is not known.", unseen: true },
+  no_hook: { why: "The agent has no hook that checks this call.", unseen: true },
+  agent_unknown: { why: "The call does not say which agent made it.", someAgent: true },
 };
 export const uncheckedText = (reason) => {
-  const { why, known, unseen } = UNCHECKED[reason] || { why: reason };
+  const { why, known, unseen, someAgent } = UNCHECKED[reason] || { why: reason };
   if (unseen) return { why, normal: "Not blocked", closed: "Not blocked" };
+  if (someAgent) return { why, normal: "Not known. Without a hook: not blocked", closed: "Not known. Without a hook: not blocked" };
   return known
     ? { why, normal: "Checked on the developer's machine. If that is not possible: not blocked", closed: "Checked on the developer's machine. If that is not possible: blocked" }
     : { why, normal: "Not blocked", closed: "Blocked" };

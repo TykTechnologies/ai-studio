@@ -261,7 +261,7 @@ func TestWhatIfRule_Lists(t *testing.T) {
 
 func TestWhatIfRule_Names(t *testing.T) {
 	const yes, no, unclear = ruleMatches, ruleSilent, ruleUnclear
-	const noHook, input, inside = models.WhatIfNoHook, models.WhatIfInputNotCaptured, models.WhatIfCallsInside
+	const noHook, input, inside, unknown = models.WhatIfNoHook, models.WhatIfInputNotCaptured, models.WhatIfCallsInside, models.WhatIfAgentUnknown
 	for _, c := range []struct {
 		agent, rule, tool string
 		mcp               bool
@@ -280,10 +280,20 @@ func TestWhatIfRule_Names(t *testing.T) {
 		{"claude_code", "mcp:jira/*", "ReadMcpResourceTool", true, unclear, input},
 		{"claude_code", "mcp:jira/delete_*", "ReadMcpResourceTool", true, no, ""},
 		// Tools whose calls no hook decides about: of another agent, or run by the vendor.
-		{"", "mcp:jira/*", "jira__search", true, unclear, noHook},
-		{"", "mcp:jira/*", "mcp_jira_search", true, unclear, noHook},
-		{"", "mcp:jira/*", "jira/search", true, unclear, noHook},
+		{"opencode", "mcp:jira/*", "jira__search", true, unclear, noHook},
+		{"gemini_cli", "mcp:jira/*", "mcp_jira_search", true, unclear, noHook},
+		{"claude_code", "mcp:jira/*", "jira/search", true, unclear, noHook},
 		{"", "mcp:jira/delete_*", "mcp_jira_search", true, no, ""},
+		// It is not known which agent it is, so it can be one that has a hook, and whose
+		// tool calls others.
+		{"", "mcp:jira/*", "jira__search", true, unclear, unknown},
+		{"", "mcp:jira/*", "use_tool", true, unclear, unknown},
+		{"", "mcp:jira/*", "exec", true, unclear, unknown},
+		{"", "mcp:jira/*", "functions/exec", true, unclear, unknown},
+		{"generic", "mcp:jira/*", "use_tool", true, unclear, unknown},
+		{"acme_agent", "mcp:jira/*", "exec", true, unclear, unknown},
+		{"", "mcp:jira/*", "Read", false, no, ""},
+		{"opencode", "mcp:jira/*", "use_tool", false, no, ""},
 		{"claude_code", "mcp:jira/*", "Read", false, no, ""},
 		{"claude_code", "mcp:*/*", "Read", false, no, ""},
 		{"claude_code", "mcp:*/*", "mcp__jira", true, no, ""},
@@ -317,22 +327,25 @@ func TestWhatIfRule_NamesOfAgents(t *testing.T) {
 	}
 }
 
-// What the code of a tool calls is not known, so that no matches is no answer.
+// What the code of a tool calls is not known, or which agent asks for it, so that no
+// matches is no answer.
 func TestWhatIfRule_CallsInside(t *testing.T) {
-	h := newHub(t, pgtest.OpenSQLite(t))
-	g := h.session("a")
-	g.at = today().Add(time.Hour)
-	g.call(user("go"), asksFor("exec", "exec"))
-	rows := named(g)
-	for i := range rows.records {
-		rows.records[i].AgentTypeID = "codex"
+	for agentType, reason := range map[string]models.WhatIfReason{"codex": models.WhatIfCallsInside, "": models.WhatIfAgentUnknown} {
+		h := newHub(t, pgtest.OpenSQLite(t))
+		g := h.session("a")
+		g.at = today().Add(time.Hour)
+		g.call(user("go"), asksFor("exec", "exec"))
+		rows := named(g)
+		for i := range rows.records {
+			rows.records[i].AgentTypeID = agentType
+		}
+		h.put(rows)
+		h.work()
+		m := whatIf(t, h.db, theDay(), toolRuleOf("mcp:jira/*")).Levers[0].Matches
+		require.NotNil(t, m, agentType)
+		assert.Equal(t, []int64{2, 0, 2}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable}, agentType)
+		assert.Equal(t, []models.WhatIfUnclear{{Reason: reason, Calls: 2}}, m.Reasons, agentType)
 	}
-	h.put(rows)
-	h.work()
-	m := whatIf(t, h.db, theDay(), toolRuleOf("mcp:jira/*")).Levers[0].Matches
-	require.NotNil(t, m)
-	assert.Equal(t, []int64{2, 0, 2}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable})
-	assert.Equal(t, []models.WhatIfUnclear{{Reason: models.WhatIfCallsInside, Calls: 2}}, m.Reasons)
 }
 
 func TestCheckWhatIf_Rule(t *testing.T) {
