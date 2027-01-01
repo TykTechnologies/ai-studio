@@ -68,7 +68,7 @@ AI Studio doesn't send Gemini CLI its settings, so each new version of the polic
 
 ### On Windows
 
-**On Windows, Gemini CLI does not use `settings.json` and `system-defaults.json`.** So the yolo lock, the MCP servers the policy sets up and the telemetry settings do not apply there. The rules in `policies/tyk.toml` apply: what they deny, what they ask about, also in the yolo mode, and which MCP servers can be used.
+**On Windows, Gemini CLI does not use `settings.json` and `system-defaults.json`.** So the yolo lock, the MCP servers the policy sets up and the telemetry settings do not apply there. The rules in `policies/tyk.toml` apply: what they deny, what they ask about, also in the yolo mode, and which MCP servers can be used. On Windows, Gemini CLI can still start a server that the policy blocks. Its tools cannot be called.
 
 If the policy locks one of these settings, AI Studio asks you to confirm before you publish it.
 
