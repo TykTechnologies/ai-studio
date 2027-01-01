@@ -351,6 +351,152 @@ func TestWhatIfRule_Pages_Postgres(t *testing.T) {
 	})
 }
 
+// A call that comes again with the id of another of its session counts once, as in the
+// session's figures: the first one. An App can't take away another session's calls so.
+func TestWhatIfRule_RepeatedID_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		old := rulePage
+		t.Cleanup(func() { rulePage = old })
+		h := newHub(t, db)
+		for i, session := range []string{"own requests", "one request"} {
+			g := h.session(session)
+			g.at = today().Add(time.Duration(1+i) * time.Hour)
+			for j := range 3 {
+				g.call(user("go"), asksFor(fmt.Sprint("mcp__jira__", j)))
+			}
+			rows := named(g)
+			require.Len(t, rows.calls, 3)
+			// again is a batch with call j once more, at another time.
+			again := func(j int, session string, later time.Duration, tool string) sessionRows {
+				c, r := rows.calls[j], rows.records[j]
+				c.SessionID, r.SessionID = session, session
+				c.CalledAt, r.TimeStamp = c.CalledAt.Add(later), r.TimeStamp.Add(later)
+				c.OutputTokens, r.ResponseTokens = c.OutputTokens+1, r.ResponseTokens+1
+				if i == 0 || session != rows.calls[j].SessionID {
+					c.RequestID += tool
+					r.RequestID = c.RequestID
+				}
+				out := sessionRows{calls: []models.LedgerCall{c}, records: []models.LLMChatRecord{r}}
+				for _, b := range rows.blocks {
+					if bytes.Equal(b.CallID, c.CallID) {
+						b.CalledAt = c.CalledAt
+						if b.Kind == contextledger.KindToolCall {
+							b.Name = "mcp__jira__" + tool
+						}
+						out.blocks = append(out.blocks, b)
+					}
+				}
+				return out
+			}
+			batches := []sessionRows{again(1, session, 10*time.Minute, "later"), again(2, session, -24*time.Hour, "earlier"), again(0, "other "+session, 20*time.Minute, "other")}
+			h.put(rows)
+			for _, b := range batches {
+				h.put(b)
+			}
+		}
+		h.work()
+		var ids []uint
+		want := map[uint][]string{}
+		for session, tools := range map[string][]string{"own requests": {"0", "1", "earlier"}, "other own requests": {"other"}, "one request": {"0", "1", "earlier"}, "other one request": {"other"}} {
+			rollup, _ := h.stored(session)
+			assert.EqualValues(t, len(tools), rollup.CoveredCalls, session)
+			ids, want[rollup.ID] = append(ids, rollup.ID), tools
+		}
+		both := theDay(func(s *models.WhatIfScope) { from := yesterday(); s.From = &from })
+		for name, scope := range map[string]models.WhatIfScope{"period": both, "sessions": {SessionRollupIDs: ids}} {
+			for _, rulePage = range []int{1, 2, 3, 5000} {
+				m := whatIf(t, db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+				require.NotNil(t, m)
+				assert.Equal(t, []int64{12, 8, 8, 8}, []int64{m.Calls, m.CheckedCalls, m.ToolCalls, m.Matched}, "%s, pages of %d", name, rulePage)
+				for _, s := range m.Sessions {
+					var tools []string
+					for _, c := range s.Calls {
+						tools = append(tools, strings.TrimPrefix(c.Tool, "mcp__jira__"))
+					}
+					assert.ElementsMatch(t, want[s.SessionRollupID], tools, "%s, pages of %d", name, rulePage)
+				}
+			}
+		}
+	})
+}
+
+// The calls of one request keep their own records when they are on different pages, also
+// without the tokens of the records.
+func TestWhatIfRule_PagesOfARequest(t *testing.T) {
+	old := rulePage
+	t.Cleanup(func() { rulePage = old })
+	h := newHub(t, pgtest.OpenSQLite(t))
+	g := h.session("a")
+	g.at = today().Add(time.Hour)
+	for i := range 5 {
+		g.at = g.at.Add(5 * time.Minute)
+		g.call(user("go"), asksFor(fmt.Sprint("mcp__jira__", i)))
+	}
+	rows := named(g)
+	for i := range rows.calls {
+		rows.calls[i].RequestID, rows.records[i].RequestID = "one", "one"
+		rows.records[i].ResponseTokens += 1000
+	}
+	h.put(rows)
+	h.work()
+	rollup, _ := h.stored("a")
+	for name, scope := range map[string]models.WhatIfScope{"period": theDay(), "session": {SessionRollupIDs: []uint{rollup.ID}}} {
+		rulePage = 5000
+		want := matched(whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches)
+		require.Len(t, want[rollup.ID], 5)
+		for _, rulePage = range []int{1, 2, 3} {
+			m := whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+			require.NotNil(t, m)
+			assert.Equal(t, []int64{5, 5, 5}, []int64{m.Calls, m.CheckedCalls, m.Matched}, "%s, pages of %d", name, rulePage)
+			assert.ElementsMatch(t, want[rollup.ID], matched(m)[rollup.ID], "%s, pages of %d", name, rulePage)
+		}
+	}
+}
+
+// The limit is that of all pages together, and a session's list has its newest calls in
+// whatever order they are read.
+func TestWhatIfRule_LimitsOfPages(t *testing.T) {
+	old, limits := rulePage, ruleLimits
+	t.Cleanup(func() { rulePage, ruleLimits = old, limits })
+	h := newHub(t, pgtest.OpenSQLite(t))
+	g := h.session("a")
+	g.at = today().Add(time.Hour)
+	const n = maxWhatIfItems + 10
+	for range n {
+		g.call(user("go"), asksFor("mcp__jira__x"))
+	}
+	rows := named(g)
+	for i := range rows.calls { // the ids in the opposite order
+		id := binary.BigEndian.AppendUint64(make([]byte, 8), uint64(n-i))
+		for j := range rows.blocks {
+			if bytes.Equal(rows.blocks[j].CallID, rows.calls[i].CallID) {
+				rows.blocks[j].CallID = id
+			}
+		}
+		rows.calls[i].CallID, rows.calls[i].ParentCallID, rows.calls[i].StaticCallID = id, nil, id
+	}
+	h.put(rows)
+	h.work()
+	rollup, _ := h.stored("a")
+	for name, scope := range map[string]models.WhatIfScope{"period": theDay(), "session": {SessionRollupIDs: []uint{rollup.ID}}} {
+		for _, rulePage = range []int{2, 7, 5000} {
+			ruleLimits.calls = n
+			m := whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+			require.NotNil(t, m)
+			assert.Empty(t, m.Incomplete)
+			require.Len(t, m.Sessions[0].Calls, maxWhatIfItems)
+			for i, c := range m.Sessions[0].Calls {
+				assert.Equal(t, h.recordID(fmt.Sprint("a-req-", n-i)), c.RecordID, "%s, pages of %d", name, rulePage)
+			}
+			ruleLimits.calls = 5
+			m = whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+			require.NotNil(t, m)
+			assert.Equal(t, []int64{n, 5, 5}, []int64{m.Calls, m.CheckedCalls, m.Matched}, "%s, pages of %d", name, rulePage)
+			assert.Equal(t, []models.WhatIfReason{models.WhatIfRowLimit}, m.Incomplete)
+		}
+	}
+}
+
 // The sessions of all rules are looked up together, and each is its own App's and user's.
 func TestFinishRules_Sessions(t *testing.T) {
 	db := pgtest.OpenSQLite(t)

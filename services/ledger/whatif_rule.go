@@ -426,7 +426,7 @@ func (c *ruleScan) period(s *whatIfScope, kept time.Time) error {
 // ledgerCalls leaves out calls that no chat record of the filter's project and agent
 // type belongs to, so that they don't count for the limit. Some that it keeps are not of
 // the filter either: what a client declares can name a type in several ways. All calls of
-// a request stay, as ledger.match needs them.
+// a request stay, as pairs needs them.
 func (f *TotalsFilter) ledgerCalls(db *gorm.DB) *gorm.DB {
 	var of []string
 	var args []any
@@ -494,22 +494,22 @@ func (c *ruleScan) judgeCalls(calls []models.LedgerCall) error {
 	}
 	// A record can belong to one of the others, which are not counted here.
 	all := slices.Concat(calls, others)
-	l := &ledger{covered: map[string]*call{}, of: map[*models.LLMChatRecord]*call{}}
-	for i := range calls {
-		l.covered[string(all[i].CallID)] = &call{LedgerCall: &all[i]}
+	counts, err := c.first(all[:len(calls)])
+	if err != nil {
+		return err
 	}
-	l.match(all, records)
+	callOf := pairs(all, records)
 	mine := records[:0]
 	var tools []*askedTool
 	for _, r := range records {
-		of := l.of[r]
-		if of == nil || !c.in(r) {
+		of := callOf[r]
+		if !counts[of] || !c.in(r) {
 			continue
 		}
 		mine = append(mine, r)
 		span, _ := hex.DecodeString(r.TraceSpanID)
-		for _, tool := range asked[string(of.CallID)] {
-			tool.call, tool.agent, tool.span = of.LedgerCall, agentTypeOf(r), span
+		for _, tool := range asked[rowOf(of.CallID, of.CalledAt)] {
+			tool.call, tool.agent, tool.span = of, agentTypeOf(r), span
 			tools = append(tools, tool)
 		}
 	}
@@ -519,16 +519,56 @@ func (c *ruleScan) judgeCalls(calls []models.LedgerCall) error {
 		}
 	}
 	for _, r := range mine {
-		of := l.of[r]
+		of := callOf[r]
 		c.checked++
 		key := models.SessionKey{AppID: of.AppID, UserID: of.UserID, SessionID: of.SessionID}
-		for _, tool := range asked[string(of.CallID)] {
+		for _, tool := range asked[rowOf(of.CallID, of.CalledAt)] {
 			for _, rule := range c.rules {
 				rule.add(key, r, tool)
 			}
 		}
 	}
 	return nil
+}
+
+// callRow is the primary key of a call.
+type callRow struct {
+	id string
+	at int64
+}
+
+func rowOf(id []byte, at time.Time) callRow { return callRow{string(id), at.UnixMicro()} }
+
+// first are those of calls that count: of several with one id in a session, the first,
+// as for models.CoveredLedgerCalls.
+func (c *ruleScan) first(calls []models.LedgerCall) (map[*models.LedgerCall]bool, error) {
+	type id struct {
+		session models.SessionKey
+		call    string
+	}
+	idOf := func(r *models.LedgerCall) id {
+		return id{models.SessionKey{AppID: r.AppID, UserID: r.UserID, SessionID: r.SessionID}, string(r.CallID)}
+	}
+	firsts, out := map[id]time.Time{}, map[*models.LedgerCall]bool{}
+	_, to := span(calls)
+	var rows []models.LedgerCall
+	// All ids at once, as each query has to look at every day before to.
+	if err := c.db.Select("call_id", "called_at", "app_id", "user_id", "session_id").Where("call_id IN ? AND called_at <= ?", callIDs(calls), to).
+		Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == maxRuleBlocks {
+		return nil, errRowLimit
+	}
+	for i := range rows {
+		if at, ok := firsts[idOf(&rows[i])]; !ok || rows[i].CalledAt.Before(at) {
+			firsts[idOf(&rows[i])] = rows[i].CalledAt
+		}
+	}
+	for i := range calls {
+		out[&calls[i]] = calls[i].CalledAt.Equal(firsts[idOf(&calls[i])])
+	}
+	return out, nil
 }
 
 // span is the time from the first to the last of calls.
@@ -546,9 +586,9 @@ func span(calls []models.LedgerCall) (from, to time.Time) {
 
 // siblings are the other calls of the requests of calls: failover makes several.
 func (c *ruleScan) siblings(calls []models.LedgerCall) (out []models.LedgerCall, err error) {
-	here := map[string]bool{}
+	here := map[callRow]bool{}
 	for i := range calls {
-		here[string(calls[i].CallID)] = true
+		here[rowOf(calls[i].CallID, calls[i].CalledAt)] = true
 	}
 	from, to := span(calls)
 	for some := range slices.Chunk(requestIDs(calls), 500) {
@@ -560,9 +600,17 @@ func (c *ruleScan) siblings(calls []models.LedgerCall) (out []models.LedgerCall,
 		if len(rows) == maxRuleBlocks {
 			return nil, errRowLimit
 		}
-		out = append(out, slices.DeleteFunc(rows, func(r models.LedgerCall) bool { return here[string(r.CallID)] })...)
+		out = append(out, slices.DeleteFunc(rows, func(r models.LedgerCall) bool { return here[rowOf(r.CallID, r.CalledAt)] })...)
 	}
 	return out, nil
+}
+
+func callIDs(calls []models.LedgerCall) [][]byte {
+	ids := make([][]byte, len(calls))
+	for i := range calls {
+		ids[i] = calls[i].CallID
+	}
+	return ids
 }
 
 // requestIDs are the ids of the requests of calls, each once.
@@ -578,16 +626,12 @@ func requestIDs(calls []models.LedgerCall) (ids []string) {
 }
 
 // asked are the tools that each call's answer asked for.
-func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]*askedTool, error) {
+func (c *ruleScan) asked(calls []models.LedgerCall) (map[callRow][]*askedTool, error) {
 	var rows []models.LedgerBlock
-	out := map[string][]*askedTool{}
+	out := map[callRow][]*askedTool{}
 	for some := range slices.Chunk(calls, 500) {
-		ids := make([][]byte, len(some))
-		for i := range some {
-			ids[i] = some[i].CallID
-		}
 		from, to := span(some) // leaves out the partitions of other days
-		if err := c.db.Select("call_id", "name", "tool_ref").Where("call_id IN ? AND called_at >= ? AND called_at <= ? AND part = ? AND kind = ?", ids,
+		if err := c.db.Select("call_id", "called_at", "name", "tool_ref").Where("call_id IN ? AND called_at >= ? AND called_at <= ? AND part = ? AND kind = ?", callIDs(some),
 			from, to, contextledger.PartOutput, contextledger.KindToolCall).
 			Order("call_id, ordinal").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
 			return nil, err
@@ -596,7 +640,8 @@ func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]*askedTool, er
 			return nil, errRowLimit
 		}
 		for _, b := range rows {
-			out[string(b.CallID)] = append(out[string(b.CallID)], &askedTool{name: b.Name, ref: string(b.ToolRef)})
+			row := rowOf(b.CallID, b.CalledAt)
+			out[row] = append(out[row], &askedTool{name: b.Name, ref: string(b.ToolRef)})
 		}
 		rows = nil
 	}
