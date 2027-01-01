@@ -203,5 +203,4 @@ Studio's alerts used to run only after embedded-gateway requests, so microgatewa
 - SSO profiles cannot yet set a user's budget team from a claim.
 - Teams have no team-admin role; only platform roles with groups:write manage team budgets.
 - Chat is not enforced against budgets (App, LLM or team).
-- LLM budgets are not enforced on edges (unchanged; they are enforced in the embedded gateway).
 - Edge App-budget enforcement can overshoot by a few requests under steady traffic (pre-existing; seen in live testing).

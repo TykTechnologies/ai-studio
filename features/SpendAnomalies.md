@@ -8,7 +8,7 @@ Every number below comes from the code. Where it helps, the Go identifier is giv
 
 ## Overview
 
-Budgets alert at 80% and 100% of a fixed limit. A looping agent, a switch to a pricier model or a leaked key can run at several times normal spend for days and stay under budget, and Apps with no budget are never checked. Spend anomaly detection compares each scope's spend with its own recent history and raises an anomaly when it runs well above it.
+Budgets alert at percentages of a fixed limit, by default 80% and 100%. A looping agent, a switch to a pricier model or a leaked key can run at several times normal spend for days and stay under budget, and Apps with no budget are never checked. Spend anomaly detection compares each scope's spend with its own recent history and raises an anomaly when it runs well above it.
 
 It runs on the hub (AI Studio), on the leader replica, from the chat records every gateway already reports (`llm_chat_records`). Nothing changes on the request path or on edges. The detector writes an anomaly row and a `cost.anomaly.*` event; notifications, audit, webhooks and plugins subscribe to the events.
 

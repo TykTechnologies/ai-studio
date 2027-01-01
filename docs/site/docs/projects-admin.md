@@ -199,7 +199,9 @@ Only administrators change the ceiling, period and enforcement, or reset the per
 
 Removing a member or archiving a project gives their allocations back to the team's budget; what they already spent still counts as the team's spend. While they are out, the team's budget table lists such an App only if it spent something this period, as **Decommissioned**, also when its project is only archived. Rejoining and unarchiving take the allocations up again, and are refused if the team has no room: the invite stays open, or the project stays archived. To make room, raise the team's budget, or lower the allocation: with a new invite or a lower default for someone who rejoins, and on the archived project (the default or a member's own) before you unarchive it.
 
-**Alerts.** At 80% and 100% of the ceiling, administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching 80% or 100% of their allocation gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
+**Alerts.** At 80% and 100% of the ceiling, or at [percentages of your own](./budgeting.md#alerts), administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching a threshold of their allocation, by default 80% and 100%, gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
+
+**Runaway coding sessions.** The Budget tab also has a [spend cap per coding session](./coding-agent-session-caps.md).
 
 Spend in more than one currency in the same period cannot be summed, so a ceiling set to **Block requests** then refuses, as team budgets do. **Alert only** never refuses a request.
 
@@ -234,6 +236,8 @@ What to know before you start:
 | A team, over all its projects and coding agents | A [team budget](./budgeting.md#team-budgets-enterprise) that blocks requests | AI Studio's gateway and Microgateways |
 | A coding agent over all projects, if people sign in from it | An [identity budget](#identity-budgets) for the agent type | Hub-managed Microgateways |
 | One person over all projects, if they sign in or use a personal key or project key | An [identity budget](#identity-budgets) for the user | Hub-managed Microgateways |
+
+To stop a single coding session that runs away, add a [spend cap per session](./coding-agent-session-caps.md). It is protection, not a hard limit.
 
 You can combine them. They don't know of each other: the first one that is used up refuses the call.
 

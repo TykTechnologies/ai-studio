@@ -31,7 +31,7 @@ mgw app update 1 --budget=1000.0 --reset-day=15
 ```
 
 ### LLM Budgets
-LLM configurations carry a `monthly_budget` field (`mgw llm create --budget=...`), and it is stored and returned by the API. It is **not enforced** by the microgateway: only application budgets are. To cap spend on an expensive provider, give the applications that use it their own budgets, or enforce the LLM budget in AI Studio's embedded gateway.
+LLM configurations carry a `monthly_budget` field (`mgw llm create --budget=...`), and it is stored and returned by the API. As an edge of AI Studio, the microgateway (Enterprise Edition) enforces the LLM budgets that are set in AI Studio; see [Budgets on edge gateways](#budgets-on-edge-gateways-ai-studio). To cap spend on an expensive provider on a standalone microgateway, give the applications that use it their own budgets.
 
 ## Budget Enforcement
 
@@ -40,7 +40,7 @@ Before each LLM request, the microgateway (Enterprise Edition):
 1. Refuses the request if AI Studio has told this gateway to block the application (see below)
 2. Looks up the application's spend so far in the current budget period
 3. Refuses the request if that spend has reached the application's budget
-4. Answers `403 Forbidden` ("Budget limit exceeded") when it refuses
+4. Answers `403 Forbidden` when it refuses. The message starts with "Budget limit exceeded" and says which budget, in the error format of the API that was called; see [What the client gets](../../../docs/site/docs/budgeting.md#what-the-client-gets)
 
 The check uses spend already recorded; the cost of the incoming request is not estimated. Spend is recorded after each response, so under steady traffic an application can go a few requests past its budget before requests are refused.
 
@@ -151,7 +151,9 @@ When the microgateway runs in edge mode, AI Studio is the source of truth for bu
   - applications whose team has spent a blocking team budget (AI Studio team budgets).
 
   The list replaces the previous one on every sync, so an application is served again once it is allowed again, for example after a team budget reset. Edges store the list in their `budget_blocks` table, so a restarted edge keeps refusing until the next sync.
-- **Alerts:** AI Studio raises budget alerts (80% and 100%) for spend that arrives from edges, as it does for its own traffic.
+- **LLM budgets, and budgets per user and per agent type** (Enterprise Edition) arrive in the same sync with the spend of every edge, and are enforced in the same way.
+- **Session caps** (Enterprise Edition) limit what one coding session may spend. Each edge counts for itself, unless edges share a database.
+- **Alerts:** AI Studio raises budget alerts (80% and 100% by default) for spend that arrives from edges, as it does for its own traffic.
 
 Blocks reach edges with a delay of up to one pulse interval plus one sync interval after the spend that causes them.
 
@@ -227,6 +229,8 @@ Budget enforcement has no switches of its own: it applies in Enterprise Edition 
 Budget data is stored in these tables:
 - `budget_usage` - Spend per application and budget period
 - `budget_blocks` - Applications AI Studio says to refuse (edge mode)
+- `budget_spends` - Spend of LLM budgets and of budgets per user and agent type (edge mode)
+- `session_spends` - Spend per coding session, for session caps (edge mode)
 - `analytics_events` - Individual request costs
 - `apps` - Application budget settings
 
@@ -263,7 +267,7 @@ mgw analytics events 1 | grep cost
 
 - Enforcement needs Enterprise Edition; Community Edition only records usage.
 - A budget of 0 on a standalone gateway means "no limit".
-- LLM budgets are not enforced on the gateway; set application budgets.
+- An LLM's budget is enforced only on an edge of AI Studio. On a standalone gateway, set application budgets.
 - In edge mode, a block from AI Studio takes up to one pulse plus one sync interval to arrive.
 
 ### Inaccurate Cost Tracking

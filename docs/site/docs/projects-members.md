@@ -235,7 +235,7 @@ A refused request gets an error with a code that says why, in the format of the 
 | `membership_suspended` | 403 | Your membership of that project is suspended. | Ask a Lead or Coordinator of the project. |
 | `project_required` | 400 | A personal key sent no header and has no default project, or the App is not charged to a project while a project is required. | Send `X-Tyk-Project`, set a default project, or use a project key. |
 | `personal_keys_unavailable` | 403 | The edge gateway you called cannot use personal keys ([below](#edge-gateways)). | Use your project key on that gateway, or ask your administrator. |
-| `budget_exceeded` | 403 | Your allocation for this period, or the project's budget, is spent. Only the OpenAI-compatible addresses carry this code ([below](#budget-refusals)). | Wait for the next period, or ask a Lead or administrator. |
+| `budget_exceeded` | 403 | Your allocation for this period, or the project's budget, is spent. Only OpenAI's format has this code ([below](#budget-refusals)). | Wait for the next period, or ask a Lead or administrator. |
 
 The message names the budget code, for example `project_not_allowed: you are not an active member of project "HRM-200"`.
 
@@ -255,19 +255,11 @@ An Anthropic model provider's native address and `/anthropic/` answer in Anthrop
 
 ### Budget refusals
 
-A spent budget is refused with 403 on every address, but only the OpenAI-compatible addresses (`/ai/...` and `/v1`) carry the `budget_exceeded` code, in the OpenAI format shown above with the message `Budget limit exceeded: ...`.
+A spent budget is refused with 403 on every address, in the format of the API you called. The message starts with `Budget limit exceeded`, names the budget, and often says when the next period starts. The `budget_exceeded` code is only in OpenAI's format: on `/ai/...` and `/v1`, and on the native address of an OpenAI-compatible model provider. Elsewhere, treat a 403 whose message starts with `Budget limit exceeded` as `budget_exceeded`.
 
-The native addresses (`/llm/rest/...` and `/llm/call/...`, including an Anthropic model provider's native address), on AI Studio and on edge gateways, answer with the gateway's own error body and no code:
+On edge gateways, `project allocation` in the message is your allocation, and `user monthly budget` (or weekly, or daily) is a limit your administrator set on everything you spend. `session spend cap` means that one coding session has spent what a session may: start a new session.
 
-```json
-{
-  "status": 403,
-  "message": "Budget limit exceeded",
-  "error": "app monthly budget exceeded"
-}
-```
-
-The `error` text describes which budget is spent and differs between AI Studio and edge gateways. On edge gateways, `project allocation` is your allocation, and `user monthly budget` (or weekly, or daily) is a limit your administrator set on everything you spend. `/anthropic/` answers in Anthropic's format, with the message `Budget limit exceeded: ...` and no code. Treat a 403 whose message starts with `Budget limit exceeded` as `budget_exceeded`.
+For the body of each format, see [What the client gets](./budgeting.md#what-the-client-gets).
 
 A temporary failure to look up the project answers 503. Retry it.
 

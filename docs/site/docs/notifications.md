@@ -24,7 +24,7 @@ The Notification System aims to:
 Examples of events that might trigger notifications include:
 
 *   **[Budget Control](./llm-management.md#budget-control-system):**
-    *   Approaching spending limit threshold (e.g., 80% of budget).
+    *   Approaching spending limit threshold (80% and 100% of the budget, unless you [choose others](./budgeting.md#alerts)).
     *   Reaching or exceeding spending limit.
 *   **[User Management](./user-management.md):**
     *   New user registration/invitation.

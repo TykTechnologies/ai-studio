@@ -72,7 +72,53 @@ Most deployments serve traffic through [Microgateways](./edge-gateways.md); Stud
 3.  **Budget Check:** The Proxy checks the current spending against all applicable budgets (e.g., the specific LLM config budget AND the overall organization budget) for the current time period.
 4.  **Allow or Deny (Enterprise Edition):**
     *   If the current spending plus the estimated/actual cost of the request does *not* exceed the limit(s), the request is allowed to proceed.
-    *   If the request *would* cause a budget limit to be exceeded, the request is blocked with HTTP 403, and an error is returned to the caller. On the OpenAI-compatible endpoints (`/ai/...` and `/v1/...`) the error is an OpenAI error object with `"type": "permission_error"`, `"code": "budget_exceeded"` and a message naming the reason, for example `Budget limit exceeded: app monthly budget is 0`. A weekly or daily budget's message names its period instead, for example `app weekly budget exceeded` or `LLM daily budget exceeded`; the messages for monthly budgets are unchanged. If the budget could not be checked at all (the gateway could not read it), the request is refused with HTTP 503 and `"code": "budget_check_unavailable"`; retry shortly. A request for an App that has been deactivated is refused with HTTP 403 and `"code": "app_inactive"`, not as a budget refusal.
+    *   If the request *would* cause a budget limit to be exceeded, the request is refused with HTTP 403. The error says which budget is used up ([What the client gets](#what-the-client-gets)).
+
+To stop single coding sessions that run away, set a [spend cap per session](./coding-agent-session-caps.md) (Enterprise).
+
+### What the client gets
+
+| Status | Code | Why |
+|---|---|---|
+| 403 | `budget_exceeded` | The budget is used up |
+| 403 | `app_inactive` | The App has been deactivated |
+| 503 | `budget_check_unavailable` | The gateway could not read the budget. Retry shortly |
+
+The message of a used-up budget names the budget and, if the gateway knows it, when the next period starts:
+
+```
+Budget limit exceeded: app weekly budget: current=5.00, estimated=0.00, limit=5.00. The next budget period starts 2027-01-04 00:00 UTC
+```
+
+The text after `Budget limit exceeded` differs between budgets, and between AI Studio and Microgateways. Don't parse it.
+
+The error has the format of the API that the client calls, so that SDKs and coding agents show the reason. On `/ai/...` and `/v1/...` that is OpenAI's, and on `/anthropic/...` Anthropic's. On the `/llm/...` addresses, it depends on the model provider:
+
+| Model provider | Body |
+|---|---|
+| OpenAI, Ollama and all others not listed here | `status`, `message`, and `error` with `message`, `type` (`permission_error` for a 403) and `code` |
+| Anthropic | `type: "error"`, `status`, and `error` with `type` (`permission_error`, or `api_error` for a 503) and `message`. No code |
+| Google AI, Vertex AI | `status`, `message`, and `error` with `code` (the HTTP status), `message` and `status` (`PERMISSION_DENIED` or `UNAVAILABLE`) |
+| Amazon Bedrock | `status`, `message`, and for a used-up budget `error` as text. Otherwise there is no `error`. The header `X-Amzn-ErrorType` is `AccessDeniedException` or `ServiceUnavailableException` |
+
+For example, from an OpenAI provider's address under `/llm/rest/`:
+
+```json
+{
+  "status": 403,
+  "message": "Budget limit exceeded",
+  "error": {
+    "message": "Budget limit exceeded: app monthly budget is 0",
+    "type": "permission_error",
+    "code": "budget_exceeded"
+  }
+}
+```
+
+There is no `Retry-After` header. Coding agents may retry before they show the message:
+
+- **Codex** retries for about 7 seconds.
+- **Claude Code** (2.1.358) tries other models first after a 403. After a 503, it retries for about 3 minutes.
 
 ### Streams cut short
 
@@ -107,6 +153,43 @@ A request is checked against the budget when it arrives, and its cost is counted
 
 A request is charged from the [model prices](./llm-management.md#model-pricing). A model with no price is recorded at zero cost, so its usage never counts toward a budget. From 2.4 every such exchange is counted in `aistudio_llm_unpriced_usage_total` (labelled with the vendor and the LLM's name), and the first time a model with no price is used on an LLM or App that has a budget, AI Studio sends the administrators one notification naming the LLM and the model, with a link to **Model Prices**. It is sent once per LLM and model, across replicas and restarts. The notification is raised by AI Studio's own gateway; a Microgateway counts the metric only, so watch the metric for edge traffic.
 
+## Alerts
+
+AI Studio sends an alert when spend reaches 80% and 100% of a budget, once per threshold and budget period. If you change the amount, the new one can alert again. Alerts go to administrators, and also to the owner of an App, and to the Leads and Coordinators of a project.
+
+In the Enterprise Edition you can choose the percentages for each budget, under **Send alerts at (%)**:
+
+- Enter whole percentages from 1 to 100, separated by commas, at most 10. Empty means 80 and 100.
+- **Without 100, no alert says that the budget is used up.**
+- The field is in the forms of Apps, model providers, teams, projects and [identity budgets](#budgets-per-user-and-per-agent-type-enterprise), once the budget is saved. For a project member, use the [API](#budget-settings-in-the-api).
+
+Alerts on team, project and identity budgets are also events for [webhooks](./webhooks.md).
+
+**Limits of the alerts on identity budgets:**
+
+- **Spend that arrives late raises no alert.** If a Microgateway reports spend after the budget period has ended, the alert for that period isn't sent any more. This matters most for daily budgets with a Microgateway that was offline.
+- **The event can repeat.** If no administrator receives notifications, a restart of AI Studio can raise the event for the same threshold again.
+
+### Budget settings in the API
+
+Each budget has settings beside its amount and period (Enterprise). `GET` needs the permission to read the budget's object, and `PATCH` the one to change its budget.
+
+| Budget of | Path under `/api/v1` |
+|---|---|
+| An App, a model provider or a team | `/apps/{id}/budget-settings`, `/llms/{id}/budget-settings`, `/groups/{id}/budget-settings` |
+| A project | `/projects/{id}/budget-settings` |
+| A project member | `/projects/{id}/members/{user_id}/budget-settings`. A Lead of the project can set its alerts |
+| An agent in a project | `/projects/{id}/members/agents/{app_id}/budget-settings` |
+| A user or an agent type | `/identity-budget-settings/user/{id}`, `/identity-budget-settings/agent_type/{id}` |
+
+```json
+PATCH /api/v1/apps/42/budget-settings
+
+{ "alert_thresholds": [50, 90, 100] }
+```
+
+An empty list returns to the default. `PATCH` keeps the settings that you don't send. `applied: false` in an answer means that AI Studio stores the settings but doesn't use them.
+
 ## Distributed Budget Control (Multi-Gateway)
 
 When running multiple Microgateways in a hub-and-spoke architecture, budget tracking faces a split-brain challenge — each gateway only has local visibility into its own spend. Tyk AI Studio solves this with a **budget pulse** mechanism:
@@ -121,7 +204,7 @@ When running multiple Microgateways in a hub-and-spoke architecture, budget trac
 
 5. **LLM budgets (Enterprise):** the pulse also carries the total spend of every LLM with a budget, in that LLM's own budget period, and the LLMs every gateway must refuse: those with a budget of $0 and those whose budget is spent. A gateway refuses a request to an LLM whose budget is spent (spend at or over the budget) (by AI Studio's figure, or by its own spend since that figure if higher) with the same 403 as an App budget refusal, for example `Budget limit exceeded: LLM monthly budget exceeded: current=0.010992, estimated=0.00, limit=0.0005`. A change to an LLM's budget in AI Studio (raised, lowered, set to $0 or removed) reaches the gateways with the next pulse, without a configuration push. Gateways keep the list of refused LLMs across restarts. From 2.4 a restarted gateway also counts on from the spend it has stored (see [After a gateway restart](#after-a-gateway-restart)); a 2.3 gateway re-learns the spend of LLMs still under budget at the next pulse (30 seconds by default). LLM budgets on gateways are Enterprise only, as on AI Studio; Community Edition is unchanged. AI Studio and the gateways must both be on 2.3: an older AI Studio sends no LLM budgets, and the gateway then enforces only what it has learned before. Before its first pulse, a gateway uses the LLM's budget period from its configuration.
 
-6. **Alerts:** each pulse also has AI Studio check the Apps whose spend moved at the gateways against their App, LLM and team budgets, so the 80% and 100% alerts fire for gateway traffic too.
+6. **Alerts:** each pulse also has AI Studio check the Apps whose spend moved at the gateways against their App, LLM and team budgets, so their [alerts](#alerts) fire for gateway traffic too.
 
 This provides **eventually-accurate** budget control. There may be a slight overrun window under very high concurrent load across multiple gateways, but the system converges quickly and prevents sustained overspending.
 
@@ -162,7 +245,7 @@ Administrators can choose another team on the App form.
 *   the **Team Costs** table on the dashboard covers the selected date range;
 *   each team's page shows its budget, spend, allocations and the per-App breakdown for the current period.
 
-**Overshoot.** Administrators are notified at 80% and 100% of a team's budget. The same thresholds publish `budget.team.threshold` events, which can be sent to [webhooks](./webhooks.md), and are recorded in the audit trail. The team page also warns when the App allocations add up to more than the team budget.
+**Overshoot.** Administrators are notified at 80% and 100% of a team's budget, or at [thresholds of your own](#alerts). The same thresholds publish `budget.team.threshold` events, which can be sent to [webhooks](./webhooks.md), and are recorded in the audit trail. The team page also warns when the App allocations add up to more than the team budget.
 
 Edge gateways receive the list of Apps their team blocks with each budget pulse, so a team block reaches the edges within one sync interval (30 seconds by default).
 
@@ -192,15 +275,15 @@ A request that does not count is not refused by that budget either. A request co
 
 **To limit a coding agent that uses such a key,** set the budget of its App. A personal key and a project key spend their owner's [allocation in the project](#project-budgets-enterprise), and count towards that user's own budget too. A Microgateway's refusal says which one is spent: `user monthly budget exceeded` (or weekly, or daily) for the user's budget, `project allocation exceeded` for the allocation.
 
-As with other budgets, requests that run at the same time can pass the limit, and what other gateways spend counts only after the next [budget pulse](#distributed-budget-control-multi-gateway). Microgateways from before AI Studio 2.4 don't enforce these budgets. The page warns when one is connected. There are no alerts at 80% and 100%. If the spend of a period is in more than one currency, it cannot be compared with the budget, and requests are refused until the next period.
+As with other budgets, requests that run at the same time can pass the limit, and what other gateways spend counts only after the next [budget pulse](#distributed-budget-control-multi-gateway). Microgateways from before AI Studio 2.4 don't enforce these budgets. The page warns when one is connected. Administrators get [alerts](#alerts). If the spend of a period is in more than one currency, it cannot be compared with the budget, and requests are refused until the next period.
 
 You need `users` permissions for the budgets of users, and `agent-types` permissions for those of agent types. The API is `/api/v1/identity-budgets`.
 
 ## Integration with Other Systems
 
 *   **[Analytics & Monitoring](./analytics.md):** The Analytics system provides the cost data used to track spending against budgets. The current spent amount for a budget period is derived from aggregated analytics data.
-*   **[Model Pricing](./llm-management.md#model-pricing-system):** The pricing definitions are essential for the Analytics system to calculate costs accurately, which in turn feeds the Budget Control system.
-*   **[Notification System](./notifications.md):** Budgets trigger notifications when spending reaches defined thresholds. Alerts are sent at **80%** (warning) and **100%** (limit reached) of the budget, once per threshold per budget period, to the App owner and administrators.
+*   **[Model Pricing](./llm-management.md#model-pricing):** The pricing definitions are essential for the Analytics system to calculate costs accurately, which in turn feeds the Budget Control system.
+*   **[Notification System](./notifications.md):** Budgets trigger notifications when spending reaches defined thresholds. See [Alerts](#alerts).
 *   **[Spend Anomaly Detection](./spend-anomalies.md):** Budgets alert against a fixed limit; anomaly detection alerts when spend runs well above its own usual level, including for Apps with no budget.
 
 ## Benefits

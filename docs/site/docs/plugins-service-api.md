@@ -274,6 +274,8 @@ They are raised on AI Studio (DirLocal), for edge traffic too once the edge's an
 
 `cost.anomaly.` is reserved the same way: AI Studio raises `cost.anomaly.opened`, `.escalated`, `.status_changed` and `.resolved` for [spend anomalies](./spend-anomaly-events.md), on AI Studio only (DirLocal). A Studio plugin can subscribe to them; see [Subscribing from a plugin](./spend-anomaly-events.md#subscribing-from-a-plugin) and the example plugin `examples/plugins/studio/cost-anomaly-subscriber`.
 
+`budget.identity.`, `budget.project.` and `budget.team.` are reserved as well. AI Studio raises [budget alerts](./budgeting.md#alerts) under them, on AI Studio only (DirLocal). A plugin can subscribe to them but not publish them.
+
 #### Publish Event
 
 Publish an event with a JSON-serializable payload:
