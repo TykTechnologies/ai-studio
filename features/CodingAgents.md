@@ -86,6 +86,11 @@ The proxy log lists read `agent_version_flag`, `agent_type_mismatch` and `manage
 - **Writing:** the analytics handler queues sessions in memory and writes them every second, apart from the chat records, so a slow session table never delays usage. A normal stop writes the rest for up to 4 s. A crash loses at most about a second of updates. Sessions that can't be stored count in `aistudio_agent_sessions_not_recorded_total`.
 - **Figures** are computed from the chat records when read, per currency. A session includes the sessions it started, which are listed as well, so the list must not be added up. Guardrail judge calls are left out.
 
+- **Governance** (TAS-156; `models.SessionGovernanceOf`, `governance` of `GET /analytics/coding-sessions/{id}`): agent type sources, version flags, type mismatches, managed policies and repositories. All but the sources include the sub-agent sessions. At most 5 policies and 5 repositories are listed, because clients name them. The coding session page and the header of an agent trace use the same component (`governanceFacts.js`).
+  - **Session cap** (Enterprise): the one set now, the lower of project and agent type, and for an autonomous session the lower of the general and the autonomous cap. None for a session without a known user. `session_cap_needs` names missing permissions whether or not there is a cap, so that it doesn't tell. Lead and Coordinator of the project count as `projects` read.
+  - **Known limits:** a Microgateway's own count can be lower than the usage shown; a session refused because of one above it doesn't say so; after an App moved to another project, a session that goes on shows the cap of its first one.
+  - **`incomplete`, `purged_before`:** retention can have deleted calls. The page then doesn't show the amount used.
+
 ### API
 
 | Route | Permission |

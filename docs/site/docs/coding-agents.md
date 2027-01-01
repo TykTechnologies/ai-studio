@@ -96,17 +96,20 @@ The headers need Claude Code 2.1.273 or later, and the one that identifies the t
 
 Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**. One whose agent type its project doesn't expect is marked **Not expected by the project**, and one without an agent type **No agent type**, if the project expects certain types ([Expected agent types](./projects-admin.md#expected-agent-types)).
 
+The overview also shows [the rules the session ran under](./agent-traces-and-coding-sessions.md#the-rules-a-session-ran-under): whether the agent type is verified, the managed policies, the repositories and the session cap.
+
 In the Enterprise Edition, each call links to its step in the [agent trace](./agent-traces-and-coding-sessions.md), if tracing is on. A session also shows [what its context cost, its tool calls and its screening hits](./coding-agent-context-cost.md).
 
 What you see depends on your permissions:
 
 | Permission | Adds |
 |---|---|
-| `analytics` read | The page: sessions, totals and calls, without their content |
+| `analytics` read | The page: sessions, totals and calls, without their content, and the ID, version and verification of managed policies |
 | `proxy-logs` read | The session ID the client sent, and the filter on it |
 | `proxy-logs` and `apps` read | **View log**, which opens the call in the App's proxy logs |
 | `traces` read (Enterprise) | **Open trace**, for the session and for each call |
 | `agent-types` read | The names of agent types instead of their IDs |
+| `projects` and `agent-types` read (Enterprise) | The [session cap](./agent-traces-and-coding-sessions.md#the-session-cap) |
 
 ### Reading the figures
 
@@ -125,7 +128,7 @@ What you see depends on your permissions:
 | Request | Returns |
 |---|---|
 | `GET /api/v1/analytics/coding-sessions` | Sessions, with their usage per currency |
-| `GET /api/v1/analytics/coding-sessions/{id}` | One session |
+| `GET /api/v1/analytics/coding-sessions/{id}` | One session, with the [rules it ran under](./agent-traces-and-coding-sessions.md#the-rules-a-session-ran-under) in `governance` |
 | `GET /api/v1/analytics/coding-sessions/{id}/calls` | Its calls, without content |
 | `GET /api/v1/analytics/coding-sessions/{id}/traces` | Its [agent traces](./agent-traces-and-coding-sessions.md#api) (Enterprise; also needs `traces` read) |
 

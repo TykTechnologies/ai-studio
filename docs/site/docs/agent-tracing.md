@@ -105,7 +105,7 @@ The default Viewer, Editor and Auditor roles do not include `trace-content:read`
 
 End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user`, `on_behalf_of` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. So someone with only `traces:read` who already knows a person's id, email address or session id can find that person's sessions and pseudonym. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
 
-A pseudonym can also be connected to a person by someone who has `analytics:read` or `proxy-logs:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, and for which built-in roles can.
+A pseudonym can also be connected to a person by someone who has `analytics:read`, `proxy-logs:read`, `tool-decisions:read`, `compliance:read` or `agent-integrity:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, for other possible ways, and for which built-in roles can.
 
 ### Content access needs the audit trail
 
@@ -324,6 +324,7 @@ If the client sends a W3C `traceparent`, its trace id is the turn and is never s
 
 With its [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers) on, Claude Code names the prompt that each call belongs to. That prompt is then the turn, for its sub-agents too. A coding session shows the same turns, with the exceptions below, under **Turns** on its [Context cost](./coding-agent-context-cost.md#look-at-a-session) tab, if the context ledger is on.
 
+- **Without the hint headers, there can be more turns than prompts.** Each call without tool results then starts a turn, also a side request such as the one for a title. Calls of sub-agents don't.
 - **A turn is not always something a person typed.** Claude Code can start one itself, for example when a sub-agent in the background finishes.
 - **Compaction and side requests**, such as the one for a title, name no prompt. They belong to the turn that started last before them, or else to the turn of the first prompt.
 - **A turn can look very long.** A compaction joins the turn before it even if that ended long ago, so a turn can show a duration of a day.
@@ -448,6 +449,8 @@ A session opens as:
 - **Transcript:** the conversation, with tool calls and results inline, and gateway decisions as chips. A session captured with content mode `off` or `metadata` shows its structure, timing, tokens and cost, and a notice says how to capture content (see [Content modes](#content-modes)).
 - **Timeline:** every span on a time axis, one labelled row per span, with each provider attempt. Zoomed in, it lists only the spans in view. **‹ Turn** and **Turn ›** step through the turns, and a session (or selected time range) with more than 20 turns or 200 spans opens on its first turn; **Fit** shows all of it. When more than 20 turns are in view, each lane shows its turns as bars instead of individual spans; click one to open that turn. With a time range set, the timeline's axis is the range, and an orange cursor on the activity strip marks the part of the session the timeline shows. Ctrl/⌘-scroll zooms; Shift-scroll, a sideways swipe or the scrollbar under the timeline pans; a drag selects a time range.
 
+If you also have `analytics` read, a trace with one coding session shows [the rules the session ran under](./agent-traces-and-coding-sessions.md#the-rules-a-session-ran-under) in its header, and the details of a tool step show [what its result cost in context](./agent-traces-and-coding-sessions.md#context-cost-of-a-tool-step). With `tool-decisions` read, you also see [where the tool rules denied a call or asked](./agent-traces-and-coding-sessions.md#tool-decisions-in-a-trace), if the `tyk-ai` hook runs on the developers' machines.
+
 ### Gateway decisions
 
 A call's gateway decisions are child spans of it, shown as chips in the transcript:
@@ -491,10 +494,14 @@ All routes are under `/api/v1/agent-tracing` and answer with `Cache-Control: no-
 | `GET /spans/{span_id}/payloads/{part}?app_id=` | `trace-content:read` |
 | `GET /sessions/{id}/export`, `GET /traces/{trace_id}/export?app_id=` | `traces:execute` |
 | `DELETE /sessions/{id}`, `POST /purge` | `traces:delete` |
-| `GET /sessions/{id}/coding-sessions`, `GET /spans/{span_id}/coding-calls?app_id=` | `traces:read` and `analytics:read`; see [Agent Traces and Coding Sessions](./agent-traces-and-coding-sessions.md#api) |
+| `GET /sessions/{id}/coding-sessions`, `GET /spans/{span_id}/coding-calls?app_id=`, `GET /spans/{span_id}/context-cost?app_id=` | `traces:read` and `analytics:read`; see [Agent Traces and Coding Sessions](./agent-traces-and-coding-sessions.md#api) |
+| `GET /sessions/{id}/tool-decisions` | `traces:read` and `tool-decisions:read` |
+| `GET /spans/{span_id}/integrity-alerts?app_id=` | `traces:read` and `agent-integrity:read` |
 | `GET /config` | `traces:read` |
 
-`acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. `on_behalf_of` is personal data, so it is accepted only in the body of `POST /sessions/query`; in the address of `GET /sessions` it answers `400`. Each can have at most 255 characters.
+`acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. It can have at most 255 characters, and so can each of the three filters below.
+
+**`end_user`, `external_id` and `on_behalf_of` can be personal data, so send them only in the body of `POST /sessions/query`.** In the address of either request they answer `400`, in upper or lower case. If a client sends one there anyway, AI Studio leaves its value out of its request log and out of the `url` of the [audit record](./audit-trail.md). Audit records from before the upgrade to 2.4 keep their `url` until the audit trail's retention deletes them.
 
 ### Exports
 
@@ -545,9 +552,9 @@ Entry keys:
 | `endpoint` | required | `host:port` or an `http(s)://` URL for gRPC, a URL for HTTP; never with `user:pass@` |
 | `tls` | system roots | `ca_file`, `cert_file`, `key_file`, `insecure` |
 | `headers`, `auth` | none | Values may be `env:NAME` or `file:/path` |
-| `compression`, `timeout` | `gzip`, `10s` | |
+| `compression`, `timeout` | `gzip`, `10s` | For traces, `timeout` is added to the time for retries; see [If the collector is down](#if-the-collector-is-down) |
 | `sample_rate` | `1.0` | Share of sessions exported; a session is exported whole or not at all |
-| `batch`, `retry` | SDK defaults, `1m` | `max_export_batch_size`, `max_queue_size`, `schedule_delay`; `retry.max_elapsed` |
+| `batch`, `retry` | SDK defaults, `1m` | `max_export_batch_size` (512), `max_queue_size` (2048), `schedule_delay`; `retry.max_elapsed`. See [If the collector is down](#if-the-collector-is-down) |
 | `signals` | `[traces]` | Add `metrics` to push the agent metrics; generic preset only |
 | `metrics_endpoint` | derived | Defaults to the endpoint, with `/v1/traces` swapped for `/v1/metrics` |
 | `core_metrics` | `false` | With `signals: [metrics]`: push Studio's core metric set too (see below) |
@@ -575,6 +582,16 @@ A bad exporters file turns export off, not tracing.
 - The exported LLM span carries the gateway span id the provider already saw as its parent.
 - While export runs, Studio and edge gateways leave out their own live proxy span for captured calls, so each call appears once.
 - An edge that sends its own OTel spans to a **different collector** than Studio's export (a regional backend, say) would then get nothing for captured calls. Set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on that edge: it keeps its live span, under its own span id and with a link to the gateway span id the assembled span is exported under, carrying metadata only. The kept span has no failover or fallback attributes; the assembled span carries those. Do not set it when the edge and Studio export to the same collector, or each call appears twice.
+
+#### If the collector is down
+
+AI Studio repeats a failed export of traces for up to `retry.max_elapsed`, one minute by default. `0` also means one minute, so retries can't be turned off. Calls and later exports go on.
+
+- **A short outage usually loses nothing.** In our tests, one of 22 seconds lost nothing with the default settings. Don't count on the full minute: the waits between attempts grow to up to 30 seconds, so the last attempt can come well before it is over.
+- **After a longer outage, the spans of that export are missing in your backend.** AI Studio logs the failure, counts it in `tyk_tracing_export_failures_total` and doesn't send them again. The traces stay in AI Studio.
+- **New spans wait in a queue meanwhile,** 2,048 for each exporter by default. What doesn't fit is dropped, and **that is not logged**. By our calculation, the default is enough for about 29 new spans a second (2,048 spans over the 70 seconds that one export can take). If you have more, raise `batch.max_queue_size`.
+- **One export can take `retry.max_elapsed` plus `timeout`,** 70 seconds by default. A collector that accepts the connection but never answers can hold an export for that long.
+- **When AI Studio stops,** it waits at most 10 seconds in total for its trace exporters. Spans that are still waiting then are lost.
 
 #### When a turn is exported
 
@@ -890,8 +907,8 @@ A session can have calls for more than one end user.
 - **A tool call still waiting to be assembled, in a session of its own**, when only the tool's name connects it to one of the person's calls. A waiting tool call without a session or user loses its content if one of these calls asked for that tool, as long as AI Studio still knows what that call asked for: while the call is waiting itself, or for as long as its entries in the correlation index are kept (`AGENT_TRACING_CORRELATION_KEY_TTL`, 24 hours by default).
 - **Request logs without a span**, for calls that were not sampled or whose span has expired. They follow the retention of the request logs.
 - **Waiting calls that can't be decrypted**, because the key they were sealed with was removed. They are deleted unread when their retention ends.
-- **Coding sessions, usage records, the context ledger, tool decisions and compliance events.** They stay, and so do the proxy logs of the erased calls, without their bodies.
-- **The IDs that match these records to exported calls.** Usage records and proxy logs keep the call's step, request and session IDs next to the user; a proxy log also keeps the trace ID. With one of them, a call that was already exported can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. **Delete the person's data in your tracing backend too.**
+- **Coding sessions, usage records, the context ledger, tool decisions and compliance events.** They stay, and so do the proxy logs of the erased calls, without their bodies. [Integrity alerts](./coding-agent-integrity-alerts.md#what-is-stored) stay too, but without the erased calls in their list of sessions.
+- **The IDs that match these records to exported calls.** Usage records and proxy logs keep the call's step, request and session IDs next to the user; a proxy log also keeps the trace ID. Tool decisions keep the session ID and the agent's IDs of the tool call and the turn next to the user, and compliance events of tool rules can keep the session ID. With one of them, a call that was already exported can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. **Delete the person's data in your tracing backend too.**
 - **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:

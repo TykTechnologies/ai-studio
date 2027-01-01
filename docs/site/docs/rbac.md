@@ -19,9 +19,9 @@ The Portal and Chat surfaces are unchanged: whether a user sees them is still co
 |---|---|---|
 | **Owner** | The people ultimately responsible for the installation | Everything, including making other Owners. The last Owner can never be removed. |
 | **Administrator** | Day-to-day platform administrators | Everything, except granting or revoking Owner. |
-| **Editor** | Engineers who build and operate AI resources | Create, change, delete and test LLM providers, tools, data sources, filters, apps, credentials, secrets, chats, agents, catalogues and edge gateways. Cannot manage users, teams, roles or identity providers, install plugins, change governance schemas, or read conversation transcripts, proxy logs, exports or the audit trail. |
-| **Viewer** | People who need to look but not touch | Read-only access to configuration and analytics. No sensitive data: no transcripts, proxy logs, audit records, exports, credentials or identity provider settings. |
-| **Auditor** | Compliance and security reviewers | Viewer plus the audit trail, compliance reports, proxy logs, conversation transcripts and existing exports. Still no credentials or identity provider secrets. |
+| **Editor** | Engineers who build and operate AI resources | Create, change, delete and test LLM providers, tools, data sources, filters, apps, credentials, secrets, chats, agents, catalogues and edge gateways. Cannot manage users, teams, roles or identity providers, install plugins, change governance schemas, or read conversation transcripts, captured trace content, proxy logs, tool decisions, vendor usage, exports or the audit trail. Can read the Compliance pages. |
+| **Viewer** | People who need to look but not touch | Read-only access to configuration, analytics and the Compliance pages. Cannot read conversation transcripts, captured trace content, proxy logs, tool decisions, vendor usage, audit records, exports, credentials or identity provider settings. |
+| **Auditor** | Compliance and security reviewers | Viewer plus the audit trail, proxy logs, conversation transcripts, tool decisions, vendor usage and existing exports. Still no captured trace content, credentials or identity provider settings. |
 
 Built-in roles cannot be edited. To customise one, **clone** it and adjust the copy.
 
@@ -126,9 +126,9 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 |  | Data catalogues | `data-catalogues` | read, write, delete | Owned |  |
 |  | Tool catalogues | `tool-catalogues` | read, write, delete | Owned |  |
 
-**Links between coding sessions and agent traces** need both `analytics` and `traces` read. Together they can show who is behind a pseudonym in a trace, and so can `proxy-logs` and `traces` read: see [Privacy](./agent-traces-and-coding-sessions.md#privacy).
+**Links between coding sessions and agent traces** need both `analytics` and `traces` read. Together they can show who is behind a pseudonym in a trace. So can `traces` read with `proxy-logs`, `tool-decisions`, `compliance` or `agent-integrity` read: see [Privacy](./agent-traces-and-coding-sessions.md#privacy).
 
-Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history`, `trace-content`, `tool-decisions` and `vendor-usage`; it only reads `users`, `groups`, `metadata`, `traces`, `spend-anomalies`, `policy-packs` and `agent-integrity`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles`, `trace-content`, `tool-decisions` and `vendor-usage`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history`, `exports`, `tool-decisions` and `vendor-usage`. Owner and Administrator have everything.
+Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history`, `trace-content`, `tool-decisions` and `vendor-usage`; it only reads `users`, `groups`, `metadata`, `traces`, `spend-anomalies`, `policy-packs` and `agent-integrity`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles`, `trace-content`, `tool-decisions` and `vendor-usage`. **Auditor** is Viewer plus read on `audit`, `proxy-logs`, `chat-history`, `exports`, `tool-decisions` and `vendor-usage`. Owner and Administrator have everything.
 
 ## API
 

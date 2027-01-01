@@ -129,6 +129,7 @@ What is stored for each decision:
 - the kind of tool, and for MCP the server and the tool
 - the rule, with the policy and its version, the outcome and the mode
 - [why the call wasn't fully checked](./coding-agent-tool-rules-machines.md#why-a-call-wasn-t-fully-checked), if so
+- the agent's own IDs of the tool call and of the turn, if it has them. They come from the agent and are no proof. [Agent traces](./agent-traces-and-coding-sessions.md#tool-decisions-in-a-trace) use them to show a decision where it happened
 
 **The command, the path and the arguments are never sent to AI Studio.**
 
