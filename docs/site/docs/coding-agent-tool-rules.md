@@ -4,15 +4,15 @@ A tool rule says what happens when a coding agent wants to use a tool: run a com
 
 Tool rules are a section of a [coding agent policy](./coding-agent-policies.md). They reach the same people as the rest of the policy.
 
-> **Tool rules aren't applied on developers' machines yet.** You can write them and publish them, but they block nothing and the decision log stays empty. The preview of a policy says so too. To block tools now, use the policy's [`permissions`](./coding-agent-policies.md#permission-rules), which the agents check themselves.
+> **Rules apply only on machines that are set up for them.** Each machine needs `tyk-ai`, the policy's files for managed machines, and one `tyk-ai login` for each agent. See [Tool Rules on Developers' Machines](./coding-agent-tool-rules-machines.md). They work in Claude Code and Codex.
 
-**Tool rules guard against accidents and injected instructions.** They don't hold against a developer who sets out to avoid them.
+**Tool rules guard against accidents and injected instructions.** They don't hold against a developer who sets out to avoid them, or who has administrator rights.
 
 ## Tool rules or permissions
 
 | | `permissions` | `tool_rules` |
 |---|---|---|
-| Checked by | The agent, in its own way | AI Studio's own check, the same for every agent |
+| Checked by | The agent, in its own way | AI Studio's own check, the same for Claude Code and Codex |
 | Decisions in AI Studio | No | Yes, in the [decision log](#the-decision-log) |
 | Log only | No | Yes, for each rule |
 | Edition | Community and Enterprise | Enterprise |
@@ -56,42 +56,58 @@ On the policy, select **Edit policy** and add rules in the section **Tool rules*
 
 A rule matches the whole value. In commands and MCP tools, `*` stands for any characters. In a path, it stays within one folder, and `**` stands for any number of folders.
 
-Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask rules ignore the case of paths and of the name of a program that is run. Write program names in lower case.
+Rules are case-sensitive, with one exception: on Windows and macOS, deny and ask rules ignore the case of the path of a file, and of the name or path of a program that is run. For programs, this also goes for PowerShell on Linux. Write program names in lower case.
 
 | Rule | Matches | Doesn't match |
 |---|---|---|
 | `shell:git push*` | `git push`, `git push origin main`, `sudo git push` | `git status` |
 | `shell:git push *` | `git push origin main` | `git push` alone, because of the space |
 | `shell:git push *--force*` | `cd app && git push origin main --force` | `git push origin main` |
-| `read:**/.env` | The agent's file tool reading `.env` in any folder | `cat .env` in a shell |
+| `read:**/.env` | The agent's file tool reading `.env` in any folder | `cat .env` in a shell. Codex [reads files that way](./coding-agent-tool-rules-machines.md#codex), so there the rule covers hardly anything |
 | `mcp:jira/delete_*` | The tool `delete_issue` of the server `jira` | The same tool of another server |
 
 - **A deny or ask rule applies if any part of a command line matches.** Commands joined with `&&`, `;` or a pipe are looked at one by one.
 - **An allow rule must cover every part.** `shell:npm test` allows `npm test`, but not `npm test && rm -rf build` or `sudo npm test`.
 - **Read and write rules are about the agent's file tools,** not about commands that read or write a file. Add a `shell:` rule for those.
+- **A rule with a path is about that path. To forbid a program, use its name.** A deny or ask rule such as `shell:git push *` also applies to `/usr/bin/git push origin main`. If a program has several names, add a rule for each.
+- **Put a program's path in quotes if it has blanks in it. Without quotes, the rule ignores upper and lower case for the whole command on Windows and macOS.** On Windows, such a rule also treats `/` and `\` as the same, so `*/*` also matches `src\a.go`. Both are about deny and ask rules with a path that doesn't have an ending such as `.exe`.
+- **On Windows, a deny or ask rule for a program covers all its usual endings:** `.com`, `.exe`, `.bat`, `.cmd`, `.vbs`, `.vbe`, `.js`, `.jse`, `.wsf`, `.wsh`, `.msc`, `.cpl`, `.ps1`, and none. So `zapp`, `zapp.exe` and `zapp.exe*` all cover `zapp`. Any other ending, such as `.py`, is part of the name: write one rule with it and one without. If there is a wildcard before the ending, as in `zapp*.exe`, the command has to have the ending. Add a second rule without it.
+- **Deny and ask rules compare arguments as they are typed,** apart from the rules with a path above. The path in a rule is compared as it is written: `./scripts/a.sh` and `scripts/a.sh` are two different paths for a rule.
+- **An allow rule matches only as written,** with the same case, quotes and endings.
+- **A `*` at the end of an allow rule also covers any further arguments.**
+- **An allow rule for a folder, such as `shell:cat src/*`, doesn't cover a path with `..` after a folder name,** even if the path stays inside the folder. The agent's own permissions then decide. With text between two wildcards, as in `*src/*`, this goes for every path in the command. A wildcard at the start of the rule or of a word also covers folders outside: `*src/a` allows `../other/src/a`. So does one for the value of an option, as in `--out=*`. So put the folder first if the rule is meant for one folder.
+- **In an allow rule, `../*` covers one level up.** Add a rule for each further level.
+- **An allow rule with a wildcard doesn't cover commands that run other commands,** such as `docker exec`. The agent then asks as usual. The form says so when you write such a rule.
 - **A script's content isn't looked at.** A rule that names a script also applies when a shell runs that script, but not to the commands inside it.
+- **Rules check the command as the agent sends it.** They don't see what a program or the computer's own settings make of it. Use them together with the agent's own permissions and sandbox, not instead of them.
 - **On Windows,** write a folder on a network share as `**/server/share/**`. A leading `//` is refused. If the server has several names, such as a short and a full one, add a rule for each. An allow rule can't name a share.
 
-Keep a policy to a few hundred rules. With many more, checking a long command can end before it is complete, and the call then counts as not fully checked.
+**The check has a time limit.** How long it takes depends on the length of the command, on how many commands are in one line, and on the number of rules. A very long command, or a line with very many commands, can reach the limit even with few rules, and sooner on Windows. Then only rules with [Block when a check fails](#block-when-a-check-fails) count. Keep a policy to a few hundred rules.
 
 ### Block when a check fails
 
-Some calls can't be checked in full, for example a command that contains code for Python. By default they go on, and the decision log says so. With **Block when a check fails** (`"on_unavailable": "deny"`), an enforced deny rule blocks them instead. It also blocks calls while the machine has no valid copy of the rules.
+Some calls can't be checked completely or in time, for example because the command is extremely long, or because it contains code for Python. By default such a call goes on and is recorded as not fully checked, unless a deny or ask rule matches the part that was checked. **If the check takes too long or fails, only rules with Block when a check fails count.**
 
-**Such a rule also blocks calls that have nothing to do with it.** A rule about `terraform` also blocks a Python command, because the check can't see what the code does. In one sample of 6,074 commands that agents ran while working on a repository, a rule for a program that none of them used would have blocked 37%. That was one repository, on Linux, with many scripted commands, so your share will differ. On Windows it can be higher.
+An enforced deny rule with **Block when a check fails** (`"on_unavailable": "deny"`) blocks the call in all these cases. Use that setting where a call that couldn't be checked must not go on. Ask rules and log-only rules can't have it.
 
-A `read:` rule with this setting also blocks every search in a folder with the agent's own search tool, because the call doesn't say which files it reads.
+The [decision log](#the-decision-log) shows [the reason](./coding-agent-tool-rules-machines.md#why-a-call-wasn-t-fully-checked), such as `work_limit` for a call that is too long or too complex, and `deadline` for a check that took too long. To find these calls, filter **Check** by **Not fully checked**. A `deadline` is also reported as the compliance event `tool_rule.gap`, because it usually points to a problem on the machine.
+
+Such a rule also stays in force while the machine has no valid copy of the rules, and it blocks every tool call if the hook itself is broken, for example because `tyk-ai` is missing. This takes effect once the [new files are installed](./coding-agent-tool-rules-machines.md#when-you-need-new-files).
+
+**Such a rule also blocks calls that have nothing to do with it.** A rule about `terraform` also blocks a Python command, because the check can't see what the code does. It blocks many ordinary commands too, such as those that run code for an interpreter, use variables, or start something with `docker run` or `docker exec`. So try the rule as **Log only** first, and filter **Check** by **Not fully checked** in the [decision log](#the-decision-log) to see how many calls it would block.
+
+A `read:` rule with this setting also blocks every search in a folder with the agent's own search tool, because the call doesn't say which files it reads. On Windows, it can block every call in a folder on a [network share](./coding-agent-tool-rules-machines.md#windows).
 
 ### Start with log only
 
 1. Publish new rules as **Log only**.
 2. Look at the [decision log](#the-decision-log) for a week or so. Filter by the rule to see what it would have denied. Filter **Check** by **Not fully checked** to see what blocking unchecked calls would cost.
 3. Change the rules that do what you want to **Enforce**.
-4. Turn on **Block when a check fails** only for the few rules that must never be missed.
+4. Turn on **Block when a check fails** only for the few rules where a call that couldn't be checked must not go on.
 
 ## The decision log
 
-**Agents > Tool decisions** lists what the rules decided about each call, as the developers' machines reported it. You can filter by time, user, agent type, session, policy, rule, outcome and check. If a search over a long time ends with an error after 20 seconds, choose a shorter time or add a filter.
+**Agents > Tool decisions** lists what the rules decided about each call, as the developers' machines reported it. New decisions [arrive with a delay](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio), at the start of a session and then about once an hour. You can filter by time, user, agent type, session, policy, rule, outcome and check. If a search over a long time ends with an error after 20 seconds, choose a shorter time or add a filter.
 
 What is stored for each decision:
 
@@ -99,7 +115,7 @@ What is stored for each decision:
 - the time on the developer's machine, and when AI Studio received the decision
 - the kind of tool, and for MCP the server and the tool
 - the rule, with the policy and its version, the outcome and the mode
-- why the call wasn't fully checked, if so
+- [why the call wasn't fully checked](./coding-agent-tool-rules-machines.md#why-a-call-wasn-t-fully-checked), if so
 
 **The command, the path and the arguments are never sent to AI Studio.**
 
@@ -115,7 +131,7 @@ For Claude Code and Codex, **Agents > Policy status** shows which version of the
 
 ### How long decisions are kept
 
-Decisions are kept for **30 days**. A full administrator can set 1 to 365 days: on **Tool decisions**, select **Change how long decisions are kept**.
+Decisions are kept for **30 days**, counted from the time of the call. A full administrator can set 1 to 365 days: on **Tool decisions**, select **Change how long decisions are kept**.
 
 **A shorter time deletes the older decisions for good.** The dialog says how many days of decisions that is before you save. It can take up to about a day longer until they are gone. The [audit trail](./audit-trail.md) records the old and the new value.
 
@@ -129,8 +145,9 @@ Some decisions also appear on the [Compliance](./compliance-events.md) page:
 |---|---|
 | `tool_rule.denied` | A rule denied a call |
 | `tool_rule.would_deny` | A log-only rule would have denied a call |
-| `tool_rule.gap` | A problem on the machine, such as missing rules, kept calls from being checked. Calls that can't be checked by their nature are only in the decision log |
+| `tool_rule.gap` | A problem on the machine, for example nobody has signed in with `tyk-ai`, its rules have expired, or the check failed. With missing rules, the calls are still checked against the starting rules on the machine. Calls that can't be checked by their nature are only in the decision log |
 | `tool_rule.upload_limited` | A user's machines sent more decisions than AI Studio accepts, and have to send them again later. At most once a day for each user |
+| `tool_rule.decisions_lost` | A machine dropped decisions: it had no more room, or they were refused even when sent on their own. The number comes from the machine. At most one event a day for each user, agent, App and project |
 
 **These numbers are lower than the number of calls.** If the same rule has the same outcome several times within 10 minutes, for one user with one agent, App and project, that is usually one event with a count. A new version of the policy starts a new event. A user gets at most 50 such events in that time. The rest are only counted, without the rule. The decision log has every call.
 
@@ -175,6 +192,7 @@ An answer has at most 200 decisions, 50 if you don't set `limit`. For the next p
 
 ## See also
 
+- [Tool Rules on Developers' Machines](./coding-agent-tool-rules-machines.md): set up the hook, what applies when, and the limits of each agent
 - [Coding Agent Policies](./coding-agent-policies.md): how to publish a policy and who gets it
 - [Sign In from Coding Tools](./coding-agent-sign-in.md)
 - [Roles and permissions](./rbac.md)
