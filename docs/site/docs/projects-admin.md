@@ -201,6 +201,8 @@ Removing a member or archiving a project gives their allocations back to the tea
 
 **Alerts.** At 80% and 100% of the ceiling, or at [percentages of your own](./budgeting.md#alerts), administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching a threshold of their allocation, by default 80% and 100%, gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
 
+**A cheaper model instead of refusals.** With **Block requests**, requests can go on with a [cheaper model](./budget-cheaper-model.md) from the ceiling up to a hard limit.
+
 **Runaway coding sessions.** The Budget tab also has a [spend cap per coding session](./coding-agent-session-caps.md).
 
 Spend in more than one currency in the same period cannot be summed, so a ceiling set to **Block requests** then refuses, as team budgets do. **Alert only** never refuses a request.

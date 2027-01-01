@@ -152,6 +152,7 @@ When the microgateway runs in edge mode, AI Studio is the source of truth for bu
 
   The list replaces the previous one on every sync, so an application is served again once it is allowed again, for example after a team budget reset. Edges store the list in their `budget_blocks` table, so a restarted edge keeps refusing until the next sync.
 - **LLM budgets, and budgets per user and per agent type** (Enterprise Edition) arrive in the same sync with the spend of every edge, and are enforced in the same way.
+- **Cheaper model:** a used-up budget can let requests go on with a cheaper model up to a hard limit, if that is set in AI Studio.
 - **Session caps** (Enterprise Edition) limit what one coding session may spend. Each edge counts for itself, unless edges share a database.
 - **Alerts:** AI Studio raises budget alerts (80% and 100% by default) for spend that arrives from edges, as it does for its own traffic.
 

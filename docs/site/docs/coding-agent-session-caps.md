@@ -24,7 +24,7 @@ You can set caps for a project and for an agent type:
 
 1. Enter an amount under **Spend cap per coding session**. Leave it empty for no cap.
 2. Optional: enter a lower amount under **Spend cap per autonomous session** ([below](#autonomous-sessions)).
-3. Choose what happens when a session has spent its cap: **Refuse requests**, or [**Switch to a cheaper model**](#switch-to-a-cheaper-model). For the second, enter the cheaper model and a **Hard limit**, from which requests are refused.
+3. Choose what happens when a session has spent its cap: **Refuse requests**, or [**Switch to a cheaper model**](./budget-cheaper-model.md). For the second, enter the cheaper model and a **Hard limit**, from which requests are refused.
 4. Save. Microgateways get the cap with the next budget sync, by default within 30 seconds. You don't need to push the configuration.
 
 Changes are in the audit log.
@@ -35,15 +35,6 @@ The cap for autonomous sessions is for sessions that run without a person, such 
 
 - **The agent says so itself.** AI Studio knows it only from Claude Code and Codex, in versions whose [session headers it reads](./coding-agents.md#what-is-recognized). Any other session has just the cap for every session.
 - A request that doesn't say how the agent runs leaves the session as it was.
-
-### Switch to a cheaper model
-
-From the cap to the hard limit, the session's requests go on with the model that you enter. It must be a model of the same model provider, be allowed there, and have prices above 0 for both output and input tokens. Otherwise requests are refused.
-
-- **Choose a model of the same generation as those your agents use.** An older model can refuse their requests as invalid. The client then gets the refusal of the cap, also if the request itself was wrong.
-- A request keeps its own model if that is cheaper: its output price is lower, or the same with a lower input price.
-- Requests that don't generate text are refused.
-- For a free model, set a very small price for both output and input tokens, such as 0.01 per million. The hard limit is then practically never reached.
 
 ### If several caps apply
 
@@ -116,4 +107,5 @@ Without `on_exhaustion`, requests are refused. An amount has no currency: it is 
 ## See also
 
 - [Budget Control](./budgeting.md)
+- [A Cheaper Model When a Budget Is Used Up](./budget-cheaper-model.md)
 - [A budget for each coding agent](./projects-admin.md#a-budget-for-each-coding-agent)

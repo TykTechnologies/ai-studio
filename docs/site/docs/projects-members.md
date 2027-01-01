@@ -259,6 +259,8 @@ A spent budget is refused with 403 on every address, in the format of the API yo
 
 On edge gateways, `project allocation` in the message is your allocation, and `user monthly budget` (or weekly, or daily) is a limit your administrator set on everything you spend. `session spend cap` means that one coding session has spent what a session may: start a new session.
 
+Instead of refusing, your administrator can let requests go on with a [cheaper model](./budget-cheaper-model.md). The response header `X-Tyk-Served-Model` then names it.
+
 For the body of each format, see [What the client gets](./budgeting.md#what-the-client-gets).
 
 A temporary failure to look up the project answers 503. Retry it.
