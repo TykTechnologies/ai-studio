@@ -222,7 +222,10 @@ type Period struct {
 	// InEffect is the period that the purge uses: longer than RetentionDays when
 	// the minimum has risen since; nil when everything is kept.
 	InEffect *int
-	Limits   Limits
+	// ConfirmBelow is the period below which Save asks for a confirmation; nil
+	// when it does for each.
+	ConfirmBelow *int
+	Limits       Limits
 }
 
 // Periods returns the period of every data set, in the order of Settings.
@@ -237,7 +240,7 @@ func (s *Service) Periods(ctx context.Context) ([]Period, error) {
 		if err != nil {
 			return nil, err
 		}
-		out[i] = Period{RetentionSetting: setting, Limits: limits}
+		out[i] = Period{RetentionSetting: setting, ConfirmBelow: confirmBelow(setting), Limits: limits}
 		if days, ok := daysInEffect(setting, limits.Minimum); ok {
 			out[i].InEffect = &days
 		}
