@@ -85,6 +85,9 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			since = r.CheckedAt
 		}
 	}
+	if off && out.State != models.RetentionWaiting && out.State != models.RetentionFailed {
+		return Status{State: StatusOff}, nil
+	}
 	now, err := s.databaseTime(s.db.WithContext(ctx))
 	if err != nil {
 		return Status{}, err
@@ -94,7 +97,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		// A replica writes the row while a day has its totals. One from before the
 		// last period was removed can be about that.
 		left := Status{State: StatusOff}
-		if (out.State == models.RetentionWaiting || out.State == models.RetentionFailed) && !out.CheckedAt.Before(changed) && !late(out.CheckedAt) {
+		if !out.CheckedAt.Before(changed) && !late(out.CheckedAt) {
 			left.Reason, left.WaitingUntil, left.CheckedAt, left.Node = out.Reason, out.WaitingUntil, out.CheckedAt, out.Node
 		}
 		return left, nil
@@ -259,21 +262,25 @@ func (s *Service) Runs(ctx context.Context, dataset models.RetentionDataset, lim
 	return runs, err
 }
 
-// LastRuns returns the last run of each data set and method, the latest first. By
+// LastRuns returns the last run of a data set by each method, the latest first. By
 // method, as a run that added late records would hide that the deletion before it
 // failed.
-func (s *Service) LastRuns(ctx context.Context) (map[models.RetentionDataset][]models.RetentionRun, error) {
-	out := map[models.RetentionDataset][]models.RetentionRun{}
-	for _, dataset := range models.RetentionDatasets {
-		for _, method := range []string{models.RetentionBatch, models.RetentionLate} {
-			var last []models.RetentionRun
-			if err := s.db.WithContext(ctx).Where("dataset = ? AND method = ?", dataset, method).Order("started_at DESC, id DESC").Limit(1).Find(&last).Error; err != nil {
-				return nil, err
-			}
-			out[dataset] = append(out[dataset], last...)
-		}
-		slices.SortStableFunc(out[dataset], func(a, b models.RetentionRun) int { return b.StartedAt.Compare(a.StartedAt) })
+func (s *Service) LastRuns(ctx context.Context, dataset models.RetentionDataset) ([]models.RetentionRun, error) {
+	methods := []string{models.RetentionBatch}
+	if dataset == models.RetentionChatRecords {
+		// Only these can have late ones. For the others, the search for one would
+		// read all their runs.
+		methods = append(methods, models.RetentionLate)
 	}
+	var out []models.RetentionRun
+	for _, method := range methods {
+		var last []models.RetentionRun
+		if err := s.db.WithContext(ctx).Where("dataset = ? AND method = ?", dataset, method).Order("started_at DESC, id DESC").Limit(1).Find(&last).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, last...)
+	}
+	slices.SortStableFunc(out, func(a, b models.RetentionRun) int { return b.StartedAt.Compare(a.StartedAt) })
 	return out, nil
 }
 

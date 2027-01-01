@@ -329,13 +329,19 @@ func TestLastRuns_Postgres(t *testing.T) {
 		purge(t, s)
 		assert.Equal(t, models.RetentionIdle, status(t, s).State, "the pass itself went on")
 		require.NoError(t, db.Create(&models.RetentionRun{Dataset: chats, Method: models.RetentionLate, StartedAt: time.Now().Add(time.Minute), Outcome: models.RetentionDone}).Error)
-		last, err := s.LastRuns(context.Background())
+		last, err := s.LastRuns(context.Background(), chats)
 		require.NoError(t, err)
-		require.Len(t, last[chats], 2)
-		assert.Equal(t, models.RetentionLate, last[chats][0].Method)
-		assert.Equal(t, models.RetentionFailed, last[chats][1].Outcome)
-		assert.Contains(t, last[chats][1].Error, "expired chat records that were not deleted: 1")
-		assert.Empty(t, last[logs])
+		require.Len(t, last, 2)
+		assert.Equal(t, models.RetentionLate, last[0].Method)
+		assert.Equal(t, models.RetentionFailed, last[1].Outcome)
+		assert.Contains(t, last[1].Error, "expired chat records that were not deleted: 1")
+		for _, dataset := range []models.RetentionDataset{logs, compliance} {
+			// There are none in fact: looking for one reads all the runs.
+			require.NoError(t, db.Create(&models.RetentionRun{Dataset: dataset, Method: models.RetentionLate, StartedAt: time.Now(), Outcome: models.RetentionDone}).Error)
+			last, err := s.LastRuns(context.Background(), dataset)
+			require.NoError(t, err)
+			assert.Empty(t, last, dataset)
+		}
 	})
 }
 

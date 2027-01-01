@@ -262,16 +262,16 @@ func (a *API) retentionDatasets(c *gin.Context, svc *retention.Service, periods 
 	if err != nil {
 		return nil, err
 	}
-	runs, err := svc.LastRuns(c.Request.Context())
-	if err != nil {
-		return nil, err
-	}
 	out := make([]RetentionDatasetSettings, 0, len(periods))
 	for _, p := range periods {
+		runs, err := svc.LastRuns(c.Request.Context(), p.Dataset)
+		if err != nil {
+			return nil, err
+		}
 		d := RetentionDatasetSettings{
 			Dataset: p.Dataset, RetentionDays: p.RetentionDays, DaysInEffect: p.InEffect,
 			MinimumDays: p.Limits.Minimum, MinimumSetBy: []string{}, Warnings: retentionWarnings(p.Limits.Warnings),
-			ConfirmedAt: p.ConfirmedAt, UpdatedAt: utcOrNil(p.UpdatedAt), UpdatedBy: p.UpdatedBy, LastRuns: retentionRuns(runs[p.Dataset]),
+			ConfirmedAt: p.ConfirmedAt, UpdatedAt: utcOrNil(p.UpdatedAt), UpdatedBy: p.UpdatedBy, LastRuns: retentionRuns(runs),
 		}
 		for _, consumer := range p.Limits.SetBy {
 			d.MinimumSetBy = append(d.MinimumSetBy, string(consumer))
