@@ -6,7 +6,7 @@
 
 ## What you need
 
-- **To read the page:** the permissions `vendor-usage` read and `analytics` read. Of the built-in roles, Owner, Administrator and Auditor have both.
+- **To read the page:** the permissions `vendor-usage` read and `analytics` read. Of the built-in roles, Owner, Administrator and Auditor have both. The page shows names and email addresses, also to somebody who may not read users.
 - **For the vendors' costs:** a [connector](./coding-agent-vendor-usage.md) for each vendor. Without one, the page shows only the calls through gateways.
 - **For seats:** a [price that you enter](#enter-seat-prices), or for GitHub Copilot [a setting of its connector](#github-copilot).
 
@@ -63,7 +63,9 @@ Anthropic, OpenAI (for a ChatGPT workspace) and Grok Build don't report what a s
 | Currency | A code of three letters, such as USD |
 | Seats | How many you pay for. Enter 0 to say that they cost nothing from that day on |
 
-A price for a day that already has one replaces it. If you delete a price, the one before it goes on. Changes are in the [audit trail](./audit-trail.md).
+A price for a day that already has one replaces it. To change the vendor or the day of a price, delete it and add another one.
+
+If you delete a price, the vendor's earlier price applies until the next one. If there is no earlier price, the seats of those days cost nothing. **Changing or deleting a price also changes the costs of past months.** Changes are in the [audit trail](./audit-trail.md).
 
 ### How a seat's cost is shared out
 
@@ -96,6 +98,7 @@ What to know:
 - **Costs start with the last week** before you turn the setting on.
 - **GitHub lists only today's seat holders.** The seat of somebody who has given it up since is divided among the others.
 - **Amounts are after discounts.** GitHub names no currency. AI Studio shows them as US dollars.
+- **If you turn the setting off,** the costs that were imported stay, except those of the last days. These days are imported again, without costs.
 - **If the token may not read the costs,** the import of this connector stops with an error that says so. Give the token the permission, or turn the setting off.
 
 ## Personal data

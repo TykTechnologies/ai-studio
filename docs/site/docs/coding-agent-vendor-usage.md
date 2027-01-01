@@ -67,10 +67,11 @@ The import starts within a minute or two, with the last 30 days. The key is stor
 
 ### GitHub Copilot
 
-> **Not yet compared with real Copilot use.** This connector was made from GitHub's documentation and recorded answers. Click **Test**, and compare the first weeks with GitHub's own numbers.
+> **Not yet compared with real Copilot use.** The connection is checked with a live GitHub organization, but the amounts follow GitHub's documentation. Click **Test**, and compare the first weeks with GitHub's own numbers.
 
 - **Key:** a personal access token that may read the organization's Copilot metrics: a fine-grained one (`github_pat_…`) or a classic one (`ghp_…`). The organization must also allow Copilot usage metrics in its policies.
 - **Imported:** requests, tokens and AI credits per user, for all of Copilot's clients together. Credits are GitHub's own unit, not money.
+- **Use without amounts:** for some features, GitHub can report only that somebody used them, such as the cloud agent or code review. If it counts nothing else for that person on a day, the use is imported with 0 credits, and without requests and tokens.
 - **Money only if you turn it on.** The setting **Also read what GitHub bills** needs a token with more rights. See [Developer Costs](./coding-agent-developer-costs.md#github-copilot).
 - **GitHub reports user names, not email addresses.** [Say who they are](#say-who-the-users-of-github-copilot-are), or their use belongs to no AI Studio user.
 - **Only organizations on github.com,** not on GHE.com or GitHub Enterprise Server.
