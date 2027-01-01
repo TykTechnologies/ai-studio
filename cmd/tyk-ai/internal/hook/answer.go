@@ -20,6 +20,7 @@ const (
 // Answer tells the client the result of Check, and returns the exit code.
 func Answer(agent string, r Result, stdout, stderr io.Writer) int {
 	outcome, reason, f := r.Outcome, oneLine(r.Reason), r.Event.form
+	detail := "" // for the user only, since it can name a file of this machine
 	// Only the command in the desktop app's settings has the flag, which so also
 	// says the form of the answer if the event does not.
 	denies := r.FailClosed && agent == GrokBuild && !r.Event.SessionStart && (r.Err != nil || r.Unread || r.Event.unknown)
@@ -27,7 +28,7 @@ func Answer(agent string, r Result, stdout, stderr io.Writer) int {
 	case denies:
 		outcome, f = toolrule.Deny, desktop
 		if r.Err != nil {
-			reason = unchecked + " (" + oneLine(r.Err.Error()) + ")"
+			reason, detail = unchecked, " ("+oneLine(r.Err.Error())+")"
 		} else if r.Event.unknown {
 			reason = unchecked
 		}
@@ -55,20 +56,20 @@ func Answer(agent string, r Result, stdout, stderr io.Writer) int {
 		_, _ = io.WriteString(stderr, reason+"\n")
 		return ExitDeny
 	}
-	if err := json.NewEncoder(stdout).Encode(answer(f, outcome, reason)); err != nil && outcome != toolrule.Allow {
-		_, _ = io.WriteString(stderr, reason+"\n")
+	if err := json.NewEncoder(stdout).Encode(answer(f, outcome, reason, detail)); err != nil && outcome != toolrule.Allow {
+		_, _ = io.WriteString(stderr, reason+detail+"\n")
 		return ExitDeny
 	}
 	return ExitOK
 }
 
-func answer(f form, outcome toolrule.Outcome, reason string) any {
+func answer(f form, outcome toolrule.Outcome, reason, detail string) any {
 	if f != terminal {
 		return struct {
 			Permission   toolrule.Outcome `json:"permission"`
 			UserMessage  string           `json:"user_message,omitempty"`
 			AgentMessage string           `json:"agent_message,omitempty"`
-		}{outcome, reason, reason}
+		}{outcome, reason + detail, reason}
 	}
 	type specific struct {
 		Event    string           `json:"hookEventName"`
