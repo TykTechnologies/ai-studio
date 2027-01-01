@@ -22,7 +22,9 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 
 If a call has the headers, they count, and not the report.
 
-`tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`, or if there is none, that of the branch's remote or of the only one. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed.
+`tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`, or if there is none, that of the branch's remote or of the only one. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed, outside the project.
+
+**`tyk-ai` takes the address as it is in the repository's own settings.** It doesn't resolve short names from your git or SSH settings (`insteadOf`, a `Host` alias), so `work:acme/shop.git` counts as another repository than `github.com/acme/shop`.
 
 **These count as calls without a repository:** a folder that isn't a working copy, a repository without an address on a server, and on Windows a folder on a network path.
 
@@ -47,7 +49,8 @@ Without tool rules, add a command to the `hooks` section of the [policy](./codin
 **Limits:**
 
 - **The revision is that of the start.** It doesn't change when the agent commits. It is read again when the session is resumed.
-- **A session that moves to another repository** still counts for the first one. Only headers can say it for each call.
+- **A session that moves to another repository** still counts for the first one until it is resumed. Only headers can say it for each call.
+- **Calls that AI Studio stores before the report arrives have no repository.** These can be the first calls of a session, or all of a very short one.
 - **The report is not in [traces](#in-traces).**
 - **A report that doesn't arrive is lost.** `tyk-ai` tries for up to 3 minutes. The session then has no repository, and the developer sees no error.
 
@@ -67,7 +70,7 @@ tyk-ai vcs | Out-String | Invoke-Expression
 claude
 ```
 
-It sets the variables for Claude Code and for Codex. Other headers in `ANTHROPIC_CUSTOM_HEADERS` stay. Codex also needs the section in `config.toml` [shown below](#codex).
+It sets the variables for Claude Code and for Codex. Other headers in `ANTHROPIC_CUSTOM_HEADERS` stay. **The output contains them too:** if one of them is a key, don't show the output in a CI log or paste it anywhere. Codex also needs the section in `config.toml` [shown below](#codex).
 
 Run it again for each repository. In a folder without a repository, it removes the variables of the one before. Use `--shell posix` or `--shell powershell` if it prints the lines for the wrong shell.
 
