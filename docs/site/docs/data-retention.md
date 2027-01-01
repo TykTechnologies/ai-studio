@@ -243,9 +243,46 @@ While it deleted, a cost report over 7 days took about 20% longer.
 - **A backup keeps what was deleted.** If records must be gone after a certain time, your backups need to expire too.
 - **Restore the whole database, not single tables.** Records, daily totals and settings belong together. If you restore only `llm_chat_records`, AI Studio can add restored records to the daily totals again, so that **reports count them twice**. It may also stop deleting chat records until it is [repaired](#when-a-run-fails).
 - **Expired records from a backup are deleted again.** For proxy logs and compliance events, that can take until the next day or a restart of AI Studio.
-- **If you want to keep the restored records,** remove or raise the period before AI Studio deletes them:
-    - **The newest record in the backup is less than 7 days old:** AI Studio can start to delete as soon as it runs. Change the period in the restored database before you start it.
-    - **It is older:** AI Studio [waits for 24 hours](#the-clock) first. Change the period during that time.
+- **A restored database has the periods from the time of the backup.** They can be shorter than those you use now. [Check them before you start AI Studio](#keep-restored-records).
+
+### Keep restored records
+
+AI Studio can start to delete as soon as it runs. If you restore a database to get deleted records back, change the periods in it **before you start the first replica**.
+
+1. Keep a copy of the backup. Stop all replicas, and don't start any on the restored database yet. One that still runs deletes by the restored periods within ten minutes.
+2. Look at the periods, with `psql` or the `sqlite3` shell:
+
+    ```sql
+    SELECT dataset, retention_days, confirmed_at FROM retention_settings ORDER BY dataset;
+    ```
+
+    - **No rows, or no number in `retention_days`:** no period is set, and nothing expires.
+    - **`relation "retention_settings" does not exist`, or `no such table`:** the backup is from before 2.4 and has no periods. There is nothing to change. AI Studio adds the table when it starts, without periods.
+
+3. Switch off all periods:
+
+    ```sql
+    UPDATE retention_settings
+    SET retention_days = NULL, confirmed_at = NULL, updated_by = NULL, updated_at = CURRENT_TIMESTAMP;
+    ```
+
+    Or make them longer, here 400 days. Periods that are longer already stay as they are, and so do those that are switched off:
+
+    ```sql
+    UPDATE retention_settings
+    SET retention_days = 400, updated_by = NULL, updated_at = CURRENT_TIMESTAMP
+    WHERE retention_days < 400;
+    ```
+
+    To change only one kind of record, add `dataset = 'llm_chat_records'`, `'proxy_logs'` or `'compliance_events'` to the condition. The longest period is 36,500 days. Records older than the new period are still deleted, so the number of days must be larger than the age of the oldest record you need, plus the time you want to keep it.
+
+4. Run the statement of step 2 again, and check the periods. Then start AI Studio.
+
+What this doesn't do:
+
+- **Chat records that arrived late are still deleted.** If their day, or a later one, already has its daily total, AI Studio adds them to the total of their day and deletes them, even without a period. It does that right after the start. Their usage and cost stay in the daily total, but the record itself is gone. Look for those in the copy of the backup.
+- **The change isn't in the audit trail,** as the trail doesn't see what is changed in the database directly. Note yourself who changed what, and why. Runs that delete records are still recorded.
+- **Nothing checks the change.** AI Studio doesn't ask for the confirmation that a period for compliance events needs: a longer period keeps the earlier confirmation. So use SQL only to switch a period off or to make it longer. Set a new or shorter one in AI Studio.
 
 ## See also
 
