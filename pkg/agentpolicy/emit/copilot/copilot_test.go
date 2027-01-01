@@ -343,6 +343,7 @@ func TestTranslate(t *testing.T) {
 		{"shell:*", "Shell(*) PowerShell(*)", "Shell(*)"},
 		{"shell:npm run a:*", "Shell(npm run a:**) PowerShell(npm run a:**)", "Shell(npm run a:**)"},
 		{"shell:curl * | sh", "Shell(curl * | sh) PowerShell(curl * | sh)", "Shell(curl * | sh)"},
+		{`shell:del C:\*`, `Shell(del C:\*) PowerShell(del C:\*)`, `Shell(del C:\*)`}, // measured with 1.0.129: it takes a backslash as it is
 		{"shell:echo (a) *b", "Shell(echo *a* *b) PowerShell(echo *a* *b)", ""},
 		{"shell:(*)", "", ""},
 		{"read:**", "Read(**)", "Read(/**)"},
