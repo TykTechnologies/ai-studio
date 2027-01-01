@@ -10,6 +10,7 @@ import {
   sessionAppLabel,
   sortConfigOf,
   sortParamOf,
+  textFilterError,
   toQueryBody,
 } from "./sessionFilters";
 
@@ -133,5 +134,20 @@ describe("sessionAppLabel", () => {
     expect(sessionAppLabel({ app_id: 7, app_name: "Support" })).toBe("Support");
     expect(sessionAppLabel({ app_id: 7 })).toBe("App 7");
     expect(sessionAppLabel({ app_id: 0 })).toBe("No App");
+  });
+});
+
+describe("textFilterError", () => {
+  it("names a too long text filter by its label on the page", () => {
+    const state = (over) => ({ ...emptyStateFilters(), ...over });
+    const long = "x".repeat(256);
+    expect(Object.keys(emptyStateFilters()).map((k) => textFilterError(state({ [k]: long })))).toEqual(
+      ["Agent name", "Model", "Tool called", "End user", "User", "Acting agent", "Session or external id"].map(
+        (label) => `${label} must be at most 255 characters`,
+      ),
+    );
+    // Counted as the API does: characters, not UTF-16 units, without spaces around.
+    expect(textFilterError(state({ onBehalfOf: `  ${"😀".repeat(255)}  ` }))).toBe("");
+    expect(textFilterError(emptyStateFilters())).toBe("");
   });
 });

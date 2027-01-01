@@ -43,6 +43,7 @@ import {
   shortId,
   sortConfigOf,
   sortParamOf,
+  textFilterError,
   toQueryBody,
 } from "../components/agent-tracing/sessionFilters";
 import agentTracingService from "../services/agentTracingService";
@@ -136,8 +137,17 @@ const AgentSessions = () => {
   const cursors = pager.key === filterKey ? pager.stack : [null];
   const cursor = cursors[cursors.length - 1];
 
+  // With a text that is too long nothing is searched, so there are no results to
+  // show, and an answer that is still on its way is not for these filters.
+  const filterError = textFilterError(debouncedState);
+
   const fetchPage = useCallback(async () => {
     const seq = ++requestSeq.current;
+    if (filterError) {
+      setLoading(false);
+      setError(null);
+      return;
+    }
     setLoading(true);
     try {
       const res = await agentTracingService.listSessions(toQueryBody(url, debouncedState, { cursor, limit: PAGE_SIZE }));
@@ -152,7 +162,7 @@ const AgentSessions = () => {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [url, debouncedState, cursor]);
+  }, [url, debouncedState, cursor, filterError]);
 
   useEffect(() => {
     if (enabled) fetchPage();
@@ -547,49 +557,55 @@ const AgentSessions = () => {
           </AccordionDetails>
         </Accordion>
 
-        {droppedSessions > 0 && (
-          <Alert severity="warning" sx={{ mb: 2 }} data-testid="dropped-banner">
-            {droppedSessions === 1 ? "One session on this page is" : `${droppedSessions} sessions on this page are`} incomplete:
-            the gateway dropped some captures under load.
-          </Alert>
-        )}
-        {error?.kind === "failed" && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error.message}
-          </Alert>
-        )}
+        {filterError ? (
+          <Alert severity="error">{filterError}</Alert>
+        ) : (
+          <>
+            {droppedSessions > 0 && (
+              <Alert severity="warning" sx={{ mb: 2 }} data-testid="dropped-banner">
+                {droppedSessions === 1 ? "One session on this page is" : `${droppedSessions} sessions on this page are`} incomplete:
+                the gateway dropped some captures under load.
+              </Alert>
+            )}
+            {error?.kind === "failed" && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {error.message}
+              </Alert>
+            )}
 
-        <DataTable
-          aria-label="Agent traces"
-          columns={columns}
-          data={pageData.data}
-          loading={loading}
-          sortConfig={sortConfigOf(url.sort)}
-          onSortChange={(next) => updateUrl({ sort: sortParamOf(next) })}
-          onRowClick={(s) => navigate(`/admin/agent-sessions/${s.id}`)}
-          getRowLabel={(s) => s.name || shortId(s.id)}
-          emptyMessage="No agent traces match these filters"
-        />
+            <DataTable
+              aria-label="Agent traces"
+              columns={columns}
+              data={pageData.data}
+              loading={loading}
+              sortConfig={sortConfigOf(url.sort)}
+              onSortChange={(next) => updateUrl({ sort: sortParamOf(next) })}
+              onRowClick={(s) => navigate(`/admin/agent-sessions/${s.id}`)}
+              getRowLabel={(s) => s.name || shortId(s.id)}
+              emptyMessage="No agent traces match these filters"
+            />
 
-        <Stack direction="row" spacing={2} alignItems="center" justifyContent="flex-end" sx={{ mt: 2 }}>
-          <Typography variant="body2" color="text.secondary">
-            Page {cursors.length}
-          </Typography>
-          <Button
-            variant="outlined"
-            disabled={cursors.length <= 1 || loading}
-            onClick={() => setPager({ key: filterKey, stack: cursors.slice(0, -1) })}
-          >
-            Previous
-          </Button>
-          <Button
-            variant="outlined"
-            disabled={!pageData.next_cursor || loading}
-            onClick={() => setPager({ key: filterKey, stack: [...cursors, pageData.next_cursor] })}
-          >
-            Next
-          </Button>
-        </Stack>
+            <Stack direction="row" spacing={2} alignItems="center" justifyContent="flex-end" sx={{ mt: 2 }}>
+              <Typography variant="body2" color="text.secondary">
+                Page {cursors.length}
+              </Typography>
+              <Button
+                variant="outlined"
+                disabled={cursors.length <= 1 || loading}
+                onClick={() => setPager({ key: filterKey, stack: cursors.slice(0, -1) })}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outlined"
+                disabled={!pageData.next_cursor || loading}
+                onClick={() => setPager({ key: filterKey, stack: [...cursors, pageData.next_cursor] })}
+              >
+                Next
+              </Button>
+            </Stack>
+          </>
+        )}
       </ContentBox>
     </>
   );
