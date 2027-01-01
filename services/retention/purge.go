@@ -2,6 +2,8 @@ package retention
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -129,6 +131,41 @@ func (s *Service) expired(db *gorm.DB, dataset models.RetentionDataset, cutoff t
 // sqliteUTC is the SQL of a time in UTC, whatever zone it is written in.
 func sqliteUTC(t string) string { return "strftime('%Y-%m-%d %H:%M:%f', " + t + ")" }
 
+// find returns the ids of a batch on SQLite, which has one writer at a time. It is
+// not in the transaction, as it can go over many rows that stay: at the end of a day,
+// those of the next one.
+func (s *Service) find(ctx context.Context, search clause.Expr) (ids []uint, err error) {
+	err = s.db.WithContext(ctx).Raw("?", search).Scan(&ids).Error
+	return ids, err
+}
+
+// deleteEach deletes those of the rows that statement still lets go of: it has all
+// the conditions of the search again, the id as its first variable, and returns a
+// deletedRow. It runs once for each row, as only "id = ?" always goes by the id: with
+// a list, SQLite can read the whole table while it keeps all other writers waiting,
+// if it has statistics from when that was small.
+func deleteEach(tx *gorm.DB, ids []uint, statement string, vars ...any) (deleted []deletedRow, err error) {
+	built := tx.Raw(statement, append([]any{uint(0)}, vars...)...).Statement
+	vars = built.Vars
+	stmt, err := built.ConnPool.PrepareContext(built.Context, built.SQL.String())
+	if err != nil {
+		return nil, err
+	}
+	defer stmt.Close()
+	for _, id := range ids {
+		vars[0] = id
+		var d deletedRow
+		switch err := stmt.QueryRowContext(built.Context, vars...).Scan(&d.Counted, &d.ID, &d.At); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return nil, err
+		default:
+			deleted = append(deleted, d)
+		}
+	}
+	return deleted, nil
+}
+
 // inSummary is the SQL condition that the record r, which has an id of the sealed
 // day s, was stored before the seal, and that the seal is from before a time: with
 // that of reportsDone, no report reads the record any more.
@@ -167,17 +204,35 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *posit
 		return 0, err
 	}
 	before := s.reportsDone(s.db)
+	// Of the record r, and of s, the state of its day.
+	expired := func(db *gorm.DB) clause.Expr {
+		return clause.Expr{SQL: "? AND ? AND ?", Vars: []any{
+			models.TimeRange(db, "r.time_stamp", day, next), s.expired(db, models.RetentionChatRecords, next, limits.Minimum), p.after(db, "r"),
+		}}
+	}
+	summed := clause.Expr{SQL: "r.id <= s.through_id AND ?", Vars: []any{inSummary(s.db, before)}}
+	search := func(db *gorm.DB) clause.Expr {
+		return clause.Expr{
+			SQL:  "SELECT r.id FROM llm_chat_records r JOIN usage_daily_state s ON s.day = ? WHERE ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?",
+			Vars: []any{day, summed, expired(db), s.batchSize(deleteBatch)},
+		}
+	}
+	var ids []uint
+	if !isPostgres(s.db) {
+		if ids, err = s.find(ctx, search(s.db)); err != nil || len(ids) == 0 {
+			return 0, err
+		}
+	}
 	var deleted []deletedRow
-	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
-		// The time is checked again on the record that is deleted: on Postgres,
-		// another transaction can have changed it since the inner query.
-		err := tx.Raw(`DELETE FROM llm_chat_records WHERE id IN (
-			SELECT r.id FROM llm_chat_records r JOIN usage_daily_state s ON s.day = ?
-			WHERE ? AND r.id <= s.through_id AND ? AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?
-		) AND ? RETURNING deleted_at IS NULL AS counted, `+returningRow(tx),
-			day, models.TimeRange(tx, "r.time_stamp", day, next), inSummary(tx, before),
-			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), p.after(tx, "r"), s.batchSize(deleteBatch),
-			models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
+	n, err := s.batch(ctx, run, func(tx *gorm.DB) (_ int64, err error) {
+		returning := " RETURNING deleted_at IS NULL AS counted, " + returningRow(tx)
+		if isPostgres(tx) {
+			// The time is checked again on the record that is deleted: another
+			// transaction can have changed it since the inner query.
+			err = tx.Raw("DELETE FROM llm_chat_records WHERE id IN (?) AND ?"+returning, search(tx), models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
+		} else {
+			deleted, err = deleteEach(tx, ids, "DELETE FROM llm_chat_records AS r WHERE r.id = ? AND ? AND EXISTS (SELECT 1 FROM usage_daily_state s WHERE s.day = ? AND ?)"+returning, expired(tx), day, summed)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -214,10 +269,25 @@ func (s *Service) deleteEventsBatch(ctx context.Context, dataset models.Retentio
 	db := s.db
 	happened, stored := models.TimeRange(db, "time_stamp", time.Time{}, cutoff), models.TimeRange(db, "created_at", time.Time{}, cutoff)
 	table := clause.Table{Name: string(dataset)}
+	expired := func(db *gorm.DB) clause.Expr {
+		return clause.Expr{SQL: "? AND ? AND ? AND ?", Vars: []any{happened, stored, s.expired(db, dataset, cutoff, limits.Minimum), p.after(db, string(dataset))}}
+	}
+	search := func(db *gorm.DB) clause.Expr {
+		return clause.Expr{SQL: "SELECT id FROM ? WHERE ? ORDER BY time_stamp, id LIMIT ?", Vars: []any{table, expired(db), s.batchSize(deleteBatch)}}
+	}
+	var ids []uint
+	if !isPostgres(db) {
+		if ids, err = s.find(ctx, search(db)); err != nil || len(ids) == 0 {
+			return 0, err
+		}
+	}
 	var deleted []deletedRow
-	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
-		err := tx.Raw("DELETE FROM ? WHERE id IN (SELECT id FROM ? WHERE ? AND ? AND ? AND ? ORDER BY time_stamp, id LIMIT ?) AND ? AND ? RETURNING "+returningRow(tx),
-			table, table, happened, stored, s.expired(tx, dataset, cutoff, limits.Minimum), p.after(tx, string(dataset)), s.batchSize(deleteBatch), happened, stored).Scan(&deleted).Error
+	n, err := s.batch(ctx, run, func(tx *gorm.DB) (_ int64, err error) {
+		if isPostgres(tx) {
+			err = tx.Raw("DELETE FROM ? WHERE id IN (?) AND ? AND ? RETURNING "+returningRow(tx), table, search(tx), happened, stored).Scan(&deleted).Error
+		} else {
+			deleted, err = deleteEach(tx, ids, "DELETE FROM "+string(dataset)+" WHERE id = ? AND ? RETURNING FALSE AS counted, "+returningRow(tx), expired(tx))
+		}
 		return int64(len(deleted)), err
 	})
 	if err == nil {
