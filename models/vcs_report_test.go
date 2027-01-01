@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"encoding/hex"
 	"fmt"
 	"testing"
 	"time"
@@ -44,9 +45,21 @@ func TestVCSReports_Postgres(t *testing.T) {
 			read(now, key(1, 2, "a"), key(1, 3, "b"), key(1, 2, "b"), key(1, 3, "a"), key(4, 2, "a")))
 		assert.Empty(t, read(now))
 
-		// It counts for a day after it came or was last needed.
-		const life = models.VCSReportLife
-		assert.Len(t, read(now.Add(life/2+time.Hour), key(1, 2, "a")), 1)
+		// It counts for at least seven days after the session's last call, without a
+		// write for each call.
+		const life, kept = models.VCSReportLife, 7 * 24 * time.Hour
+		expires := func() (at time.Time) {
+			t.Helper()
+			require.NoError(t, db.Model(&models.VCSReport{}).Where("session_id = 'a'").Pluck("expires_at", &at).Error)
+			return at.UTC()
+		}
+		for _, c := range []struct{ call, want time.Duration }{
+			{0, life}, {life - kept, life}, {life - kept + time.Hour, life - kept + time.Hour + life},
+		} {
+			assert.Len(t, read(now.Add(c.call), key(1, 2, "a")), 1)
+			assert.Equal(t, now.Add(c.want), expires(), c.call)
+			assert.GreaterOrEqual(t, expires().Sub(now.Add(c.call)), kept)
+		}
 		assert.Len(t, read(now.Add(life+time.Hour), key(1, 2, "a"), key(1, 3, "b")), 1, "b was not needed")
 		for _, want := range []int64{1, 0} {
 			n, err := models.PruneVCSReports(db, now.Add(life+time.Hour), 1)
@@ -90,5 +103,48 @@ func TestVCSReports_Postgres(t *testing.T) {
 		has, err = models.HasVCSReports(db, now.Add(2*life))
 		require.NoError(t, err)
 		assert.False(t, has)
+	})
+}
+
+// Erasing a session deletes what was reported for it: under the id it has in its
+// trace, and under the one its usage records have. Reports of other sessions and
+// Apps stay.
+func TestPurgeAgentTraceSession_VCSReports_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+		now := time.Now().UTC().Truncate(time.Second)
+		for _, r := range []models.VCSReport{
+			{AppID: 1, UserID: 2, SessionID: "declared"}, {AppID: 1, UserID: 3, SessionID: "declared"}, {AppID: 1, UserID: 2, SessionID: "own"},
+			{AppID: 1, UserID: 2, SessionID: "other"}, {AppID: 9, UserID: 2, SessionID: "declared"}, {AppID: 9, UserID: 2, SessionID: "own"},
+		} {
+			r.Type, r.Repository = "git", "https://github.com/acme/shop"
+			require.NoError(t, models.SaveVCSReport(db, r, now))
+		}
+		for id, external := range map[string]string{"s-1": "declared", "s-2": "other", "s-3": ""} {
+			require.NoError(t, db.Create(&models.AgentTraceSession{ID: id, AppID: 1, ExternalID: external, Source: "declared", Status: "closed",
+				StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
+		}
+		require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte("span-one"), TraceID: []byte("0123456789abcdef"), SessionID: "s-1",
+			Kind: "llm.inference", Status: "ok", StartTime: now}).Error)
+		call := func(app uint, span, session string) {
+			rec := &models.LLMChatRecord{AppID: app, TimeStamp: now}
+			rec.TraceSpanID, rec.SessionID = span, session
+			require.NoError(t, db.Create(rec).Error)
+		}
+		call(1, hex.EncodeToString([]byte("span-one")), "own")
+		call(1, "", "other") // without a trace
+		left := func() (out []string) {
+			t.Helper()
+			require.NoError(t, db.Model(&models.VCSReport{}).Order("app_id, session_id").Pluck("session_id", &out).Error)
+			return out
+		}
+
+		_, err := models.PurgeAgentTraceSession(db, 1, "s-3")
+		require.NoError(t, err)
+		assert.Len(t, left(), 6, "a session without an id of its own has no report")
+
+		_, err = models.PurgeAgentTraceSession(db, 1, "s-1")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"other", "declared", "own"}, left())
 	})
 }
