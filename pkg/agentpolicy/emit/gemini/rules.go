@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,36 +16,63 @@ import (
 // Priorities of the rules: the highest one that matches decides. The client
 // gives 950 a meaning of its own.
 const (
-	denyServer  = 990
-	deny        = 900
-	ask         = 800
-	allow       = 700
-	allowServer = 600
-	otherServer = 500
-	anyCommand  = 400
+	denyServerPriority  = 990
+	denyPriority        = 900
+	askPriority         = 800
+	allowPriority       = 700
+	allowServerPriority = 600
+	otherServerPriority = 500
+	anyCommandPriority  = 400
+)
+
+// A decision is what the client does with a call that a rule matches.
+type decision string
+
+const (
+	allow decision = "allow"
+	ask   decision = "ask_user"
+	deny  decision = "deny"
 )
 
 const denied = "Your organization's policy does not allow this."
 
-// rule adds a rule for tool, or for a tool of the MCP server mcp.
-func (c *compiler) rule(priority int, mcp, tool string, more settings) {
-	r := settings{"toolName": tool, "priority": priority}
-	if mcp != "" {
-		r["mcpName"] = mcp
+// A policyRule is for the calls of tools. server, if it is set, is the MCP server that
+// has them. Without modes, the rule holds in all of them.
+type policyRule struct {
+	priority int
+	decision decision
+	modes    []string
+	message  string // what the user sees where the rule denies
+	server   string
+	tools    []string
+	// command matches a shell command, and args all arguments of a call.
+	command, args string
+}
+
+func (c *compiler) rule(r policyRule) {
+	s := settings{"priority": r.priority, "decision": string(r.decision)}
+	if len(r.tools) == 1 {
+		s["toolName"] = r.tools[0]
+	} else {
+		s["toolName"] = r.tools
 	}
-	switch priority {
-	case denyServer, deny, otherServer:
-		r["decision"], r["denyMessage"] = "deny", denied
-	case ask, allowServer, anyCommand:
-		r["decision"] = "ask_user"
-	default:
-		// Not in the plan mode, which allows no changes.
-		r["decision"], r["modes"] = "allow", []string{"default", "autoEdit", "yolo"}
+	if r.modes != nil {
+		s["modes"] = r.modes
 	}
-	for k, v := range more {
-		r[k] = v
+	for key, value := range map[string]string{"denyMessage": r.message, "mcpName": r.server, "commandRegex": r.command, "argsPattern": r.args} {
+		if value != "" {
+			s[key] = value
+		}
 	}
-	c.rules = append(c.rules, r)
+	c.rules = append(c.rules, s)
+}
+
+// permissionRules has what the rules of each list of permissions have in common.
+var permissionRules = map[decision]policyRule{
+	// Not in the plan mode, which allows no changes.
+	allow: {priority: allowPriority, decision: allow, modes: []string{"default", "autoEdit", "yolo"}},
+	ask:   {priority: askPriority, decision: ask},
+	deny:  {priority: denyPriority, decision: deny, message: denied},
 }
 
 // plainServer reports whether a rule matches the tools of the server name. The
@@ -130,9 +156,9 @@ func (c *compiler) mcp() {
 		for _, s := range required {
 			add(s.Name)
 		}
-		c.rule(otherServer, "*", "*", nil)
+		c.rule(policyRule{priority: otherServerPriority, decision: deny, message: denied, server: "*", tools: []string{"*"}})
 		for _, name := range c.allowed {
-			c.rule(allowServer, name, "*", nil)
+			c.rule(policyRule{priority: allowServerPriority, decision: ask, server: name, tools: []string{"*"}})
 		}
 		if len(c.allowed) > 0 { // to the client, an empty list is none
 			file.object("mcp")["allowed"] = c.allowed
@@ -154,7 +180,7 @@ func (c *compiler) mcp() {
 		default:
 			names = append(names, d.Name)
 			if plainServer(d.Name) {
-				c.rule(denyServer, d.Name, "*", nil)
+				c.rule(policyRule{priority: denyServerPriority, decision: deny, message: denied, server: d.Name, tools: []string{"*"}})
 				wrote = true
 			} else if m.Allow == nil {
 				c.out.Unenforced(denyField, d.Name+": "+oddServer)
@@ -182,22 +208,24 @@ func describe(m agentpolicy.MCPMatch) string {
 	return "The command " + strings.Join(m.Command, " ")
 }
 
-// fileRule adds a rule for the tools of a kind. In its auto-edit mode the client
+// fileRule adds r for the tools of a kind. In its auto-edit mode the client
 // changes a file without a question, whatever a rule says, so there a rule that
 // asks forbids.
-func (c *compiler) fileRule(priority int, kind permission.Kind, pattern string) {
+func (c *compiler) fileRule(r policyRule, kind permission.Kind, pattern string) {
+	r.args = pattern
 	if kind != permission.Write {
-		c.rule(priority, "", "read_file", settings{"argsPattern": pattern})
+		r.tools = []string{"read_file"}
+		c.rule(r)
 		return
 	}
-	more := settings{"toolName": []string{"write_file", "replace"}, "argsPattern": pattern}
-	if priority == ask {
-		more["modes"] = []string{"default", "plan", "yolo"}
-		c.rule(priority, "", "", more)
-		more = maps.Clone(more)
-		more["modes"], more["decision"], more["denyMessage"] = []string{"autoEdit"}, "deny", "Your organization's policy asks before this change, which Gemini CLI cannot do in its auto-edit mode. Switch to the default mode first."
+	r.tools = []string{"write_file", "replace"}
+	if r.decision == ask {
+		r.modes = []string{"default", "plan", "yolo"}
+		c.rule(r)
+		r.modes, r.decision = []string{"autoEdit"}, deny
+		r.message = "Your organization's policy asks before this change, which Gemini CLI cannot do in its auto-edit mode. Switch to the default mode first."
 	}
-	c.rule(priority, "", "", more)
+	c.rule(r)
 }
 
 // permissions writes the rules. For what no rule matches, the client asks as it
@@ -229,9 +257,10 @@ func (c *compiler) permissions() error {
 	}
 	for _, l := range []struct {
 		field    emit.Field
-		priority int
+		decision decision
 		rules    []string
 	}{{"permissions.allow", allow, p.Allow}, {"permissions.ask", ask, p.Ask}, {"permissions.deny", deny, p.Deny}} {
+		base := permissionRules[l.decision]
 		written, commands, files, edits := false, false, false, false
 		var strict []permission.Kind
 		for _, raw := range l.rules {
@@ -242,24 +271,26 @@ func (c *compiler) permissions() error {
 			problem, wrote := "", false
 			switch r.Kind {
 			case permission.MCP:
-				problem, wrote = c.toolRule(l.priority, r)
+				problem, wrote = c.toolRule(l.field, base, r)
 			case permission.Shell:
 				pattern := shellPattern(r.Pattern)
 				if problem = tooLong(`\x00"command":"(?:` + pattern + ")"); problem == "" {
-					c.rule(l.priority, "", "run_shell_command", settings{"commandRegex": pattern})
+					shell := base
+					shell.tools, shell.command = []string{"run_shell_command"}, pattern
+					c.rule(shell)
 					commands, wrote = true, true
 				}
 			default:
 				var pattern string
-				if pattern, problem = filePattern(r.Pattern, l.priority == allow); problem == "" {
+				if pattern, problem = filePattern(r.Pattern, l.decision == allow); problem == "" {
 					problem = tooLong(pattern)
 				}
 				if problem == "" {
-					c.fileRule(l.priority, r.Kind, pattern)
+					c.fileRule(base, r.Kind, pattern)
 					files, wrote = true, true
 					edits = edits || r.Kind == permission.Write
-					if l.priority != allow && !slices.Contains(strict, r.Kind) {
-						c.fileRule(l.priority, r.Kind, oddPath)
+					if l.decision != allow && !slices.Contains(strict, r.Kind) {
+						c.fileRule(base, r.Kind, oddPath)
 						strict = append(strict, r.Kind)
 					}
 				}
@@ -275,7 +306,7 @@ func (c *compiler) permissions() error {
 			continue
 		}
 		c.Wrote(l.field, p.Enforcement)
-		if l.priority == allow {
+		if l.decision == allow {
 			if files {
 				c.out.Partial(l.field, "A file rule only matches the path as the model writes it, so Gemini CLI can still ask about an allowed file. Gemini CLI can also find another file than the one that is written. Its file tools do not leave the project, whatever a rule allows.")
 			}
@@ -291,7 +322,7 @@ func (c *compiler) permissions() error {
 		if commands && locked && !asks {
 			// The lock turns the yolo mode off, but in another settings file the
 			// user can turn it on. Then the client asks, as in the default mode.
-			c.rule(anyCommand, "", "run_shell_command", settings{"argsPattern": `\x00"command":"`, "modes": []string{"yolo"}})
+			c.rule(policyRule{priority: anyCommandPriority, decision: ask, modes: []string{"yolo"}, tools: []string{"run_shell_command"}, args: `\x00"command":"`})
 			asks = true
 		} else if commands && !locked {
 			c.out.Warn(emit.WarnNotEnforced, l.field, "The permissions are not locked, so rules for commands are a help against mistakes, not protection: Gemini CLI can still do what the policy forbids here.")
@@ -299,20 +330,20 @@ func (c *compiler) permissions() error {
 		if commands {
 			c.out.Warn(emit.WarnRequires, l.field, "Gemini CLI compares the text of each command. The same command written in another way does not match.")
 		}
-		if edits && l.priority == ask {
+		if edits && l.decision == ask {
 			c.out.Warn(emit.WarnMayFail, l.field, "In its auto-edit mode, Gemini CLI cannot ask before it changes a file, so it refuses what these rules ask about.")
 		}
-		if l.priority == ask {
+		if l.decision == ask {
 			c.out.Warn(emit.WarnMayFail, l.field, "Where nobody can answer, such as with gemini -p in CI, Gemini CLI refuses what it would ask about.")
 		}
 	}
 	return nil
 }
 
-// toolRule writes a rule for tools of MCP servers. With a list of allowed
+// toolRule adds base for the tools of MCP servers that r is for. With a list of allowed
 // servers, it is only for those: at its priority, a rule for all of them would
 // also let the others in.
-func (c *compiler) toolRule(priority int, r permission.Rule) (problem string, written bool) {
+func (c *compiler) toolRule(field emit.Field, base policyRule, r permission.Rule) (problem string, written bool) {
 	if strings.Contains(r.Tool, "*") && r.Tool != "*" {
 		return "in Gemini CLI, a rule is for one tool or for all tools of a server.", false
 	}
@@ -320,7 +351,7 @@ func (c *compiler) toolRule(priority int, r permission.Rule) (problem string, wr
 		return "in Gemini CLI, a rule for one tool needs the name of its server.", false
 	}
 	servers := []string{r.Server}
-	if c.allowed != nil && priority != deny {
+	if c.allowed != nil && base.decision != deny {
 		if r.Server == "*" {
 			servers = c.allowed
 		} else if !slices.Contains(c.allowed, r.Server) {
@@ -328,7 +359,7 @@ func (c *compiler) toolRule(priority int, r permission.Rule) (problem string, wr
 		}
 		if len(servers) == 0 {
 			// Not lost: nothing of it gets through.
-			c.out.Partial(emit.Field("permissions."+map[int]string{allow: "allow", ask: "ask"}[priority]), r.String()+" needs no rule: the policy blocks the server.")
+			c.out.Partial(field, r.String()+" needs no rule: the policy blocks the server.")
 			return "", false
 		}
 	}
@@ -340,8 +371,10 @@ func (c *compiler) toolRule(priority int, r permission.Rule) (problem string, wr
 			return "Gemini CLI shortens the name of this tool, so no rule matches it.", false
 		}
 	}
+	base.tools = []string{r.Tool}
 	for _, server := range servers {
-		c.rule(priority, server, r.Tool, nil)
+		base.server = server
+		c.rule(base)
 	}
 	return "", true
 }
