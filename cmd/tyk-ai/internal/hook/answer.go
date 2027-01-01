@@ -19,14 +19,24 @@ const (
 
 // Answer tells the client the result of Check, and returns the exit code.
 func Answer(agent string, r Result, stdout, stderr io.Writer) int {
-	outcome, reason := r.Outcome, oneLine(r.Reason)
+	outcome, reason, f := r.Outcome, oneLine(r.Reason), r.Event.form
+	// Only the command in the desktop app's settings has the flag, which so also
+	// says the form of the answer if the event does not.
+	denies := r.FailClosed && agent == GrokBuild && !r.Event.SessionStart && (r.Err != nil || r.Unread || r.Event.unknown)
 	switch {
+	case denies:
+		outcome, f = toolrule.Deny, desktop
+		if r.Err != nil {
+			reason = unchecked + " (" + oneLine(r.Err.Error()) + ")"
+		} else if r.Event.unknown {
+			reason = unchecked
+		}
 	case r.Err != nil:
 		_, _ = io.WriteString(stderr, "tyk-ai: "+oneLine(r.Err.Error())+"\n")
 		return ExitFailed
 	case outcome == "":
-		return ExitOK
-	case outcome == toolrule.Ask && (agent == Codex || r.Event.form == desktopTool):
+		return ExitOK // only a rule allows a call
+	case outcome == toolrule.Ask && (agent == Codex || f == desktopTool):
 		// They would run the call.
 		outcome = toolrule.Deny
 		reason = strings.TrimSpace("This call needs a confirmation, which this agent cannot ask for. " + reason)
@@ -41,11 +51,11 @@ func Answer(agent string, r Result, stdout, stderr io.Writer) int {
 	if r.Decision != nil && r.Decision.RuleID != "" && r.Decision.RuleID != MCPRule && outcome != toolrule.Allow {
 		reason += " (rule " + r.Decision.RuleID + ")"
 	}
-	if r.Unread {
+	if r.Unread && !denies {
 		_, _ = io.WriteString(stderr, reason+"\n")
 		return ExitDeny
 	}
-	if err := json.NewEncoder(stdout).Encode(answer(r.Event.form, outcome, reason)); err != nil && outcome != toolrule.Allow {
+	if err := json.NewEncoder(stdout).Encode(answer(f, outcome, reason)); err != nil && outcome != toolrule.Allow {
 		_, _ = io.WriteString(stderr, reason+"\n")
 		return ExitDeny
 	}

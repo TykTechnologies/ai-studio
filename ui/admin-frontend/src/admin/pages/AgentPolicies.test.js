@@ -63,7 +63,7 @@ beforeEach(() => {
     ],
     "/policy-team-assignments": [],
     "/groups": [{ id: "4", attributes: { name: "Platform" } }, { id: "5", attributes: { name: "Design" } }],
-    "/agent-types": [{ id: "claude_code", name: "Claude Code" }, { id: "opencode", name: "OpenCode" }],
+    "/agent-types": [{ id: "claude_code", name: "Claude Code" }, { id: "opencode", name: "OpenCode" }, { id: "grok_build", name: "Grok Build" }],
     "/projects": [{ id: "7", attributes: { name: "Checkout" } }],
   };
   apiClient.get.mockImplementation((url, config) =>
@@ -366,7 +366,8 @@ describe("AgentPolicyDetail", () => {
     pick("Agent type", "codex");
     expect(screen.getByText(/agents get each new version once it is published/)).toBeInTheDocument();
     pick("Agent type", "All agent types of a project");
-    expect(screen.getByText(`The assignment follows the policy: agents get each new version once it is published. ${text}`)).toBeInTheDocument();
+    const all = text.replace("OpenCode its", "OpenCode and Grok Build their").replace("for it.", "for them.");
+    expect(screen.getByText(`The assignment follows the policy: agents get each new version once it is published. ${all}`)).toBeInTheDocument();
     pick("Agent type", "OpenCode");
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(screen.queryByText(/agents get each new version once it is published/)).not.toBeInTheDocument();

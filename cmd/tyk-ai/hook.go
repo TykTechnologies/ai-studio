@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -48,12 +49,15 @@ const (
 // denies the call: that is what clients take it for.
 func runHook(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error {
 	sync := fs.Bool("sync", false, "fetch the tool rules and upload the decisions, instead of deciding")
+	failClosed := fs.Bool("fail-closed", false, "deny a call that cannot be read or checked at all, for Grok Build's desktop app")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: tyk-ai hook [flags] <%s>\n\nThe agent runs it, with the event on standard input.\n\n", strings.Join(hook.Agents, "|"))
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return err
+	} else if err != nil && *failClosed {
+		return exitCode(denyUnchecked(err, a.stdout, a.stderr))
 	} else if err != nil {
 		return exitCode(hook.ExitFailed)
 	}
@@ -64,10 +68,24 @@ func runHook(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error
 	if *sync {
 		return a.sync(ctx, agent)
 	}
-	if code := a.hook(ctx, agent); code != hook.ExitOK {
+	if code := a.hook(ctx, agent, *failClosed); code != hook.ExitOK {
 		return exitCode(code)
 	}
 	return nil
+}
+
+// denyUnchecked is the answer with --fail-closed if the hook cannot start.
+func denyUnchecked(why error, stdout, stderr io.Writer) int {
+	return hook.Answer(hook.GrokBuild, hook.Result{FailClosed: true, Err: why}, stdout, stderr)
+}
+
+// cannotStart ends a command line that cannot be run because of err.
+func cannotStart(args []string, err error, stdout, stderr io.Writer) int {
+	if len(args) > 1 && args[0] == "hook" && args[1] == "--fail-closed" {
+		return denyUnchecked(err, stdout, stderr)
+	}
+	fmt.Fprintln(stderr, "tyk-ai:", err)
+	return 1
 }
 
 func (a *app) seedFor(agent string) string { return a.seedPath(hook.AgentType(agent)) }
@@ -83,9 +101,10 @@ func (a *app) cache(agent, studio string) hook.Cache {
 	return hook.Cache{Dir: a.rulesDir(agent, studio), Login: id}
 }
 
-func (a *app) hook(ctx context.Context, agent string) int {
+func (a *app) hook(ctx context.Context, agent string, failClosed bool) int {
 	r := hook.Check(hook.Options{Agent: agent, In: a.stdin, SeedPath: a.seedFor(agent), Now: a.logins.Now, Deadline: a.started.Add(hook.Budget),
 		Cache: func(studio string) hook.Cache { return a.cache(agent, studio) }})
+	r.FailClosed = failClosed
 	code := hook.Answer(agent, r, a.stdout, a.stderr)
 	if r.Seed == nil {
 		return code

@@ -1,0 +1,8 @@
+{
+  "agent_type": "grok_build",
+  "agent_slug": "grok-build",
+  "delivery": "machine",
+  "studio_url": "https://studio.example.com",
+  "sign_in_url": "https://studio.example.com/x/grok-build",
+  "platform": "macos"
+}

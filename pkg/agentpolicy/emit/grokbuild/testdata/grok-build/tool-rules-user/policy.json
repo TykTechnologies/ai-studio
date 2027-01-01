@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "tool_rules": {
+    "enforcement": "lock",
+    "rules": [
+      {
+        "id": "no-rm",
+        "rule": "shell:rm *",
+        "outcome": "deny",
+        "reason": "Ask the platform team.",
+        "on_unavailable": "deny"
+      },
+      {
+        "id": "push",
+        "rule": "shell:git push *",
+        "outcome": "ask"
+      },
+      {
+        "id": "env",
+        "rule": "read:**/.env",
+        "outcome": "deny"
+      },
+      {
+        "id": "trial",
+        "rule": "mcp:*/delete_*",
+        "outcome": "ask",
+        "mode": "log_only"
+      }
+    ]
+  }
+}

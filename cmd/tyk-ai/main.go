@@ -76,8 +76,7 @@ func main() {
 		seedPath: func(agentType string) string { return toolrule.SeedPath(runtime.GOOS, agentType) }}
 	dir, err := userdir.Default()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "tyk-ai:", err)
-		os.Exit(1)
+		os.Exit(cannotStart(os.Args[1:], err, a.stdout, a.stderr))
 	}
 	a.logins = &login.Manager{Dir: dir, System: secret.System(), HTTP: httpx.New(), Now: time.Now,
 		Message:     func(s string) { fmt.Fprintln(a.stderr, s) },
