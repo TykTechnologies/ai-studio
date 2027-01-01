@@ -258,13 +258,13 @@ If a call names no repository in its headers, a Microgateway asks AI Studio for 
 **When a reported repository is missing or out of date on a span:**
 
 - **The call ended before the answer came.** This can happen on the first call of a session, and when the Microgateway hasn't asked for a minute.
-- **The report came after the call.** The spans have it at most about 30 seconds after the report. If the session gets another report, the earlier one stays on new spans for up to 60 seconds.
+- **The report came after the call.** Usually, new calls have it from about 30 seconds after the report. If the session gets another report, the earlier one stays on new spans for up to 60 seconds.
 - **The Microgateway can't reach AI Studio,** or one of the two has a version without this feature.
 - **AI Studio exports agent traces.** See below.
 
 **With [agent trace export](./agent-tracing.md#opentelemetry-export) on, the exported spans of captured calls have no repository,** neither from the headers nor from a report. AI Studio then exports the span of each of these calls, and the Microgateway leaves out its own. To get the repository, set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on the Microgateway. It then also exports its own span, which has the repository. So there are two spans for one call, in the same trace. The Microgateway's span has an ID of its own and a link to the one from AI Studio. If both go to the same collector, each call appears twice there, so don't add up calls, tokens or cost over both.
 
-**After an [erasure](#report-it-with-tyk-ai-enterprise),** a Microgateway can still put the repository on new spans for up to 60 seconds. Spans that are already exported stay in your tracing system. Delete them there.
+**After an [erasure](#report-it-with-tyk-ai-enterprise),** a Microgateway can still put the repository on new spans for up to 60 seconds. A call that is still running then keeps it on its span, which is exported when the call ends. Spans that are already exported stay in your tracing system. Delete them there.
 
 ## See also
 
