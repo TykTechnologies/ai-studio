@@ -496,6 +496,7 @@ All routes are under `/api/v1/agent-tracing` and answer with `Cache-Control: no-
 | `DELETE /sessions/{id}`, `POST /purge` | `traces:delete` |
 | `GET /sessions/{id}/coding-sessions`, `GET /spans/{span_id}/coding-calls?app_id=`, `GET /spans/{span_id}/context-cost?app_id=` | `traces:read` and `analytics:read`; see [Agent Traces and Coding Sessions](./agent-traces-and-coding-sessions.md#api) |
 | `GET /sessions/{id}/tool-decisions` | `traces:read` and `tool-decisions:read` |
+| `GET /spans/{span_id}/integrity-alerts?app_id=` | `traces:read` and `agent-integrity:read` |
 | `GET /config` | `traces:read` |
 
 `acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. Each can have at most 255 characters.
@@ -551,9 +552,9 @@ Entry keys:
 | `endpoint` | required | `host:port` or an `http(s)://` URL for gRPC, a URL for HTTP; never with `user:pass@` |
 | `tls` | system roots | `ca_file`, `cert_file`, `key_file`, `insecure` |
 | `headers`, `auth` | none | Values may be `env:NAME` or `file:/path` |
-| `compression`, `timeout` | `gzip`, `10s` | |
+| `compression`, `timeout` | `gzip`, `10s` | For traces, `timeout` is added to the time for retries; see [If the collector is down](#if-the-collector-is-down) |
 | `sample_rate` | `1.0` | Share of sessions exported; a session is exported whole or not at all |
-| `batch`, `retry` | SDK defaults, `1m` | `max_export_batch_size`, `max_queue_size`, `schedule_delay`; `retry.max_elapsed` |
+| `batch`, `retry` | SDK defaults, `1m` | `max_export_batch_size` (512), `max_queue_size` (2048), `schedule_delay`; `retry.max_elapsed`. See [If the collector is down](#if-the-collector-is-down) |
 | `signals` | `[traces]` | Add `metrics` to push the agent metrics; generic preset only |
 | `metrics_endpoint` | derived | Defaults to the endpoint, with `/v1/traces` swapped for `/v1/metrics` |
 | `core_metrics` | `false` | With `signals: [metrics]`: push Studio's core metric set too (see below) |
@@ -581,6 +582,16 @@ A bad exporters file turns export off, not tracing.
 - The exported LLM span carries the gateway span id the provider already saw as its parent.
 - While export runs, Studio and edge gateways leave out their own live proxy span for captured calls, so each call appears once.
 - An edge that sends its own OTel spans to a **different collector** than Studio's export (a regional backend, say) would then get nothing for captured calls. Set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on that edge: it keeps its live span, under its own span id and with a link to the gateway span id the assembled span is exported under, carrying metadata only. The kept span has no failover or fallback attributes; the assembled span carries those. Do not set it when the edge and Studio export to the same collector, or each call appears twice.
+
+#### If the collector is down
+
+AI Studio repeats a failed export of traces for up to `retry.max_elapsed`, one minute by default. `0` also means one minute, so retries can't be turned off. Calls and later exports go on.
+
+- **A short outage usually loses nothing.** In our tests, one of 22 seconds lost nothing with the default settings. Don't count on the full minute: the waits between attempts grow to up to 30 seconds, so the last attempt can come well before it is over.
+- **After a longer outage, the spans of that export are missing in your backend.** AI Studio logs the failure, counts it in `tyk_tracing_export_failures_total` and doesn't send them again. The traces stay in AI Studio.
+- **New spans wait in a queue meanwhile,** 2,048 for each exporter by default. What doesn't fit is dropped, and **that is not logged**. By our calculation, the default is enough for about 29 new spans a second. If you have more, raise `batch.max_queue_size`.
+- **One export can take `retry.max_elapsed` plus `timeout`,** 70 seconds by default. A collector that accepts the connection but never answers can hold an export for that long.
+- **When AI Studio stops,** it waits at most 10 seconds in total for its trace exporters. Spans that are still waiting then are lost.
 
 #### When a turn is exported
 
