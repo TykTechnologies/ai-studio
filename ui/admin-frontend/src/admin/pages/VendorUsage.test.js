@@ -109,6 +109,21 @@ describe("VendorUsage", () => {
     );
   });
 
+  test("a switch of a vendor can be turned off again", async () => {
+    const billing = { key: "costs", label: "Read costs", help: "Needs another permission.", switch: true };
+    apiClient.get.mockResolvedValue({
+      data: { data: [connector({ vendor: "two", config: { org: "acme", costs: "on" } })], vendors: [vendors[0], { ...vendors[1], config: [...vendors[1].config, billing] }] },
+    });
+    renderPage();
+    fireEvent.click(await screen.findByLabelText("Edit Console"));
+    expect(screen.getByLabelText("Read costs")).toBeChecked();
+    fireEvent.click(screen.getByLabelText("Read costs"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.patch).toHaveBeenCalledWith("/vendor-connectors/1", { name: "Console", config: { org: "acme", costs: "" } }),
+    );
+  });
+
   test("editing sends only what changed, and never shows the key", async () => {
     respond([connector({ vendor: "two", config: { org: "acme" } })]);
     renderPage();
