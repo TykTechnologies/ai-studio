@@ -55,7 +55,7 @@ Without tool rules, add a command to the `hooks` section of the [policy](./codin
 - **Calls that AI Studio stores before the report arrives have no repository.** These can be the first calls of a session, or all of a very short one.
 - **The report is not in [traces](#in-traces).**
 - **A report that doesn't arrive is lost.** `tyk-ai` tries for up to 3 minutes. The session then has no repository, and the developer sees no error.
-- **A report counts for 24 hours,** and for longer while the session has calls. If a session stays open for more than 12 hours without a call, its later calls can have no repository until it is resumed. Only the newest 1,000 reports of a user count in each App.
+- **A report counts for 24 hours,** and for longer while the session has calls. Without a call, a report lasts between 12 and 24 hours, depending on when the session's last calls were. After that, the session's calls have no repository until it is resumed. Only the newest 1,000 reports of a user count in each App.
 
 ### Print the headers with tyk-ai
 
