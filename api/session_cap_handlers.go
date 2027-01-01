@@ -47,8 +47,7 @@ type SessionCapsView struct {
 	// may list Microgateways (edges:read, as GET /edges).
 	EdgesWithoutSessionCaps []services.OlderProjectEdge `json:"edges_without_session_caps,omitempty"`
 	// SomeEdgesWithoutBudgetDowngrade and EdgesWithoutBudgetDowngrade are the
-	// same for Microgateways that refuse requests instead of switching them to
-	// a cheaper model.
+	// same for Microgateways that cannot switch requests to a cheaper model.
 	SomeEdgesWithoutBudgetDowngrade *bool                       `json:"some_edges_without_budget_downgrade" extensions:"x-nullable"`
 	EdgesWithoutBudgetDowngrade     []services.OlderProjectEdge `json:"edges_without_budget_downgrade,omitempty"`
 }

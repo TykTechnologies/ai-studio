@@ -131,7 +131,7 @@ describe("SessionCaps", () => {
     renderForm();
     fireEvent.change(await screen.findByTestId("session-caps-action"), { target: { value: "downgrade" } });
     expect(button()).toBeDisabled();
-    expect(screen.getByTestId("session-caps-no-downgrade-edges")).toBeInTheDocument();
+    expect(screen.getByTestId("session-caps-no-downgrade-edges")).toHaveTextContent("does not enforce budgets per user or agent type, or session caps, and before 2.3 not those of model providers");
     fireEvent.change(screen.getByTestId("session-caps-model"), { target: { value: "small" } });
     fireEvent.change(screen.getByTestId("session-caps-hard-limit"), { target: { value: "9" } });
     fireEvent.click(button());

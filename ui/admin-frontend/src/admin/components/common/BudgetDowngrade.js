@@ -30,7 +30,7 @@ export const sameExhaustion = (a, b) =>
 export const noDowngradeText = (edges) =>
   `${
     edges.length ? `These Microgateways cannot switch models: ${edges.map((e) => e.edge_id).join(", ")}.` : "Some connected Microgateways cannot switch models."
-  } They are too old or Community Edition builds, and refuse the requests instead.`;
+  } A Community Edition build enforces no budgets or caps: requests go on with the model they ask for, also past the hard limit. An older Enterprise build refuses requests for the budgets it knows. It does not enforce budgets per user or agent type, or session caps, and before 2.3 not those of model providers.`;
 
 /** The fields of a downgrade. of is what is used up: "budget" or "cap". */
 const BudgetDowngrade = ({ draft, onChange, disabled, testId, of = "budget", someOlderEdges, olderEdges = [] }) => (
