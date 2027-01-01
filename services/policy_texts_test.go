@@ -70,6 +70,21 @@ func TestPolicyTextShortCommand(t *testing.T) {
 	}
 }
 
+// The work does not grow with the square of the policy.
+func TestPolicyTextManyRules(t *testing.T) {
+	policy := &agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{}}
+	warnings := []emit.Warning{{Code: emit.WarnRequires, Message: "first"}}
+	for i := range 9000 {
+		rule := fmt.Sprintf("shell:a%d:x *b", i)
+		policy.Permissions.Deny = append(policy.Permissions.Deny, rule)
+		warnings = append(warnings, emit.Warning{Code: emit.WarnPartial, Field: "permissions.deny", Message: rule + " is left out"})
+	}
+	warnings = append(warnings, emit.Warning{Code: emit.WarnPartial, Field: "permissions.deny", Message: "the last one quotes nothing"})
+	got := emit.ForUsers(policy, warnings)
+	require.Len(t, got, 2, "one for all rules")
+	assert.Equal(t, "first", got[0].Message)
+}
+
 // The log names the kind of message, the field and the policy, not its text.
 func TestPolicyTextNotLogged(t *testing.T) {
 	var log bytes.Buffer

@@ -12,18 +12,30 @@ import (
 // shownToAdmins stands for a text that only those who can read the policy get.
 const shownToAdmins = "An entry of the policy does not apply here as it is written. Administrators see which one in the policy's preview."
 
+// maxLookedAt is in how many warnings ForUsers looks for quotes. A policy can
+// have thousands of rules, each with its own warning. Later ones are replaced.
+const maxLookedAt = 200
+
 // ForUsers returns the warnings about p for those who get its settings and
-// cannot read p itself: a message that quotes p is replaced.
+// cannot read p itself. A message that quotes an address of an MCP server, a
+// command or a permission rule is replaced, because these can have a key in
+// them. Names, such as those of servers and models, stay.
 func ForUsers(p *agentpolicy.Policy, warnings []Warning) []Warning {
-	quoted := quotable(p)
 	out := []Warning{}
-	for _, w := range warnings {
-		if quoted(w.Message) {
+	if len(warnings) == 0 {
+		return out
+	}
+	quoted := quotable(p)
+	replaced := map[Warning]bool{}
+	for i, w := range warnings {
+		if i >= maxLookedAt || quoted(w.Message) {
 			w.Message = shownToAdmins
+			if replaced[w] {
+				continue
+			}
+			replaced[w] = true
 		}
-		if !slices.Contains(out, w) {
-			out = append(out, w)
-		}
+		out = append(out, w)
 	}
 	return out
 }
