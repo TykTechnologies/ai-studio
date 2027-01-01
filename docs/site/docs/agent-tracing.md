@@ -448,6 +448,8 @@ A session opens as:
 - **Transcript:** the conversation, with tool calls and results inline, and gateway decisions as chips. A session captured with content mode `off` or `metadata` shows its structure, timing, tokens and cost, and a notice says how to capture content (see [Content modes](#content-modes)).
 - **Timeline:** every span on a time axis, one labelled row per span, with each provider attempt. Zoomed in, it lists only the spans in view. **‹ Turn** and **Turn ›** step through the turns, and a session (or selected time range) with more than 20 turns or 200 spans opens on its first turn; **Fit** shows all of it. When more than 20 turns are in view, each lane shows its turns as bars instead of individual spans; click one to open that turn. With a time range set, the timeline's axis is the range, and an orange cursor on the activity strip marks the part of the session the timeline shows. Ctrl/⌘-scroll zooms; Shift-scroll, a sideways swipe or the scrollbar under the timeline pans; a drag selects a time range.
 
+If you also have `analytics` read, a trace with one coding session shows [the rules the session ran under](./agent-traces-and-coding-sessions.md#the-rules-a-session-ran-under) in its header, and the details of a tool step show [what its result cost in context](./agent-traces-and-coding-sessions.md#context-cost-of-a-tool-step). With `tool-decisions` read, you also see [what the tool rules decided](./agent-traces-and-coding-sessions.md#tool-decisions-in-a-trace).
+
 ### Gateway decisions
 
 A call's gateway decisions are child spans of it, shown as chips in the transcript:
@@ -491,7 +493,7 @@ All routes are under `/api/v1/agent-tracing` and answer with `Cache-Control: no-
 | `GET /spans/{span_id}/payloads/{part}?app_id=` | `trace-content:read` |
 | `GET /sessions/{id}/export`, `GET /traces/{trace_id}/export?app_id=` | `traces:execute` |
 | `DELETE /sessions/{id}`, `POST /purge` | `traces:delete` |
-| `GET /sessions/{id}/coding-sessions`, `GET /spans/{span_id}/coding-calls?app_id=` | `traces:read` and `analytics:read`; see [Agent Traces and Coding Sessions](./agent-traces-and-coding-sessions.md#api) |
+| `GET /sessions/{id}/coding-sessions`, `GET /spans/{span_id}/coding-calls?app_id=`, `GET /spans/{span_id}/context-cost?app_id=` | `traces:read` and `analytics:read`; see [Agent Traces and Coding Sessions](./agent-traces-and-coding-sessions.md#api) |
 | `GET /config` | `traces:read` |
 
 `acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. `on_behalf_of` is personal data, so it is accepted only in the body of `POST /sessions/query`; in the address of `GET /sessions` it answers `400`. Each can have at most 255 characters.

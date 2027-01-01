@@ -13,6 +13,8 @@ AI Studio shows the work of coding agents on two pages of the **Agents** menu. *
 | Which provider attempt answered, and what did a guardrail or filter do? | Agent traces |
 | What did the prompt and the answer say? | Agent traces, if [content capture](./agent-tracing.md#content-capture) was on for the call |
 | What did an agent do that sends no session ID? | Agent traces |
+| Which policy, version rules and spend cap applied? | [Both](#the-rules-a-session-ran-under) |
+| What did the tool rules decide, and where in the session? | Agent traces ([Tool decisions](#tool-decisions-in-a-trace)) |
 
 ## How they differ
 
@@ -21,7 +23,7 @@ AI Studio shows the work of coding agents on two pages of the **Agents** menu. *
 | **Edition** | Community and Enterprise | Enterprise |
 | **Switched on** | Always | [With `AGENT_TRACING_ENABLED`](./agent-tracing.md#turning-it-on), off by default |
 | **Content** | Never | Off by default |
-| **Context cost** | With the [context ledger](./context-ledger.md) (Enterprise, off by default, calls through Microgateways only) | – |
+| **Context cost** | With the [context ledger](./context-ledger.md) (Enterprise, off by default, calls through Microgateways only) | From the same ledger, [for single tool steps](#context-cost-of-a-tool-step) |
 | **Permission** | `analytics` read | `traces` read, and `trace-content` read for content |
 | **People** | Named, when the call's user is known | Shown as pseudonyms without `trace-content` read. AI Studio users, such as the App owner, are named |
 | **What is one session** | The calls with one session ID, in one App and for one user | The calls with one session ID in one App. Calls without an ID are grouped by credential |
@@ -70,6 +72,88 @@ Some calls can't be linked:
 - **Calls through a Microgateway older than 2.4** can have a trace, but no coding session. Upgrade the Microgateway to get one for later calls.
 - **Calls whose usage records were deleted** because they reached the end of their retention.
 
+## The rules a session ran under
+
+The overview of a coding session shows which rules applied to it. The header of an agent trace shows the same facts if the trace has exactly one coding session and you have `analytics` read. A trace with several coding sessions shows only their list, because their rules can differ.
+
+| Fact | Shows |
+|---|---|
+| **Coding agent** | The agent type and version, and whether the type is verified. It is marked **Version too old** or **Version blocked** if a call came from a version you [don't accept](./coding-agents.md#version-rules), and **Not expected by the project** or **No agent type** if the project [expects other agent types](./projects-admin.md#expected-agent-types) |
+| **Policy** | The [managed policies](./coding-agent-policies.md) that the calls named, with their version and whether that was verified. **Calls that named none** says how many calls came without one |
+| **Repository** | The repositories that the client named. They are always marked as declared, because nobody checks them |
+| **Session cap** (Enterprise) | The spend cap of the session, and how much of it was used |
+
+- **Sub-agent sessions are included** in the marks, policies and repositories, as in the session's usage. Whether the agent type is verified is about the session's own calls only.
+- **At most 5 policies and 5 repositories are listed.** **And others** says that there are more.
+- **–** means that nothing is known, for example because the calls were deleted at the end of their retention.
+
+### The session cap
+
+A session cap limits what one coding session can spend. It is set on a project or on an agent type, and the lower one applies. There can be a stricter cap for autonomous sessions, which run without a person. If that one applies, the page says **For autonomous sessions**.
+
+To see the cap, you need to be allowed to read the settings it can come from:
+
+- for a session in a project, `projects` read, for the whole installation or in the project's Workspace. Leads and Coordinators of the project see it too;
+- for a session with an agent type, `agent-types` read.
+
+Without them, the page says which permission is missing. It says so whether or not there is a cap.
+
+**Read the amount with care:**
+
+- **It is the cap that is set now,** not the one from the time of the calls.
+- **Only Microgateways enforce it, each by its own count.** That count can be lower than the amount shown. AI Studio's own gateway doesn't enforce it.
+- **A session without a known user has no cap,** for example one that uses only an App key. The page then shows none.
+- **A sub-agent's session can be refused because of a session above it** that has reached its cap. The sub-agent's own page doesn't show that.
+- **After an App moves to another project,** a session that goes on still shows the cap of the project it started in. Microgateways use the cap of the App's current project.
+- **Once retention may have deleted calls of the session,** the amount used is no longer known, and the page says so.
+
+## Context cost of a tool step
+
+An agent sends the result of a tool to the model again with every later call, until a compaction or the end of the session. So a result can cost more later than in the call that first sent it. The details of a tool step show both under **Context cost**. The figures are those of the [Tool calls](./coding-agent-context-cost.md#what-a-tool-call-really-costs) tab of the coding session.
+
+You need `analytics` read as well as `traces` read. Without it, the section is not there.
+
+If the result came again in another place, for example after a compaction, there is a table for each time it was first sent.
+
+If there are no figures, the page says why:
+
+| Reason | What it means | API |
+|---|---|---|
+| **The step has no tool call ID** | Its result can't be found in the ledger | `no_tool_call_id` |
+| **No coding session was found** | The model call that asked for the tool belongs to none | `no_coding_session` |
+| **The context ledger is switched off** | It is off now, and has none of the session's calls | `ledger_off` |
+| **The ledger covers none of the session's calls** | For example because they didn't go through a Microgateway | `not_covered` |
+| **The details were deleted** | They are kept for 7 days by default, and for at most 3 days on SQLite. See [What is stored](./context-ledger.md#what-is-stored) | `expired` |
+| **None of the covered calls has the result** | The agent never sent it to the model, or sent it in a call that the ledger doesn't cover | `no_result` |
+
+Reading the ledger takes the server some work, so it does only a few of these requests at once. If it is busy, the page says so and has **Try again**.
+
+## Tool decisions in a trace
+
+If you use [tool rules](./coding-agent-tool-rules.md), a trace shows what they decided about the agent's tool calls. You need `tool-decisions` read as well as `traces` read.
+
+AI Studio places each decision as exactly as the IDs from the agent allow:
+
+| Placed at | When |
+|---|---|
+| **The step** | The decision and a tool step have the same tool call ID |
+| **The turn** | They have the same turn, but no tool call ID in common. A call that was denied may have no step, because the tool never ran |
+| **The session** | Only the session is the same |
+
+AI Studio never guesses by time. What to expect:
+
+| Agent | Placed at |
+|---|---|
+| **Claude Code** | The step or the turn. Decisions around a compaction that the user starts with `/compact` are placed at the session |
+| **Codex**, also its sub-agents | The turn. Codex gives its tool calls other IDs in its hooks than in its model traffic |
+| **Grok Build** | Nothing, because its model traffic doesn't go through the gateway and so has no trace |
+
+- **The IDs come from the agent and are no proof.** AI Studio compares them only within the same App, user, session and agent type. A match only decides where a decision is shown. It changes no outcome, count or alert.
+- **A session without a known user shows no decisions,** because a decision always belongs to a user. A session that [sampling](./agent-tracing.md#retention-sampling-and-purge) left out has no steps to place them at.
+- **A decision can arrive late,** because developers' machines send them in the background. Reload the page to see new ones.
+- **A decision never contains the command, the path or the arguments.** What the trace shows of them comes from [content capture](./agent-tracing.md#content-capture).
+- **On a shared account, a decision can have the wrong user.** Decisions made while nobody is signed in belong to whoever signs in next for that agent on that account of the machine.
+
 ## Why the two can show different things
 
 Calls are matched one by one, not by session ID. So one coding session can have several traces, and one trace several coding sessions.
@@ -94,9 +178,10 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 |---|---|
 | `traces` and `analytics` read | The links connect a trace to a coding session, which names the user |
 | `traces` and `proxy-logs` read | A proxy log has the ID of its trace step. It names the user, or the user the agent acted for |
+| `traces` and `tool-decisions` read | A tool decision belongs to a user, and its IDs lead to a place in the trace: for Claude Code the exact step, for Codex the turn |
 | `traces` read alone | Someone who already knows a person's ID, email address or session ID can filter by it, and so find that person's sessions and pseudonym |
 
-The built-in roles Viewer, Editor and Auditor have both `traces` and `analytics` read, and Auditor has `proxy-logs` read too. A role of your own without `analytics` and `proxy-logs` read closes the first two ways, but not the third. Anything else that shows a user next to a call's request ID or session ID can also connect the two.
+The built-in roles Viewer, Editor and Auditor have both `traces` and `analytics` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs` and `tool-decisions` read closes the first three ways, but not the last. Anything else that shows a user next to a call's request ID or session ID can also connect the two.
 
 **Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, proxy logs (without their bodies), the context ledger, tool decisions and compliance events.
 
@@ -104,13 +189,15 @@ Usage records and proxy logs also keep the call's IDs next to the user: step, re
 
 ## API
 
-All of these need both `analytics` read and `traces` read, except the calls of a session, which need `analytics` read and leave out the trace fields without `traces` read.
+All of these need both `analytics` read and `traces` read, with two exceptions. A coding session and its calls need only `analytics` read. Without `traces` read, the calls leave out the trace fields.
 
 | Request | Returns |
 |---|---|
+| `GET /api/v1/analytics/coding-sessions/{id}` | A coding session. `governance` has the [rules it ran under](#the-rules-a-session-ran-under), with `session_cap`, or `session_cap_needs` with the missing permissions. `incomplete` and `purged_before` say that calls may have been deleted |
 | `GET /api/v1/analytics/coding-sessions/{id}/traces` | The traces of a coding session, latest first, or why there are none |
 | `GET /api/v1/analytics/coding-sessions/{id}/calls` | The calls, each with `trace_session_id` and `trace_span_id`, or `trace_missing_reason` |
 | `GET /api/v1/agent-tracing/sessions/{id}/coding-sessions` | The coding sessions of a trace |
 | `GET /api/v1/agent-tracing/spans/{span_id}/coding-calls?app_id=` | The usage records of a model call in a trace |
+| `GET /api/v1/agent-tracing/spans/{span_id}/context-cost?app_id=` | The [context cost](#context-cost-of-a-tool-step) of a tool step, or `missing_reason`. If the server is busy, it answers `503` with `Retry-After` |
 
 To match other systems with a trace, use the [request ID and trace ID](./proxy.md#request-ids).

@@ -77,6 +77,7 @@ A tool result is paid for more than once. The agent sends it to the model, and t
 - **First cost: Not known** means that the ledger doesn't cover the call that first sent the result.
 - **Tool** is the name the client sent. If the client didn't say, it is **Unknown**.
 - The cost is that of the result. What the model wrote to call the tool is in the category *Tool calls*.
+- With `traces` read, you see the same figures [at the tool's step in the agent trace](./agent-traces-and-coding-sessions.md#context-cost-of-a-tool-step).
 
 ## Screening hits
 
