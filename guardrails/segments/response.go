@@ -280,12 +280,12 @@ func Goal(format string, body []byte) guardrails.SegmentContext {
 	}
 	var system []string
 	user := ""
-	for _, u := range units {
-		switch {
-		case u.Role == guardrails.RoleSystem && u.Text != "":
-			system = append(system, u.Text)
-		case u.Role == guardrails.RoleUser && u.Kind == guardrails.KindText && strings.TrimSpace(u.Text) != "":
-			user = u.Text
+	for i := range units {
+		switch sys, usr := units[i].goalText(); {
+		case sys:
+			system = append(system, units[i].Text)
+		case usr:
+			user = units[i].Text
 		}
 	}
 	return guardrails.SegmentContext{UserGoal: guardrails.ClipContext(user), System: guardrails.ClipContext(strings.Join(system, "\n\n"))}

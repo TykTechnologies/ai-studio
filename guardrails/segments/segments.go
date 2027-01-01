@@ -130,7 +130,8 @@ type Unit struct {
 	ServerToolType string
 	// Developer marks an OpenAI developer message (chat or Responses). Its
 	// Role is user, as for every role this package does not recognise;
-	// trusted prompt templates place it with system messages.
+	// trusted prompt templates place it with system messages, and a tool
+	// call's context counts it as the system prompt (goalText).
 	Developer bool
 
 	pieces   []piece
@@ -786,13 +787,26 @@ func (x *extraction) namedToolCall(args *node, path, id, name string) {
 	}
 }
 
+// goalText reports what u's text is in the context of a tool call: part of
+// the system prompt, or the user's goal. A developer message is the app's
+// instructions, never the user's goal.
+func (u *Unit) goalText() (system, user bool) {
+	if u.Kind != guardrails.KindText {
+		return false, false
+	}
+	if u.Role == guardrails.RoleSystem || u.Developer {
+		return u.Text != "", false
+	}
+	return false, u.Role == guardrails.RoleUser && strings.TrimSpace(u.Text) != ""
+}
+
 // attachGoals sets the Context of every tool call unit: the latest user text
 // before the call's message, and the system prompt, each clipped
 // (guardrails.ClipContext).
 func (x *extraction) attachGoals() {
 	var system []string
 	for _, u := range x.units {
-		if u.Role == guardrails.RoleSystem && u.Kind == guardrails.KindText && u.Text != "" {
+		if sys, _ := u.goalText(); sys {
 			system = append(system, u.Text)
 		}
 	}
@@ -801,8 +815,8 @@ func (x *extraction) attachGoals() {
 	// the user's latest instruction to the model that made it.
 	lastUser := ""
 	for _, u := range x.units {
-		switch {
-		case u.Role == guardrails.RoleUser && u.Kind == guardrails.KindText && strings.TrimSpace(u.Text) != "":
+		switch _, user := u.goalText(); {
+		case user:
 			lastUser = u.Text
 		case u.IsToolCall():
 			u.Context = &guardrails.SegmentContext{UserGoal: guardrails.ClipContext(lastUser), System: sys}
