@@ -4,6 +4,7 @@
 //	logins/<key>.secret  its tokens, only when there is no keychain
 //	logins/<key>.lock    held by the process that changes it
 //	policies/<key>/      cached policies; not secret
+//	rules/<key>/         signed tool rules, and decisions to upload; not secret
 //	setups/<agent>-*     what tyk-ai setup added to a settings file; not secret
 //
 // Directories are 0700 and files 0600. On Windows, where modes mean little,
@@ -49,6 +50,9 @@ func (d Dir) Logins() string { return filepath.Join(string(d), "logins") }
 
 // Policies is the directory of the cached policies for a Key.
 func (d Dir) Policies(key string) string { return filepath.Join(string(d), "policies", key) }
+
+// Rules is the directory of the tool rules for a Key.
+func (d Dir) Rules(key string) string { return filepath.Join(string(d), "rules", key) }
 
 // Setup is the file that says what was added to agent's settings file.
 func (d Dir) Setup(agent, settingsFile string) string {
