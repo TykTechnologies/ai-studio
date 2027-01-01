@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -27,16 +28,6 @@ func StartRepositoryRetention(db *gorm.DB, leader partition.Leader, days int) (s
 		if !leader.IsLeader() {
 			return nil
 		}
-		if _, err := models.PruneVCSReports(db.WithContext(ctx), time.Now()); err != nil {
-			return err
-		}
-		if time.Since(last) < repositoriesEvery {
-			return nil
-		}
-		// On Postgres, the first start of a version builds it in the background.
-		if ready, err := models.ConcurrentIndexReady(ctx, db, models.ChatRecordVCSIndex); err != nil || !ready {
-			return err
-		}
 		next := func() bool {
 			select {
 			case <-ctx.Done():
@@ -44,10 +35,31 @@ func StartRepositoryRetention(db *gorm.DB, leader partition.Leader, days int) (s
 			}
 			return ctx.Err() == nil && leader.IsLeader()
 		}
+		// Repositories are looked through also if this fails.
+		reportsErr := pruneReports(db.WithContext(ctx), next)
+		if time.Since(last) < repositoriesEvery {
+			return reportsErr
+		}
+		// On Postgres, the first start of a version builds it in the background.
+		if ready, err := models.ConcurrentIndexReady(ctx, db, models.ChatRecordVCSIndex); err != nil || !ready {
+			return errors.Join(reportsErr, err)
+		}
 		_, err := models.PruneVCSRepositories(db.WithContext(ctx), time.Now().AddDate(0, 0, -days), next)
 		if err == nil && leader.IsLeader() {
 			last = time.Now()
 		}
-		return err
+		return errors.Join(reportsErr, err)
 	})
+}
+
+// pruneReports deletes the reports of working copies that no longer count, in
+// batches, while next allows another.
+func pruneReports(db *gorm.DB, next func() bool) error {
+	now := time.Now()
+	for {
+		n, err := models.PruneVCSReports(db, now, deleteBatch)
+		if err != nil || n == 0 || !next() {
+			return err
+		}
+	}
 }

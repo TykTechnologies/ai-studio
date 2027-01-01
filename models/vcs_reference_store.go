@@ -120,9 +120,14 @@ func HasVCSReports(db *gorm.DB, now time.Time) (bool, error) {
 	return len(found) > 0, err
 }
 
-// PruneVCSReports deletes the reports that do not count any more at now.
-func PruneVCSReports(db *gorm.DB, now time.Time) (deleted int64, err error) {
-	res := db.Where("expires_at <= ?", now.UTC()).Delete(&VCSReport{})
+// PruneVCSReports deletes up to limit reports that do not count any more at now.
+func PruneVCSReports(db *gorm.DB, now time.Time, limit int) (deleted int64, err error) {
+	var ids []uint
+	if err := db.Model(&VCSReport{}).Where("expires_at <= ?", now.UTC()).Order("expires_at").Limit(limit).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	// Again: a call or a new report can have renewed one meanwhile.
+	res := db.Where("id IN ? AND expires_at <= ?", ids, now.UTC()).Delete(&VCSReport{})
 	return res.RowsAffected, res.Error
 }
 

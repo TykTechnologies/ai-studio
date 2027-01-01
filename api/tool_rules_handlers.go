@@ -117,7 +117,7 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		return
 	}
 	if wait, ok := a.uploads.take(token.UserID, uploadRequests, 1); !ok {
-		refuseUpload(c, wait)
+		refuseUpload(c, wait, "decisions")
 		return
 	}
 	var in ToolDecisionsInput
@@ -146,7 +146,7 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		if err := toolrules.ReportLimited(db, from, now); err != nil {
 			slog.Warn("tool rules: an upload over the limit could not be reported", "user_id", from.UserID, "error", err)
 		}
-		refuseUpload(c, wait)
+		refuseUpload(c, wait, "decisions")
 		return
 	}
 	out, err := toolrules.Save(db, from, in.Decisions, now)
@@ -166,14 +166,14 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// refuseUpload answers an upload that is over a limit of its user.
-func refuseUpload(c *gin.Context, wait time.Duration) {
+// refuseUpload answers an upload of what that is over a limit of its user.
+func refuseUpload(c *gin.Context, wait time.Duration, what string) {
 	c.Header("Retry-After", strconv.Itoa(int(wait/time.Second)))
 	c.JSON(http.StatusTooManyRequests, ErrorResponse{
 		Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
-		}{{Title: "Too Many Requests", Detail: "Too many decisions. None of this upload was stored. Send it again later."}},
+		}{{Title: "Too Many Requests", Detail: "Too many " + what + ". None of this upload was stored. Send it again later."}},
 	})
 }
 

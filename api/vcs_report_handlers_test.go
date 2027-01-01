@@ -60,6 +60,11 @@ func TestVCSReport(t *testing.T) {
 	for _, token := range []string{"", "nope", f.signIn(t, models.AgentTypeClaudeCode, nil, time.Hour), f.signIn(t, models.AgentTypeCodex, nil, -time.Minute)} {
 		assert.Equal(t, http.StatusUnauthorized, f.report(token, `{"session_id":"s","repository":"https://a.example.com/b"}`).Code)
 	}
+	// Without an App, no call can be of the session.
+	none := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	require.NoError(t, f.db.Model(&models.AccessToken{}).Where("id = (SELECT MAX(id) FROM access_tokens)").Update("app_id", nil).Error)
+	assert.Equal(t, http.StatusNoContent, f.report(none, `{"session_id":"s","type":"git","repository":"https://a.example.com/b"}`).Code)
+	assert.Empty(t, reports())
 	require.NoError(t, f.db.Migrator().DropTable(&models.VCSReport{}))
 	assert.Equal(t, http.StatusServiceUnavailable, f.report(token, `{"session_id":"s","repository":"https://a.example.com/b"}`).Code)
 	assert.NotContains(t, logged.String(), "s3cret")
@@ -81,6 +86,7 @@ func TestVCSReport_TooOften(t *testing.T) {
 	w := f.report(token, body)
 	assert.Equal(t, http.StatusTooManyRequests, w.Code)
 	assert.Equal(t, "1", w.Header().Get("Retry-After"))
+	assert.Contains(t, w.Body.String(), "Too many reports.")
 	assert.Equal(t, http.StatusOK, f.upload(token, `{"decisions":[]}`).Code, "decisions have a limit of their own")
 
 	// What could not be stored does not count.
