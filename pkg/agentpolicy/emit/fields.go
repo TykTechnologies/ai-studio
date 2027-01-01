@@ -77,6 +77,7 @@ var restrictions = map[Field]restriction{
 	// Locked, it forbids any other credential.
 	"credential.mode":                    forbids,
 	"gateway.base_urls.anthropic":        unrestricted,
+	"gateway.base_urls.google_ai":        unrestricted,
 	"gateway.base_urls.openai":           unrestricted,
 	"gateway.base_urls.openai_responses": unrestricted,
 	"gateway.internal_networks":          unrestricted,

@@ -34,7 +34,7 @@ const SchemaVersion = 1
 // published. Raise it with every new setting, and add that to RequiredFormat.
 // From 2 on a build also knows staged rollouts (services.PolicyPackService),
 // which no document says.
-const Format = 2
+const Format = 3
 
 // MaxSize is the largest policy document accepted, in bytes.
 const MaxSize = 256 << 10
@@ -105,6 +105,9 @@ type Gateway struct {
 	BaseURLs         map[string]string `json:"base_urls"`
 	InternalNetworks []string          `json:"internal_networks,omitempty"`
 }
+
+// GoogleAI is the key in Gateway.BaseURLs for the format of the Gemini API.
+const GoogleAI = "google_ai"
 
 // CredentialMode is how the agent signs in to the gateway.
 type CredentialMode string
@@ -375,6 +378,9 @@ func (p *Policy) RequiredFormat() (format int, settings []string) {
 	}
 	if p.MCP != nil && p.MCP.Mode != "" {
 		format, settings = 1, append(settings, "mcp.mode")
+	}
+	if p.Gateway != nil && p.Gateway.BaseURLs[GoogleAI] != "" {
+		format, settings = 3, append(settings, "gateway.base_urls."+GoogleAI)
 	}
 	return format, settings
 }

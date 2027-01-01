@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +194,45 @@ func TestPolicyMDMPack_OtherPlatform(t *testing.T) {
 		}
 		require.Len(t, b.got, 1)
 		assert.Equal(t, windows, slices.ContainsFunc(b.got[0].Warnings, func(w emit.Warning) bool { return w.Code == emit.WarnMayFail }), platform)
+	}
+}
+
+// On Windows, Gemini CLI does not use the settings files. The admin confirms that a
+// lock in them does not hold, whatever it is about, and only the pack for Windows
+// says so.
+func TestPolicyMDMPack_GeminiOnWindows(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("locks need the Enterprise Edition")
+	}
+	for section, field := range map[string]emit.Field{
+		`"telemetry": {"enforcement": "lock", "enabled": true, "log_prompts": true, "endpoint": "https://otel.example.com"}`: "telemetry.endpoint",
+		`"mcp": {"enforcement": "lock", "required": [{"name": "jira", "url": "https://jira.example.com/mcp"}]}`:              "mcp.required",
+		`"permissions": {"enforcement": "lock", "allow": ["shell:git status"]}`:                                              "permissions.allow",
+	} {
+		s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+		_, err := s.Create("eng", "Engineering", "")
+		require.NoError(t, err)
+		_, err = s.Publish("eng", []byte(`{"schema_version": 1, `+section+`}`), 1)
+		require.NoError(t, err)
+		for _, platform := range mdmpack.Platforms {
+			b := &packBuilder{}
+			build := func(confirmed ...string) error {
+				_, err := s.MDMPack(b, "eng", PolicyMDMPackInput{
+					Version: "1", AgentType: models.AgentTypeGeminiCLI, Delivery: emit.Machine, Platform: platform,
+					StudioURL: exampleStudio, SignInURL: exampleSignIn, Confirmed: confirmed,
+				})
+				return err
+			}
+			windows := platform == mdmpack.Windows
+			if windows {
+				assert.Equal(t, []string{models.AgentTypeGeminiCLI}, needed(t, build()))
+				require.NoError(t, build(models.AgentTypeGeminiCLI))
+			} else {
+				require.NoError(t, build(), "%s: %s", platform, section)
+			}
+			require.Len(t, b.got, 1)
+			assert.Equal(t, windows, slices.ContainsFunc(b.got[0].NotEnforced, func(w emit.Warning) bool { return w.Field == field && w.Platform == "windows" }), "%s: %s", platform, section)
+			assert.Equal(t, windows, slices.ContainsFunc(b.got[0].Warnings, func(w emit.Warning) bool { return strings.Contains(w.Message, "Windows, Gemini CLI does not use") }), platform)
+		}
 	}
 }

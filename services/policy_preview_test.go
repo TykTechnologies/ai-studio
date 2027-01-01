@@ -45,7 +45,7 @@ func TestPolicyPreview(t *testing.T) {
 	// A new pack: everything is a change, and nothing is assigned.
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: []byte(draft), ProjectID: &project.ID}))
 	require.NoError(t, err)
-	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeGrokBuild, models.AgentTypeOpenCode}, agentTypes(p))
+	require.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeCopilot, models.AgentTypeGeminiCLI, models.AgentTypeGrokBuild, models.AgentTypeOpenCode}, agentTypes(p))
 	assert.Empty(t, p.CurrentVersion)
 	delivery, note := map[string]emit.Delivery{models.AgentTypeClaudeCode: emit.Served, models.AgentTypeCodex: emit.Served, models.AgentTypeOpenCode: emit.Machine}, ""
 	if !config.IsEnterprise() {
@@ -53,11 +53,29 @@ func TestPolicyPreview(t *testing.T) {
 	}
 	assert.Equal(t, note, p.Note)
 	assert.Len(t, p.Checksum, 64)
-	grok := p.Agents[2]
+	if config.IsEnterprise() {
+		// Studio does not serve Copilot its settings, and on a machine it has
+		// no gateway, refuses in CI what no rule allows, and runs no extensions of
+		// the user's own.
+		a := p.Agents[2]
+		assert.Equal(t, emit.Machine, a.Delivery)
+		require.Len(t, a.Files, 1)
+		assert.Equal(t, "managed-settings.json", a.Files[0].Name)
+		assert.Contains(t, a.Files[0].Unchecked, "GitHub publishes no schema")
+		assert.Len(t, a.MayFail, 3)
+		assert.True(t, a.NeedsConfirmation)
+		// Nor Gemini CLI, whose gateway is in no file.
+		a = p.Agents[3]
+		assert.Equal(t, emit.Machine, a.Delivery)
+		require.Len(t, a.Files, 1)
+		assert.Equal(t, "policies/tyk.toml", a.Files[0].Name)
+		assert.False(t, a.NeedsConfirmation)
+	}
+	grok := p.Agents[4]
 	assert.Empty(t, grok.Files, "it only gets tool rules")
 	assert.NotEmpty(t, grok.Warnings)
 	assert.Empty(t, grok.Refused)
-	for _, a := range slices.Delete(slices.Clone(p.Agents), 2, 3) {
+	for _, a := range slices.Delete(slices.Clone(p.Agents), 2, 5) {
 		assert.Equal(t, delivery[a.AgentType], a.Delivery, a.AgentType)
 		assert.NotEmpty(t, a.Files, a.AgentType)
 		assert.NotEmpty(t, a.Changes, a.AgentType)
@@ -73,7 +91,7 @@ func TestPolicyPreview(t *testing.T) {
 	// Another order is no change for Claude Code.
 	_, err = s.Publish("eng", []byte(draft), 1)
 	require.NoError(t, err)
-	_, err = s.Assign("", &project.ID, "eng")
+	_, err = s.Assign("", &project.ID, "eng", models.AgentTypeCopilot)
 	require.NoError(t, err)
 	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{
 		Policy:     []byte(`{"schema_version":1,"permissions":{"deny":["shell:curl *","shell:rm *","shell:wget *"]},"headers":{"project":true},"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"}}}`),
@@ -107,7 +125,7 @@ func TestPolicyPreview(t *testing.T) {
 	require.NoError(t, err)
 	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{}))
 	require.NoError(t, err)
-	require.Len(t, p.Agents, 5)
+	require.Len(t, p.Agents, 7)
 	assert.Equal(t, strings.TrimSpace(note+" "+WholeProjectNote), p.Note, "it is assigned to a project too")
 	for _, a := range p.Agents {
 		if a.AgentType == models.AgentTypeGeneric {
@@ -187,7 +205,7 @@ func TestPolicyConfirmation(t *testing.T) {
 		t.Skip("only the Enterprise Edition has locks and serves settings")
 	}
 	id := uint(4)
-	claude, codex, grok, opencode, generic := models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeGrokBuild, models.AgentTypeOpenCode, models.AgentTypeGeneric
+	claude, codex, copilot, geminiCLI, grok, opencode, generic := models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeCopilot, models.AgentTypeGeminiCLI, models.AgentTypeGrokBuild, models.AgentTypeOpenCode, models.AgentTypeGeneric
 	const sandbox, allowed = policySandbox, `{"schema_version":1,"models":{"allow":["claude-opus-5-6"],"enforcement":"lock"}}`
 	for name, c := range map[string]struct {
 		policy      string
@@ -201,17 +219,19 @@ func TestPolicyConfirmation(t *testing.T) {
 		"the user can loosen it":   {sandbox, []models.AgentPolicyAssignment{{AgentType: claude}}, nil, []string{claude}},
 		"confirmed":                {sandbox, []models.AgentPolicyAssignment{{AgentType: codex}}, []string{codex}, nil},
 		"another one is confirmed": {sandbox, []models.AgentPolicyAssignment{{AgentType: codex}}, []string{claude}, []string{codex}},
-		"a whole project":          {allowed, []models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, grok, opencode}},
+		"a whole project":          {allowed, []models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, copilot, geminiCLI, grok, opencode}},
 		"OpenCode":                 {sandbox, []models.AgentPolicyAssignment{{AgentType: opencode}}, nil, []string{opencode}},
 		"no settings at all":       {sandbox, []models.AgentPolicyAssignment{{AgentType: generic}}, nil, []string{generic}},
 		"a default": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"mcp":{"allow":[{"name":"a"}]}}`,
-			[]models.AgentPolicyAssignment{{ProjectID: &id}, {AgentType: generic}}, nil, nil},
+			[]models.AgentPolicyAssignment{{ProjectID: &id}, {AgentType: generic}}, nil, []string{copilot, geminiCLI}},
+		"tool rules": {`{"schema_version":1,"tool_rules":{"enforcement":"lock","rules":[{"id":"r","rule":"shell:rm *","outcome":"deny"}]}}`,
+			[]models.AgentPolicyAssignment{{AgentType: copilot}}, nil, []string{copilot}},
 		"off forbids nothing": {`{"schema_version":1,"sandbox":{"mode":"off","enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["shell:curl *"],"enforcement":"lock"}}`,
-			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{grok}},
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{copilot, geminiCLI, grok}},
 		"may not work": {`{"schema_version":1,"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
-			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, grok, opencode}},
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, copilot, geminiCLI, grok, opencode}},
 		"may not work, without a lock": {`{"schema_version":1,"permissions":{"deny":["read:.env"]}}`,
 			[]models.AgentPolicyAssignment{{AgentType: claude}, {AgentType: codex}}, nil, []string{codex}},
 	} {
@@ -272,67 +292,96 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			"claude_code": {mode: {notLockable, requires}},
 			"codex":       {mode: {notLockable, requires, partial, mayFail}},
 			"opencode":    {mode: {notEnforced}},
+			"copilot":     {mode: {requires}},
+			"gemini_cli":  {mode: {notEnforced}},
 		},
 		`"sandbox":{"enforcement":"lock","mode":"read_only"` + network + `}`: {
 			"claude_code": {mode: {notLockable, requires, notEnforced}},
 			"codex":       {mode: {notLockable, requires, mayFail}, hosts: {emit.WarnNotWritten}, noHosts: {emit.WarnNotWritten}},
 			"opencode":    {mode: {notEnforced}, hosts: {notEnforced}, noHosts: {notEnforced}},
+			"copilot":     {mode: {requires, notEnforced}, hosts: {notEnforced}, noHosts: {partial, notEnforced}},
+			"gemini_cli":  {mode: {notEnforced}, hosts: {notEnforced}, noHosts: {notEnforced}},
 		},
 		`"sandbox":{"enforcement":"lock","mode":"off"` + network + `}`: {
 			"claude_code": {hosts: {notEnforced}, noHosts: {notEnforced}},
 			"codex":       {hosts: {notEnforced}, noHosts: {notEnforced}},
 			"opencode":    {hosts: {notEnforced}, noHosts: {notEnforced}},
+			"copilot":     {hosts: {notEnforced}, noHosts: {notEnforced}},
+			"gemini_cli":  {hosts: {notEnforced}, noHosts: {notEnforced}},
 		},
 		`"sandbox":{"enforcement":"lock","mode":"workspace_write","network":{"deny":["b.example.com"]}}`: {
 			"claude_code": {mode: {notLockable, requires}, noHosts: {notLockable}},
 			"codex":       {mode: {notLockable, requires, mayFail}},
 			"opencode":    {mode: {notEnforced}, noHosts: {notEnforced}},
+			"copilot":     {mode: {requires}, noHosts: {partial, notEnforced}},
+			"gemini_cli":  {mode: {notEnforced}, noHosts: {notEnforced}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`: {
 			"claude_code": {"mcp.allow": {notEnforced}},
 			"codex":       {"mcp.allow": {notEnforced}},
 			"opencode":    {"mcp.allow": {notEnforced}},
+			"copilot":     {"mcp.allow": {notEnforced, notEnforced}},
+			"gemini_cli":  {"mcp.allow": {notEnforced, mayFail, requires}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://b.example.com/*"}]}`: {
 			"claude_code": {"mcp.allow": {notEnforced}},
 			"codex":       {"mcp.allow": {notEnforced, partial}},
 			"opencode":    {"mcp.allow": {notEnforced, partial}},
+			"copilot":     {"mcp.allow": {notEnforced, notEnforced}},
+			"gemini_cli":  {"mcp.allow": {notEnforced, partial, mayFail, requires}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://b.example.com/*"},{"command":["c"]}]}`: {
 			"claude_code": {"mcp.allow": {partial}},
 			"codex":       {"mcp.allow": {notEnforced, partial, partial}},
 			"opencode":    {"mcp.allow": {notEnforced, partial, partial}},
+			"copilot":     {"mcp.allow": {partial, notEnforced}},
+			"gemini_cli":  {"mcp.allow": {notEnforced, partial, partial, mayFail, requires}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"url":"https://b.example.com/x"}]}`: {
 			"claude_code": {},
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
 			"opencode":    {"mcp.allow": {partial}, "mcp.deny": {emit.WarnNotWritten}},
+			"copilot":     {"mcp.allow": {notEnforced}},
+			"gemini_cli":  {"mcp.allow": {partial}, "mcp.deny": {emit.WarnNotWritten}},
 		},
 		// With an allowlist, another name only gets the user what the list allows.
 		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"name":"a"}]}`: {
 			"claude_code": {},
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
 			"opencode":    {"mcp.allow": {partial}},
+			"copilot":     {"mcp.allow": {notEnforced}},
+			"gemini_cli":  {"mcp.allow": {partial}, "mcp.deny": {requires}},
 		},
 		`"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`: {
 			"claude_code": {"mcp.deny": {notEnforced}},
 			"codex":       {"mcp.deny": {notEnforced}},
 			"opencode":    {"mcp.deny": {notEnforced}},
+			"copilot":     {"mcp.deny": {notEnforced}},
+			"gemini_cli":  {"mcp.deny": {notEnforced, requires}},
 		},
 		`"mcp":{"enforcement":"lock","deny":[{"url":"https://b.example.com/*"}]}`: {
 			"claude_code": {},
 			"codex":       {"mcp.deny": {notEnforced}},
 			"opencode":    {"mcp.deny": {notEnforced}},
+			"copilot":     {},
+			"gemini_cli":  {"mcp.deny": {notEnforced}},
 		},
 		`"models":{"enforcement":"lock","allow":["claude-opus-5-6","best"],"deny":["claude-opus-5"]}`: {
 			"claude_code": {"models.allow": {partial}, "models.deny": {partial}},
 			"codex":       {"models.allow": {notEnforced}, "models.deny": {notEnforced}},
 			"opencode":    {"models.allow": {notEnforced}, "models.deny": {notEnforced}},
+			"copilot":     {"models.allow": {notEnforced}, "models.deny": {notEnforced}},
+			"gemini_cli":  {"models.allow": {notEnforced}, "models.deny": {notEnforced}},
 		},
 		`"permissions":{"enforcement":"lock","ask":["shell:git push *"],"deny":["read:.env","mcp:jira/delete_*"]}`: {
 			"claude_code": {},
 			"codex":       {"permissions.deny": {notEnforced, partial, mayFail}},
 			"opencode":    {"permissions.ask": {requires}, "permissions.deny": {notEnforced, partial, requires}},
+			"copilot":     {"permissions.ask": {mayFail}, "permissions.deny": {notEnforced, requires, requires, mayFail}},
+		},
+		// Gemini CLI has no rule for some tools of a server (TestLockedEntries).
+		`"permissions":{"enforcement":"lock","ask":["shell:git push *"],"deny":["read:.env","mcp:jira/delete"]}`: {
+			"gemini_cli": {"permissions.ask": {requires, mayFail}, "permissions.deny": {notEnforced, partial, notEnforced}},
 		},
 	} {
 		for agentType, want := range want {
@@ -345,6 +394,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			require.Empty(t, r.Refused, "%s: %s", agentType, sections)
 			got, counted := warnings{}, false
 			for _, w := range r.Warnings {
+				counted = counted || w.Code == mayFail
 				if emit.Restricts(w.Field, policy) {
 					got[w.Field] = append(got[w.Field], w.Code)
 					counted = counted || codes[w.Code]
@@ -412,7 +462,7 @@ func TestPolicyConfirmation_Lifecycle(t *testing.T) {
 		assert.Equal(t, before, state(), name)
 		require.NoError(t, run(types...), name)
 	}
-	all := []string{models.AgentTypeClaudeCode, codex, models.AgentTypeGrokBuild, models.AgentTypeOpenCode}
+	all := []string{models.AgentTypeClaudeCode, codex, models.AgentTypeCopilot, models.AgentTypeGeminiCLI, models.AgentTypeGrokBuild, models.AgentTypeOpenCode}
 	_, err := s.Publish("eng", []byte(policySandbox), 1)
 	require.NoError(t, err, "assigned nowhere")
 	step("assign", all, func(c ...string) error { _, err := s.Assign("", &project.ID, "eng", c...); return err })
@@ -481,7 +531,6 @@ func TestPolicyConfirmation_OpenCodeGateway(t *testing.T) {
 		for _, w := range ws {
 			if w.Code == emit.WarnExposes {
 				out = append(out, w.Field)
-				assert.Contains(t, w.Message, "not locked")
 				assert.Contains(t, w.Message, "another address")
 			}
 		}
@@ -504,7 +553,18 @@ func TestPolicyConfirmation_OpenCodeGateway(t *testing.T) {
 				Policy: policy, AgentType: agentType, Delivery: policyDelivery(agentType),
 				AgentSlug: models.AgentTypeSlug(agentType), StudioURL: exampleStudio, SignInURL: exampleSignIn(agentType),
 			})
-			if agentType != models.AgentTypeOpenCode {
+			switch agentType {
+			case models.AgentTypeOpenCode:
+			case models.AgentTypeCopilot, models.AgentTypeGeminiCLI, models.AgentTypeGrokBuild:
+				// The policy's gateway is not in the settings at all.
+				var want []emit.Field
+				if tc.gateway == "lock" {
+					want = []emit.Field{gateway}
+				}
+				assert.Equal(t, want, exposed(r.Warnings), "%s, %+v", agentType, tc)
+				assert.Equal(t, want, exposed(r.NotEnforced), "%s, %+v", agentType, tc)
+				continue
+			default:
 				assert.Empty(t, exposed(r.Warnings), agentType)
 				continue
 			}
@@ -534,15 +594,15 @@ func TestPolicyPreview_WholeProject(t *testing.T) {
 	assert.True(t, p.Agents[0].NeedsConfirmation, "to assign it to this type")
 	assert.Empty(t, p.Note)
 
-	_, err = s.Assign("", &project.ID, "eng")
+	_, err = s.Assign("", &project.ID, "eng", models.AgentTypeCopilot)
 	require.NoError(t, err)
 	p, err = s.Preview("eng", previewInput(generic))
 	require.NoError(t, err)
 	assert.True(t, p.Agents[0].Assigned)
 	assert.False(t, p.Agents[0].NeedsConfirmation)
 	assert.Equal(t, emit.ErrNoEmitter.Error(), p.Agents[0].Refused)
-	assert.Contains(t, p.Note, "only these get settings from it: claude_code, codex, grok_build, opencode. ")
-	assert.Contains(t, p.Note, "AI Studio does not send opencode its settings")
+	assert.Contains(t, p.Note, "only these get settings from it: claude_code, codex, copilot, gemini_cli, grok_build, opencode. ")
+	assert.Contains(t, p.Note, "AI Studio does not send copilot, gemini_cli, grok_build and opencode their settings")
 
 	// A refused draft takes away the settings of the current version.
 	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{AgentTypes: []string{models.AgentTypeCodex},
@@ -569,7 +629,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
 	_, err := s.Create("eng", "Engineering", "")
 	require.NoError(t, err)
-	all := []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode}
+	all := []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeCopilot, models.AgentTypeOpenCode}
 	doc := func(mode string) []byte {
 		return []byte(`{"schema_version":1,"credential":{"mode":"` + mode + `"},"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"}}}`)
 	}
@@ -577,9 +637,9 @@ func TestPolicyPreview_Community(t *testing.T) {
 	for _, mode := range []string{"gateway_login", "helper", "oauth"} {
 		p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc(mode)}))
 		require.NoError(t, err)
-		require.Equal(t, slices.Insert(slices.Clone(all), 2, models.AgentTypeGrokBuild), agentTypes(p))
-		assert.False(t, p.Agents[2].NeedsConfirmation, "it gets no credential from a policy")
-		for _, a := range slices.Delete(slices.Clone(p.Agents), 2, 3) {
+		require.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeCopilot, models.AgentTypeGeminiCLI, models.AgentTypeGrokBuild, models.AgentTypeOpenCode}, agentTypes(p))
+		assert.False(t, p.Agents[4].NeedsConfirmation, "it gets no credential from a policy")
+		for _, a := range slices.Delete(slices.Clone(p.Agents), 4, 5) {
 			assert.Contains(t, a.Refused, "needs the Enterprise Edition", "%s: %s", mode, a.AgentType)
 			assert.True(t, a.NeedsConfirmation, a.AgentType)
 			assert.Empty(t, a.Files, a.AgentType)
@@ -587,8 +647,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	}
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc("static")}))
 	require.NoError(t, err)
-	p.Agents = slices.Delete(p.Agents, 2, 3) // Grok Build has no files
-	for i, file := range []string{"settings.json", "config.toml", "opencode.json"} {
+	for i, file := range map[int]string{0: "settings.json", 1: "config.toml", 2: "providers.json", 5: "opencode.json"} {
 		assert.Empty(t, p.Agents[i].Refused)
 		require.Len(t, p.Agents[i].Files, 1)
 		assert.Equal(t, file, p.Agents[i].Files[0].Name)
@@ -611,21 +670,25 @@ func TestPolicyPreview_Community(t *testing.T) {
 	assert.Equal(t, all, needed(t, err))
 }
 
-// One policy goes to both agents, but each only gets a default model that its
-// wire format is for.
+// One policy goes to all agents, but each only gets a default model that its
+// wire format is for. Copilot has more than one.
 func TestDefaultModelForEachAgent(t *testing.T) {
 	for _, tc := range []struct {
 		model string
 		want  map[string][]emit.WarningCode // an agent type without an entry gets no default
 	}{
-		{"claude-haiku-5-5", map[string][]emit.WarningCode{models.AgentTypeClaudeCode: nil}},
-		{"gpt-5.6-luna", map[string][]emit.WarningCode{models.AgentTypeCodex: nil}},
-		{"company-default", map[string][]emit.WarningCode{models.AgentTypeClaudeCode: {emit.WarnRequires}, models.AgentTypeCodex: {emit.WarnRequires}}},
+		{"claude-haiku-5-5", map[string][]emit.WarningCode{models.AgentTypeClaudeCode: nil, models.AgentTypeCopilot: {emit.WarnRequires}}},
+		{"gpt-5.6-luna", map[string][]emit.WarningCode{models.AgentTypeCodex: nil, models.AgentTypeCopilot: {emit.WarnRequires}}},
+		{"company-default", map[string][]emit.WarningCode{models.AgentTypeClaudeCode: {emit.WarnRequires}, models.AgentTypeCodex: {emit.WarnRequires}, models.AgentTypeCopilot: {emit.WarnRequires}, models.AgentTypeGeminiCLI: {emit.WarnRequires}}},
+		{"gemini-2.5-pro", map[string][]emit.WarningCode{models.AgentTypeClaudeCode: {emit.WarnRequires}, models.AgentTypeCodex: {emit.WarnRequires}, models.AgentTypeCopilot: {emit.WarnRequires}, models.AgentTypeGeminiCLI: nil}},
 	} {
 		policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"models":{"default":"` + tc.model + `"}}`))
 		require.NoError(t, err)
 		for _, agentType := range policyEmitters.AgentTypes() {
 			for _, delivery := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
+				if delivery == emit.Served && (agentType == models.AgentTypeCopilot || agentType == models.AgentTypeGeminiCLI) {
+					continue // they have none
+				}
 				name := tc.model + " " + agentType + " " + string(delivery)
 				r, res := reportPolicy(emit.Input{
 					Policy: policy, AgentType: agentType, Delivery: delivery,
@@ -635,7 +698,7 @@ func TestDefaultModelForEachAgent(t *testing.T) {
 				written := slices.ContainsFunc(res.Files, func(f emit.File) bool { return strings.Contains(f.Content, tc.model) })
 				var codes []emit.WarningCode
 				for _, w := range r.Warnings {
-					if w.Field == "models.default" {
+					if w.Field == "models.default" && w.Platform == "" {
 						codes = append(codes, w.Code)
 					}
 				}
@@ -648,7 +711,9 @@ func TestDefaultModelForEachAgent(t *testing.T) {
 				}
 				assert.Equal(t, usable, written, name)
 				assert.Equal(t, want, codes, name)
-				assert.False(t, r.NeedsConfirmation, name)
+				// Any file that an administrator installs for Copilot has an
+				// effect on VS Code.
+				assert.Equal(t, agentType == models.AgentTypeCopilot && delivery == emit.Machine, r.NeedsConfirmation, name)
 			}
 		}
 	}
@@ -685,4 +750,25 @@ func TestPolicyPreview_FirstToolRules(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, note(more), "the machines have the hook")
 	assert.Empty(t, note(without))
+}
+
+// An agent that does not keep to a locked gateway refuses the policy, or the
+// administrator confirms it, also if no address is in a format that it uses.
+func TestPolicyConfirmation_LockedGateway(t *testing.T) {
+	for _, format := range []string{"anthropic", "openai", "openai_responses", "google_ai"} {
+		policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"` + format + `":"https://gw.example.com/v1"}}}`))
+		require.NoError(t, err)
+		for _, agentType := range policyEmitters.AgentTypes() {
+			r, res := reportPolicy(emit.Input{Policy: policy, AgentType: agentType, Delivery: emit.Machine,
+				AgentSlug: models.AgentTypeSlug(agentType), StudioURL: exampleStudio, SignInURL: exampleSignIn(agentType)})
+			locked := false
+			if res != nil {
+				for _, f := range res.Files {
+					locked = locked || strings.Contains(string(f.Content), "https://gw.example.com/v1")
+				}
+			}
+			t.Logf("%s, %s: refused %t, locked %t, asks %t", format, agentType, r.Refused != "", locked, r.NeedsConfirmation)
+			assert.True(t, r.Refused != "" || locked || r.NeedsConfirmation, "%s, %s: %v", format, agentType, r.Warnings)
+		}
+	}
 }

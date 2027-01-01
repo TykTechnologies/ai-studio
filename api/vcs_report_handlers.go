@@ -57,7 +57,7 @@ func (a *API) handleVCSReport(c *gin.Context) {
 		return
 	}
 	if wait, ok := a.uploads.take(token.UserID, uploadReports, 1); !ok {
-		refuseUpload(c, wait)
+		refuseUpload(c, wait, "reports")
 		return
 	}
 	refuse := func(status int, why string) {

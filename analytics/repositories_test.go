@@ -445,6 +445,64 @@ func TestRepositories_FromReports_Postgres(t *testing.T) {
 		assert.Equal(t, 1, queries)
 		require.NoError(t, db.Callback().Query().Remove("count_reports"))
 
+		// look asks at that time, and is held once its query has the answer.
+		held := make(chan chan struct{})
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("slow_reports", func(tx *gorm.DB) {
+			if tx.Statement.Table == "vcs_reports" {
+				release := make(chan struct{})
+				held <- release
+				<-release
+			}
+		}))
+		look := func(r *repositories, at time.Time) (finish func() bool) {
+			t.Helper()
+			done := make(chan bool, 1)
+			go func() {
+				has, err := r.hasReports(at)
+				assert.NoError(t, err)
+				done <- has
+			}()
+			select {
+			case release := <-held:
+				return func() bool { close(release); return <-done }
+			case <-done:
+				require.Fail(t, "the database was not asked")
+				return nil
+			}
+		}
+		last := func(r *repositories, at time.Time) bool {
+			t.Helper()
+			has, err := r.hasReports(at)
+			require.NoError(t, err)
+			return has
+		}
+		start := time.Now()
+
+		// Nobody waits for the one who looks: that one can take long.
+		first := newRepositories(db)
+		finish := look(first, start)
+		assert.True(t, last(first, start), "until the first answer there can be some")
+		assert.False(t, finish())
+		assert.False(t, last(first, start))
+
+		// A "none" that comes after a newer answer does not replace it.
+		late := newRepositories(db)
+		finish = look(late, start)
+		require.NoError(t, db.Create(&models.VCSReport{AppID: 1, UserID: user, SessionID: "s", Type: "hg", Repository: shopURL,
+			ReceivedAt: start, ExpiresAt: start.Add(models.VCSReportLife)}).Error)
+		assert.True(t, look(late, start.Add(6*time.Second))())
+		assert.False(t, finish(), "it looked before the report")
+		assert.True(t, last(late, start.Add(7*time.Second)))
+
+		// A late "some" counts, also while the next one is looking.
+		finish = look(first, start.Add(6*time.Second))
+		next := look(first, start.Add(12*time.Second))
+		assert.False(t, last(first, start.Add(12*time.Second)))
+		assert.True(t, finish())
+		assert.True(t, last(first, start.Add(13*time.Second)))
+		assert.True(t, next())
+		require.NoError(t, db.Callback().Query().Remove("slow_reports"))
+
 		// Reports that cannot be read cost only the reference.
 		require.NoError(t, db.Migrator().DropTable(&models.VCSReport{}))
 		h.RecordChatRecord(context.Background(), call("s", ""))

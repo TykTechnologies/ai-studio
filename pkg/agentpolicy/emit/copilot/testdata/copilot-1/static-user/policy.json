@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "base_urls": {
+      "openai": "https://gw.example.com/v1"
+    }
+  },
+  "credential": {
+    "mode": "static"
+  },
+  "headers": {
+    "project": true,
+    "agent_type": true
+  }
+}

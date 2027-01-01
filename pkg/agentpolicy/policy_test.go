@@ -14,13 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// full sets every field, except mcp.mode.
+// full sets every field, except mcp.mode and gateway.base_urls.google_ai.
 var full = strings.TrimSuffix(released, "}") + `, "tool_rules": {"enforcement": "lock", "rules": [
   {"id": "no-force-push", "rule": "shell:git push *--force*", "outcome": "deny", "reason": "Force pushes are not allowed.", "mode": "enforce", "on_unavailable": "deny"},
   {"id": "env.files", "rule": "read:**/.env", "outcome": "ask", "mode": "log_only", "on_unavailable": "allow"}
 ]}}`
 
-// released sets every field from before tool_rules and mcp.mode.
+// released sets every field from before tool_rules, mcp.mode and
+// gateway.base_urls.google_ai.
 const released = `{
   "schema_version": 1,
   "gateway": {"enforcement": "lock", "base_urls": {"anthropic": "https://gw.example.com/anthropic", "openai": "https://gw.example.com/openai", "openai_responses": "http://gw.internal:8081/r"}, "internal_networks": ["52.10.0.0/24"]},
@@ -121,20 +122,85 @@ func TestToolRules_Defaults(t *testing.T) {
 }
 
 func TestRequiredFormat(t *testing.T) {
-	const rules, logOnly = `"tool_rules":{"rules":[]}`, `"mcp":{"allow":[],"mode":"log_only"}`
-	for doc, want := range map[string][]string{
-		released: nil,
-		`{"schema_version":1,"mcp":{"allow":[],"mode":"enforce"}}`: nil,
-		`{"schema_version":1,` + rules + `}`:                       {"tool_rules"},
-		`{"schema_version":1,` + logOnly + `}`:                     {"mcp.mode"},
-		`{"schema_version":1,` + rules + `,` + logOnly + `}`:       {"tool_rules", "mcp.mode"},
+	const rules, logOnly, google = `"tool_rules":{"rules":[]}`, `"mcp":{"allow":[],"mode":"log_only"}`, `"gateway":{"base_urls":{"google_ai":"https://a"}}`
+	type required struct {
+		format   int
+		settings []string
+	}
+	for doc, want := range map[string]required{
+		released: {},
+		`{"schema_version":1,"mcp":{"allow":[],"mode":"enforce"}}`:          {},
+		`{"schema_version":1,` + rules + `}`:                                {1, []string{"tool_rules"}},
+		`{"schema_version":1,` + logOnly + `}`:                              {1, []string{"mcp.mode"}},
+		`{"schema_version":1,` + google + `}`:                               {3, []string{"gateway.base_urls.google_ai"}},
+		`{"schema_version":1,` + rules + `,` + logOnly + `,` + google + `}`: {3, []string{"tool_rules", "mcp.mode", "gateway.base_urls.google_ai"}},
 	} {
 		p, err := Parse([]byte(doc))
 		require.NoError(t, err, doc)
 		format, settings := p.RequiredFormat()
-		assert.Equal(t, want, settings, doc)
-		assert.Equal(t, len(want) > 0, format > 0, doc)
+		assert.Equal(t, want, required{format, settings}, doc)
 		assert.LessOrEqual(t, format, Format, "this build reads it")
+	}
+}
+
+// Policies from before a new setting keep their content and checksum, which
+// is what is published, signed and compared.
+func TestReleasedChecksum(t *testing.T) {
+	for doc, want := range map[string]string{
+		released: "92cbe7322baafe1305c21a85ec9e477b3d8e7b340a20594a50805d8100702897",
+		full:     "31a50f03fcc09cadc2249564d0d875281c9637703ae5d4e5ec25ec93018e3998",
+	} {
+		_, content, checksum, err := ParseCanonical([]byte(doc))
+		require.NoError(t, err)
+		assert.Equal(t, want, checksum, "%s", content)
+	}
+}
+
+// Every wire format that the schema has gets the checks of the others, and one
+// that builds of Format 2 refuse says so in RequiredFormat.
+func TestWireFormats(t *testing.T) {
+	var schema struct {
+		Properties struct {
+			Gateway struct {
+				Properties struct {
+					BaseURLs struct{ Properties map[string]any } `json:"base_urls"`
+				}
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(SchemaV1, &schema))
+	formats := schema.Properties.Gateway.Properties.BaseURLs.Properties
+	require.Len(t, formats, 4)
+	policy := func(format, address string) string {
+		return `{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"` + format + `":"` + address + `"}}}`
+	}
+	for format := range formats {
+		p, err := Parse([]byte(policy(format, "https://gw.example.com/x")))
+		require.NoError(t, err, format)
+		assert.Equal(t, map[string]string{format: "https://gw.example.com/x"}, p.Gateway.BaseURLs)
+		assert.Equal(t, []string{"gateway"}, p.Locked())
+		needed, settings := p.RequiredFormat()
+		if strings.Contains(released, `"`+format+`"`) {
+			assert.Zero(t, needed, format)
+		} else {
+			assert.Greater(t, needed, 2, "%s: builds from before it refuse it", format)
+			assert.Equal(t, []string{"gateway.base_urls." + format}, settings)
+		}
+		for address, problem := range map[string]string{
+			"ftp://gw.example.com":                "not an http or https URL",
+			"/x":                                  "not an http or https URL",
+			"https://user:hunter2@gw.example.com": "must not contain credentials",
+			"https://gw.example.com/?key=hunter2": "query or fragment",
+			"https://gw.example.com/#hunter2":     "query or fragment",
+			"":                                    "base_urls",
+		} {
+			_, err := Parse([]byte(policy(format, address)))
+			var invalid *ValidationError
+			require.ErrorAs(t, err, &invalid, "%s %s", format, address)
+			assert.Contains(t, invalid.Error(), problem)
+			assert.Contains(t, invalid.Error(), format)
+			assert.NotContains(t, invalid.Error(), "hunter2")
+		}
 	}
 }
 

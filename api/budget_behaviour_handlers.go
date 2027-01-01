@@ -50,8 +50,9 @@ type BudgetSettings struct {
 	// a cheaper model.
 	DowngradeAvailable bool `json:"downgrade_available"`
 	// SomeEdgesWithoutBudgetDowngrade says that a connected Microgateway cannot
-	// switch models, because it predates that or is a Community Edition build:
-	// it refuses the requests. Left out when it could not be checked.
+	// switch models. One that predates that refuses the requests, if it enforces
+	// this budget. A Community Edition build enforces none: requests go on past
+	// the hard limit. Left out when it could not be checked.
 	SomeEdgesWithoutBudgetDowngrade *bool `json:"some_edges_without_budget_downgrade,omitempty"`
 	// EdgesWithoutBudgetDowngrade lists those Microgateways, only for callers
 	// who may list Microgateways (edges:read, as GET /edges).

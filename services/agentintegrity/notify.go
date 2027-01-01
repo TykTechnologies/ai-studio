@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -152,10 +153,23 @@ func (n *Notifications) Handle(ctx context.Context, e eventbridge.Event) error {
 // fact is a line of the text.
 type fact struct{ Label, Value string }
 
+var (
+	// writtenOut is a character as contextledger.VisibleName writes it out, and inBraces
+	// as a notification has it, where <U+202E> would be a tag.
+	writtenOut = regexp.MustCompile(`<(U\+[0-9A-F]{4,6})>`)
+	inBraces   = regexp.MustCompile(`\{U\+[0-9A-F]{4,6}\}`)
+)
+
 // show is a name as a notification can have it, which is plain text. Each name is
 // cleaned on its own, so that none can take a part of the text around it along.
 func show(name string) string {
-	if out := services.PlainText(agentgovernance.DisplayName(name)); out != "" || name == "" {
+	out := services.PlainText(agentgovernance.DisplayName(writtenOut.ReplaceAllString(name, "{$1}")))
+	// What is written out must not keep a link from being found.
+	bare := strings.TrimSpace(inBraces.ReplaceAllString(out, ""))
+	if plain := services.PlainText(bare); plain != bare {
+		out = plain
+	}
+	if out != "" || name == "" {
 		return out
 	}
 	return "(a name of nothing but markup)"
@@ -203,7 +217,11 @@ func (n *Notifications) text(ev agentgovernance.IntegrityAlertV2) (title, body s
 	if hides && !tooMany {
 		headline += " It has text that a reader does not see."
 	}
-	if !tooMany && slices.Contains(ev.Flags, models.FlagMaybePasted) && !slices.Contains(ev.Flags, contextledger.FlagChanged) {
+	switch {
+	case tooMany:
+	case slices.Contains(ev.Flags, contextledger.FlagChanged):
+		headline += " It changed during a session."
+	case slices.Contains(ev.Flags, models.FlagMaybePasted):
 		headline += " It changed during a session, but it may be a text that the user pasted."
 	}
 	add("Agent type", show(ev.AgentType))

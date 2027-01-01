@@ -1,6 +1,11 @@
 package emit
 
-import "github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+import (
+	"maps"
+	"slices"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+)
 
 // Marker marks the fields that an emitter writes. A field may only be marked
 // where something is written for it, or a warning says what is not.
@@ -34,6 +39,15 @@ func (m Marker) Wrote(f Field, want agentpolicy.Enforcement) (locked bool) {
 	}
 	m.out.Set(f)
 	return false
+}
+
+// GatewayNotLocked warns about a locked gateway if the user can still choose
+// another. This is so whichever addresses the policy has, also where the agent
+// uses none of them.
+func (m Marker) GatewayNotLocked(p *agentpolicy.Policy, message string) {
+	if g := p.Gateway; g != nil && m.Locks(g.Section) && len(g.BaseURLs) > 0 {
+		m.out.Warn(WarnExposes, Field("gateway.base_urls."+slices.Min(slices.Collect(maps.Keys(g.BaseURLs)))), message)
+	}
 }
 
 // NothingSet warns about a locked section that sets no field, where nothing

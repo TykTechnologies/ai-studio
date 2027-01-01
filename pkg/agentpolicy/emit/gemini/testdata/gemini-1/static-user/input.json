@@ -1,0 +1,11 @@
+{
+  "agent_type": "gemini_cli",
+  "agent_slug": "gemini-cli",
+  "studio_url": "https://studio.example.com",
+  "project": "ACME",
+  "versions": {
+    "min": "0.74.1",
+    "max": "1.0.0"
+  },
+  "delivery": "user"
+}

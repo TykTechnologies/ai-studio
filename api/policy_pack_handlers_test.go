@@ -348,7 +348,7 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 
 	var p services.PolicyPreview
 	call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft}, http.StatusOK, &p)
-	require.Len(t, p.Agents, 4)
+	require.Len(t, p.Agents, 6)
 	assert.Equal(t, models.AgentTypeClaudeCode, p.Agents[0].AgentType)
 	assert.NotEmpty(t, p.Agents[0].Files)
 	assert.NotEmpty(t, p.Agents[0].Changes)
@@ -381,10 +381,10 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	// To a whole project, the answers say which types get no settings.
 	project := &models.Project{Name: "Payments", BudgetCode: "PAY-1"}
 	require.NoError(t, f.api.service.DB.Create(project).Error)
-	body = call("PUT", "/policy-assignments", map[string]any{"project_id": project.ID, "pack_id": "eng"}, http.StatusOK, nil)
+	body = call("PUT", "/policy-assignments", map[string]any{"project_id": project.ID, "pack_id": "eng", "confirmed_agent_types": []string{"copilot"}}, http.StatusOK, nil)
 	assert.Contains(t, body, `"note":"The pack is assigned to all agent types of a project`)
 	assert.Contains(t, body, `"pack_id":"eng"`)
-	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
-	assert.Len(t, v.Agents, 4)
+	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft, "confirmed_agent_types": []string{"copilot"}}, http.StatusCreated, &v)
+	assert.Len(t, v.Agents, 6)
 	assert.Equal(t, strings.TrimSpace(note+" "+services.WholeProjectNote), v.Note)
 }

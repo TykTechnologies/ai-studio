@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -273,6 +275,77 @@ func TestPolicyNeedsCurrentReplicas_Postgres(t *testing.T) {
 		_, err = s.Publish("eng", []byte(rules), 1)
 		require.NoError(t, err)
 	})
+}
+
+// A replica of Format 2 refuses an address for the Google AI format, so a policy
+// with one does not come into force while such a replica is live. It can read
+// all others.
+func TestPolicyGoogleAINeedsCurrentReplicas(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, _ := policyFixture(t, db)
+	format := 2
+	older := &models.ClusterNode{NodeID: "older", Version: "5.8.0", LastSeen: time.Now().UTC().Add(time.Minute), PolicyFormat: &format}
+	require.NoError(t, db.Create(older).Error)
+	policyPack(t, s, "eng", `{"schema_version":1,"gateway":{"base_urls":{"openai":"https://gw.example.com/o"}}}`)
+	_, err := s.Assign(models.AgentTypeCodex, nil, "eng")
+	require.NoError(t, err)
+
+	const google = `{"schema_version":1,"gateway":{"base_urls":{"google_ai":"https://gw.example.com/g"}}}`
+	_, err = s.Publish("eng", []byte(google), 1)
+	var input *PolicyPackInputError
+	require.ErrorAs(t, err, &input)
+	assert.Contains(t, input.Msg, "gateway.base_urls.google_ai")
+	assert.Contains(t, input.Msg, `older (version "5.8.0")`)
+	pack, err := s.Get("eng")
+	require.NoError(t, err)
+	assert.Equal(t, "1", pack.CurrentVersion)
+
+	require.NoError(t, db.Delete(older).Error)
+	_, err = s.Publish("eng", []byte(google), 1)
+	require.NoError(t, err)
+}
+
+// What is published of a wire format's address is what was entered, and the
+// preview has a word about it for every agent type.
+func TestPolicyWireFormats(t *testing.T) {
+	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+	tested := 0
+	for _, field := range emit.Fields() {
+		format, ok := strings.CutPrefix(string(field), "gateway.base_urls.")
+		if !ok {
+			continue
+		}
+		tested++
+		address := "http://gw.example.com/" + format
+		id := strings.ReplaceAll(format, "_", "-")
+		doc := `{"schema_version":1,"gateway":{"base_urls":{"` + format + `":"` + address + `"}}}`
+		policyPack(t, s, id, doc)
+		v, err := s.Version(id, "1")
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"schema_version":1,"gateway":{"enforcement":"default","base_urls":{"`+format+`":"`+address+`"}}}`, v.Content)
+		again, _, err := ValidatePolicy([]byte(v.Content))
+		require.NoError(t, err)
+		assert.Equal(t, v.Content, again)
+		for _, d := range []emit.Delivery{emit.Machine, emit.User} {
+			p, err := s.Preview(id, PolicyPreviewInput{Delivery: d, StudioURL: "https://studio.example.com", SignInURL: exampleSignIn})
+			require.NoError(t, err)
+			written, cleartext := false, false
+			for _, a := range p.Agents {
+				inFiles := slices.ContainsFunc(a.Files, func(f emit.File) bool { return strings.Contains(f.Content, "gw.example.com/"+format) })
+				warned := slices.ContainsFunc(a.Warnings, func(w emit.Warning) bool { return w.Field == field })
+				assert.True(t, inFiles || warned, "%s %s %s", format, d, a.AgentType)
+				written = written || inFiles
+				cleartext = cleartext || slices.ContainsFunc(a.Warnings, func(w emit.Warning) bool {
+					return w.Field == field && strings.Contains(w.Message, "sends the gateway token and the prompts without encryption")
+				})
+			}
+			assert.Equal(t, written, cleartext, "%s %s", format, d)
+			if d == emit.User {
+				assert.True(t, written, "%s: no agent type uses it", format)
+			}
+		}
+	}
+	assert.Equal(t, 4, tested)
 }
 
 // Lists of MCP servers can be only logged, in both editions. The mode is part of

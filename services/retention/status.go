@@ -13,7 +13,7 @@ import (
 
 // overdueAfter is how long after a pass, or a new setting, the next one should
 // have reported. A task reports when it starts and ends, and works for workTime;
-// the pauses between its batches come on top. Only with tens of millions of rows
+// the pauses between its batches come on top. Only with ten million rows or more
 // in very fast batches could they make it look overdue while it deletes.
 const overdueAfter = 3 * purgeInterval
 

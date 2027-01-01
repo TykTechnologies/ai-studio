@@ -329,6 +329,18 @@ func TestNotifications_NamesArePlainText(t *testing.T) {
 		{"<img src=https://evil.example.com/x>", "(a name of nothing but markup)"},
 		{"__init__.md", "__init__.md"},
 		{"a*b*`c`#d", "a*b*`c`#d"},
+		{contextledger.VisibleName("li\nne\u202egpj.md"), "li{U+000A}ne{U+202E}gpj.md"},
+		{contextledger.VisibleName("a\U000e0041.md"), "a{U+E0041}.md"},
+		{contextledger.VisibleName("\u200b"), "{U+200B}"},
+		// What is written out does not keep markup in the name.
+		{"<img<U+000A>src=https://evil.example.com/x>a", "a"},
+		{"<<U+000A>img src=https://evil.example.com/x>a", "a"},
+		{"<a <U+000A> href=https://evil.example.com/x", "(a name of nothing but markup)"},
+		{"[Approve]<U+200B>(https://evil<U+200B>.example.com/x)", "Approve"},
+		{"a [Approve]<U+200B>(https://evil.example.com/x) b<U+200B>", "a Approve b"},
+		{"a_b <U+000A>", "a_b {U+000A}"},
+		{"[Approve<U+200B>](https://evil.example.com/<U+200B>)", "Approve{U+200B}"},
+		{"a<U+202e>b<U+>c<U+202E onclick=x>d<U+00000041>e", "abcde"}, // not as we write them
 	} {
 		for kind, title := range map[string]string{"tool_definition": "Tool definition", "instruction_file": "Instruction file"} {
 			ev := agentgovernance.IntegrityAlertV2{Kind: kind, Name: c.name, Server: c.name, AgentType: c.name, Namespace: c.name, URL: "https://studio.example.com/1"}
@@ -376,8 +388,11 @@ func TestText(t *testing.T) {
 			"A coding agent was given an instruction file that needs an administrator's look. It changed during a session, but it may be a text that the user pasted.\n\nFile: CLAUDE.md\n\nApprove this version if it is as it should be."},
 		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", Name: "CLAUDE.md", Flags: []string{contextledger.FlagChanged, models.FlagMaybePasted}},
 			"Instruction file needs review: CLAUDE.md",
-			"A coding agent was given an instruction file that needs an administrator's look.\n\nFile: CLAUDE.md\n\nApprove this version if it is as it should be."},
-		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", AppID: 3, Namespace: "default", Flags: []string{agentgovernance.FlagTooMany, contextledger.FlagPath}},
+			"A coding agent was given an instruction file that needs an administrator's look. It changed during a session.\n\nFile: CLAUDE.md\n\nApprove this version if it is as it should be."},
+		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", Name: "CLAUDE.md", Flags: []string{contextledger.FlagBidi, contextledger.FlagChanged}},
+			"Instruction file needs review: CLAUDE.md",
+			"A coding agent was given an instruction file that needs an administrator's look. It has text that a reader does not see. It changed during a session.\n\nFile: CLAUDE.md\n\nApprove this version if it is as it should be."},
+		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", AppID: 3, Namespace: "default", Flags: []string{agentgovernance.FlagTooMany, contextledger.FlagPath, contextledger.FlagChanged}},
 			"Too many changed instruction files from App 3",
 			"App 3 has more new or changed instruction files than one App can open alerts for in a day. Some of them hide text.\n\nNamespace: default\n\nFurther changes are counted and not listed one by one. Look into this App."},
 	} {

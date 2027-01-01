@@ -6,6 +6,9 @@
 //
 // Each directory keeps the vendor's LICENSE (and NOTICE) next to schema.json;
 // sources.json says where a copy came from. The copies are never edited.
+//
+// Where a vendor publishes no schema, we write one from its documentation. Those
+// are in own.json, and Own tells them apart.
 package vendorschema
 
 import (
@@ -30,12 +33,42 @@ const (
 	ClaudeCode = "claude-code" // settings.json, managed-settings.json and served settings
 	Codex      = "codex"       // config.toml; no schema is published for requirements.toml
 	OpenCode   = "opencode"    // opencode.json
+	Gemini     = "gemini"      // settings.json and system-defaults.json; no schema is published for policies
+
+	// Our own.
+	Copilot     = "copilot"      // managed-settings.json
+	CopilotUser = "copilot-user" // settings.json, providers.json and mcp-config.json
 )
 
 // The licenses ask to be passed on with the schemas, also in a binary.
 //
-//go:embed sources.json */schema.json */LICENSE */NOTICE
+//go:embed sources.json own.json */schema.json */LICENSE */NOTICE
 var files embed.FS
+
+// ownSchema is an entry of own.json.
+type ownSchema struct {
+	ID, Vendor, License, Written string
+	Docs                         []string
+}
+
+var own = sync.OnceValues(func() ([]ownSchema, error) {
+	raw, err := files.ReadFile("own.json")
+	if err != nil {
+		return nil, err
+	}
+	var out []ownSchema
+	return out, json.Unmarshal(raw, &out)
+})
+
+// Own returns the vendor for whose settings we wrote the schema id ourselves,
+// or "" if the vendor publishes it.
+func Own(id string) (vendor string, err error) {
+	list, err := own()
+	if i := slices.IndexFunc(list, func(s ownSchema) bool { return s.ID == id }); i >= 0 {
+		vendor = list[i].Vendor
+	}
+	return vendor, err
+}
 
 // ValidationError is a document that a vendor's schema does not accept.
 type ValidationError struct {

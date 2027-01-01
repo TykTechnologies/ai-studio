@@ -85,6 +85,25 @@ describe("AgentSetup", () => {
     expect(screen.queryByTestId("agent-setup-command")).not.toBeInTheDocument();
   });
 
+  it("says how to start an agent that needs a script", async () => {
+    renderSetup(
+      jest.fn().mockResolvedValue([
+        claude({
+          setup_command: undefined,
+          start_command: "sh ~/.gemini/tyk-gemini.sh",
+          files: [
+            { path: "~/.gemini/tyk-gemini.sh", content: "exec gemini" },
+            { path: "~/.gemini/settings.json", content: "{}" },
+          ],
+        }),
+      ])
+    );
+    expect(await screen.findByText("3. Start Claude Code")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-setup-start")).toHaveTextContent("sh ~/.gemini/tyk-gemini.sh");
+    expect(screen.getByText(/If the file exists, replace it\./)).toHaveTextContent("tyk-gemini.sh");
+    expect(screen.getByText(/add these settings to it/)).toHaveTextContent("settings.json");
+  });
+
   it("says that no policy is assigned", async () => {
     renderSetup(jest.fn().mockResolvedValue([claude(), codex()]));
     expect(await screen.findByTestId("agent-setup-policy")).toHaveTextContent(

@@ -138,6 +138,12 @@ export const SECTIONS = [
       { path: ["base_urls", "openai"], kind: "text", label: "Base URL for the OpenAI format" },
       { path: ["base_urls", "openai_responses"], kind: "text", label: "Base URL for the OpenAI Responses format" },
       {
+        path: ["base_urls", "google_ai"],
+        kind: "text",
+        label: "Base URL for the Google AI format",
+        help: "For Gemini CLI, which reads it only from an environment variable, so users can always change it.",
+      },
+      {
         path: ["internal_networks"],
         kind: "lines",
         label: "Internal networks",
