@@ -94,7 +94,7 @@ type copilotFlags struct {
 	CLI         value[bool] `json:"used_cli"`
 	App         value[bool] `json:"used_copilot_app"`
 	BYOK        value[bool] `json:"used_local_byok"`
-	CodingAgent value[bool] `json:"used_copilot_coding_agent"` // the earlier name of the next one
+	CodingAgent value[bool] `json:"used_copilot_coding_agent"` // the earlier name of the next one, GitHub has both for now
 	CloudAgent  value[bool] `json:"used_copilot_cloud_agent"`
 	CodeReview  value[bool] `json:"used_copilot_code_review_active"`
 	VSCode      value[bool] `json:"used_vscode_agent"` // left out for most users
@@ -103,6 +103,13 @@ type copilotFlags struct {
 // products returns a product for each feature that was used.
 func (f copilotFlags) products(s *shape) []string {
 	f.VSCode.set = true
+	coding, cloud := false, false
+	if f.CodingAgent.set {
+		coding = must(s, f.CodingAgent, "used_copilot_coding_agent")
+	}
+	if f.CloudAgent.set || !f.CodingAgent.set { // one of them has to be there
+		cloud = must(s, f.CloudAgent, "used_copilot_cloud_agent")
+	}
 	var out []string
 	for _, p := range []struct {
 		name string
@@ -113,7 +120,7 @@ func (f copilotFlags) products(s *shape) []string {
 		{"cli", must(s, f.CLI, "used_cli")},
 		{"app", must(s, f.App, "used_copilot_app")},
 		{"byok", optional(s, f.BYOK, "used_local_byok")},
-		{"cloud_agent", must(s, f.CodingAgent, "used_copilot_coding_agent") || must(s, f.CloudAgent, "used_copilot_cloud_agent")},
+		{"cloud_agent", coding || cloud},
 		{"code_review", optional(s, f.CodeReview, "used_copilot_code_review_active")},
 		{"vscode_agents", optional(s, f.VSCode, "used_vscode_agent")},
 	} {
