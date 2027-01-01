@@ -3,6 +3,7 @@ package vendorusage
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,7 +73,7 @@ func costOf(product, actor string, nanos int64) models.VendorUsageDay {
 func costsOnly(rows []models.VendorUsageDay) []models.VendorUsageDay {
 	var out []models.VendorUsageDay
 	for _, r := range rows {
-		if r.Product != copilotProduct {
+		if slices.Contains(models.VendorCostProducts, r.Product) {
 			out = append(out, r)
 		}
 	}
@@ -85,10 +86,11 @@ func TestCopilotCosts_Day(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []models.VendorUsageDay{
 		{Product: "copilot", ActorType: "user", Actor: "octo-ana#2000001", Currency: "credits", CostNanos: ptr[int64](1_500_000_000)},
+		{Product: "copilot_code_review", ActorType: "user", Actor: "octo-ben#2000002", Currency: "credits", CostNanos: ptr[int64](0)},
 		costOf("copilot_seats", "octo-ana#2000001", 3_000_000_000),
 		costOf("copilot_seats", "octo-ben#2000002", 3_000_000_000),
 		costOf("copilot_credits", "octo-ana#2000001", 100_000_000),
-	}, rows, "octo-ben has a seat and did nothing; other days and other products of GitHub are not in it")
+	}, rows, "octo-ben has a seat and used no credits; other days and other products of GitHub are not in it")
 
 	var paths []string
 	for _, r := range api.seen() {

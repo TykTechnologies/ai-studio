@@ -59,8 +59,10 @@ func TestCopilot_Day(t *testing.T) {
 	links, file := copilotFixtures(t)
 	rows, api, _, err := fetchGitHub(t, always(links), always(file))
 	require.NoError(t, err)
-	assert.Equal(t, []models.VendorUsageDay{{Product: "copilot", ActorType: "user", Actor: "octo-ana#2000001", Currency: "credits", CostNanos: ptr[int64](1_500_000_000)}}, rows,
-		"octo-ben did nothing, and what GitHub did not count is not zero")
+	assert.Equal(t, []models.VendorUsageDay{
+		{Product: "copilot", ActorType: "user", Actor: "octo-ana#2000001", Currency: "credits", CostNanos: ptr[int64](1_500_000_000)},
+		{Product: "copilot_code_review", ActorType: "user", Actor: "octo-ben#2000002", Currency: "credits", CostNanos: ptr[int64](0)},
+	}, rows, "what GitHub did not count is not zero")
 	require.Len(t, api.seen(), 2)
 	sameRequest(t, links, api.seen()[0])
 
@@ -76,6 +78,61 @@ func TestCopilot_Day(t *testing.T) {
 	assert.EqualValues(t, 5, *rows[0].Requests, "of all clients")
 	assert.EqualValues(t, 3900, *rows[0].InputTokens)
 	assert.EqualValues(t, 1200, *rows[0].OutputTokens)
+}
+
+// GitHub can say that someone used a feature, without any amount.
+func TestCopilot_FeaturesOnly(t *testing.T) {
+	links, file := copilotFixtures(t)
+	_, ben, _ := strings.Cut(file.Response.BodyText, "\n")
+	ben = strings.Replace(ben, `"used_copilot_code_review_active":true`, `"used_copilot_code_review_active":false`, 1)
+	fetch := func(changes ...string) ([]string, error) {
+		f := file
+		f.Response.BodyText = strings.NewReplacer(changes...).Replace(ben)
+		if len(changes) > 0 {
+			require.NotEqual(t, ben, f.Response.BodyText)
+		}
+		rows, _, _, err := fetchGitHub(t, always(links), always(f))
+		var products []string
+		for _, r := range rows {
+			assert.Equal(t, "octo-ben#2000002", r.Actor)
+			assert.Zero(t, *r.CostNanos)
+			assert.Nil(t, r.Requests)
+			assert.Nil(t, r.InputTokens)
+			products = append(products, r.Product)
+		}
+		return products, err
+	}
+	for flag, want := range map[string][]string{
+		"used_agent": {"copilot_agent"}, "used_chat": {"copilot_chat"}, "used_cli": {"copilot_cli"},
+		"used_copilot_app": {"copilot_app"}, "used_local_byok": {"copilot_byok"},
+		"used_copilot_coding_agent": {"copilot_cloud_agent"}, "used_copilot_cloud_agent": {"copilot_cloud_agent"},
+		"used_copilot_code_review_active":  {"copilot_code_review"},
+		"used_copilot_code_review_passive": nil, // Copilot was assigned, the user did nothing
+	} {
+		products, err := fetch(`"`+flag+`":false`, `"`+flag+`":true`)
+		require.NoError(t, err, flag)
+		assert.Equal(t, want, products, flag)
+	}
+	// GitHub leaves this one out for most users.
+	for flag, want := range map[string][]string{"true": {"copilot_vscode_agents"}, "false": nil, "null": nil} {
+		products, err := fetch(`"used_agent":false`, `"used_agent":false,"used_vscode_agent":`+flag)
+		require.NoError(t, err)
+		assert.Equal(t, want, products, flag)
+	}
+	products, err := fetch()
+	require.NoError(t, err)
+	assert.Empty(t, products, "a user without use")
+	products, err = fetch(`"used_chat":false`, `"used_chat":true`, `"used_copilot_coding_agent":false`, `"used_copilot_coding_agent":true`, `"used_copilot_cloud_agent":false`, `"used_copilot_cloud_agent":true`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"copilot_chat", "copilot_cloud_agent"}, products, "each once")
+
+	products, err = fetch(`"used_local_byok":false`, `"used_local_byok":null`, `"used_copilot_code_review_active":false`, `"used_copilot_code_review_active":null`)
+	require.NoError(t, err)
+	assert.Empty(t, products, "null is no signal")
+	for _, c := range [][2]string{{`"used_chat":false`, `"chat":false`}, {`"used_chat":false`, `"used_chat":null`}, {`"used_cli":false`, `"used_cli":"no"`}, {`"used_local_byok":false`, `"byok":false`}} {
+		_, err := fetch(c[0], c[1])
+		assert.Error(t, err, c[1])
+	}
 }
 
 func TestCopilot_EmptyDay(t *testing.T) {
@@ -99,7 +156,7 @@ func TestCopilot_SeveralFiles(t *testing.T) {
 		return other
 	})
 	require.NoError(t, err)
-	assert.Len(t, rows, 2)
+	assert.Len(t, rows, 4)
 	_, _, _, err = fetchGitHub(t, always(two), always(file))
 	assert.ErrorContains(t, err, "twice")
 }
@@ -114,7 +171,7 @@ func TestCopilot_ExpiredLink(t *testing.T) {
 		return file
 	})
 	require.NoError(t, err)
-	assert.Len(t, rows, 1)
+	assert.Len(t, rows, 2)
 	assert.Equal(t, [2]int{2, 2}, *n, "with a new link")
 
 	// The first answer had a report, so this is not a day without use.
@@ -173,7 +230,7 @@ func TestCopilot_Errors(t *testing.T) {
 		return links
 	}, always(file))
 	require.NoError(t, err)
-	assert.Len(t, rows, 1)
+	assert.Len(t, rows, 2)
 
 	// What is not as expected is an error, and never no use.
 	for _, c := range [][2]string{
