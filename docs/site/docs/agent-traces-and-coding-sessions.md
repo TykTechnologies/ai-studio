@@ -130,17 +130,19 @@ Reading the ledger takes the server some work, so it does only a few of these re
 
 ## Tool decisions in a trace
 
-A trace can show what your [tool rules](./coding-agent-tool-rules.md) decided about the agent's tool calls. You need `tool-decisions` read as well as `traces` read.
+A trace can show where your [tool rules](./coding-agent-tool-rules.md) denied a tool call or made the agent ask, and where a log-only rule would have. You need `tool-decisions` read as well as `traces` read.
 
 **Writing tool rules is not enough to see decisions here.** The `tyk-ai` hook makes them, so they appear only once it runs on the developer's machine. Without it, a trace shows none.
 
-AI Studio places each decision as exactly as the IDs from the agent allow:
+**Tool rule decisions**, above the transcript and the timeline, counts them, and **Show** lists them. At most the latest 500 are listed. All others, such as calls that were allowed or that no rule matched, are only in the [decision log](./coding-agent-tool-rules.md#the-decision-log).
 
-| Placed at | When |
-|---|---|
-| **The step** | The decision and a tool step have the same tool call ID |
-| **The turn** | They have the same turn, but no tool call ID in common. A call that was denied may have no step, because the tool never ran |
-| **The session** | Only the session is the same |
+AI Studio places each decision as exactly as the IDs from the agent allow. The transcript and the timeline show it there, and the details of a step show its decisions:
+
+| Placed at | When | API |
+|---|---|---|
+| **The step** | The decision and a tool step have the same tool call ID | `step` |
+| **The turn** | They have the same turn, but no tool call ID in common. A call that was denied may have no step, because the tool never ran | `turn` |
+| **The session** | Only the coding session is the same. The step can also be in another trace of that coding session | `session` |
 
 AI Studio never guesses by time. What to expect:
 
@@ -191,7 +193,7 @@ Usage records and proxy logs also keep the call's IDs next to the user: step, re
 
 ## API
 
-All of these need both `analytics` read and `traces` read, with two exceptions. A coding session and its calls need only `analytics` read. Without `traces` read, the calls leave out the trace fields.
+All of these need both `analytics` read and `traces` read, with two exceptions. A coding session and its calls need only `analytics` read; without `traces` read, the calls leave out the trace fields. Tool decisions need `traces` read and `tool-decisions` read.
 
 | Request | Returns |
 |---|---|
@@ -201,5 +203,6 @@ All of these need both `analytics` read and `traces` read, with two exceptions. 
 | `GET /api/v1/agent-tracing/sessions/{id}/coding-sessions` | The coding sessions of a trace |
 | `GET /api/v1/agent-tracing/spans/{span_id}/coding-calls?app_id=` | The usage records of a model call in a trace |
 | `GET /api/v1/agent-tracing/spans/{span_id}/context-cost?app_id=` | The [context cost](#context-cost-of-a-tool-step) of a tool step, or `missing_reason`. If the server is busy, it answers `503` with `Retry-After` |
+| `GET /api/v1/agent-tracing/sessions/{id}/tool-decisions` | The [tool decisions](#tool-decisions-in-a-trace) of a trace, each with `match`, and `has_more` if there are more than 500. The answer leaves out the user and the IDs that the agent sent |
 
 To match other systems with a trace, use the [request ID and trace ID](./proxy.md#request-ids).
