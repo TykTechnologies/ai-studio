@@ -26,7 +26,7 @@ Choose up to 400 days. The tab **Developers** lists people, **Teams** adds them 
 
 **Calls with an App's key** count for the owner of the App. If several people share a key, the owner gets the whole cost. When developers sign in, each one's calls count for themselves.
 
-**Which team a person counts for:** the team that pays for them [now](./team-budgets.md), also for days before they joined it.
+**Which team a person counts for:** the team that pays for them [now](./budgeting.md#team-budgets-enterprise), also for days before they joined it.
 
 ### See what makes up a person's costs
 
