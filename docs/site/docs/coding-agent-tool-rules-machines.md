@@ -73,7 +73,9 @@ If the policy has tool rules, or [only records its lists of MCP servers](./codin
 
 **Unattended jobs** (`claude -p`, pipelines): nobody can answer a question, so a call that needs an answer doesn't run. Give such jobs a policy of their own, through their project, with allow rules for the commands they need.
 
-**Time:** the check normally takes well under 50 ms. If it isn't finished after 0.3 seconds, the call counts as not checked. On Windows, Codex starts hooks through PowerShell, which takes about 0.3 seconds in all. The first call after an installation can take longer. If `tyk-ai` hangs, the agent waits up to 10 seconds at the start of the session and at each call.
+**Time:** the check normally takes well under 50 ms. If it isn't finished after 1 second, the call counts as not checked. On Windows, Codex starts hooks through PowerShell, which takes about 0.3 seconds in all. The first call after an installation can take longer. If `tyk-ai` hangs, the agent waits up to 10 seconds at the start of the session and at each call.
+
+**If the machine is so busy that the time runs out before `tyk-ai` has read the call,** the call goes on unchecked, and AI Studio gets no record of it. With a rule that has **Block when a check fails**, it is denied instead. Use that setting for commands that must never run unchecked. The rule has to be in the files installed on the machine ([when you need new files](#when-you-need-new-files)). At such a moment it blocks every call, not only those it is about, because `tyk-ai` doesn't know the call yet.
 
 ## When decisions reach AI Studio
 
@@ -83,7 +85,7 @@ Decisions are kept on the machine first and sent when a session starts, then abo
 - **If another person signs in on the same account of the machine,** the decisions of the one before stay on the machine. They are sent when that person signs in there again for that agent, and never as someone else's. If that doesn't happen, AI Studio never gets them. They can be sent as someone else's only after AI Studio went back to an older database: [what to do on shared accounts](./coding-agent-policies.md#upgrade-to-2-4-again).
 - **Signing out and in again** as the same person loses nothing.
 - **Decisions older than the [retention time](./coding-agent-tool-rules.md#how-long-decisions-are-kept)** are dropped when they arrive.
-- **If the queue is full,** at 4 MB, which is several thousand decisions, the least important are dropped first: calls that no rule decided, then allowed ones. The compliance event `tool_rule.decisions_lost` says how many. The number comes from the machine.
+- **If the queue is full,** at 4 MB, which is several thousand decisions, the least important are dropped first: calls that no rule decided, then allowed ones. `tyk-ai` makes this room when it sends decisions or fetches rules in the background. If that doesn't happen for long, the queue grows to 6 MB, and then every new decision is lost, also a denied call. The compliance event `tool_rule.decisions_lost` says how many were lost. The number comes from the machine.
 - **If an upload is refused,** for example because a proxy in front of AI Studio allows only small ones, `tyk-ai` tries smaller ones. It gives up a decision only if that one is refused on its own and AI Studio stores another one after that. Decisions that are given up count in `tool_rule.decisions_lost` too. If AI Studio stores nothing, they all wait for the next time.
 - **If a user sends too much,** for example from several machines with a backlog, `tyk-ai` waits and sends the rest later. Nothing is lost by that.
 
