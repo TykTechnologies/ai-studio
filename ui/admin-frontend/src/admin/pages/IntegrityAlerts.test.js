@@ -185,10 +185,17 @@ describe("IntegrityAlerts", () => {
     expect(screen.getByRole("checkbox", { name: /every instruction file/ })).toBeDisabled();
   });
 
+  test("says that an alert blocks nothing and needs the context ledger, also while that is on", async () => {
+    renderAt("/admin/integrity-alerts");
+    await row("search");
+    expect(screen.getByText(/An alert blocks nothing.*context ledger, which is off by default/)).toBeInTheDocument();
+    expect(screen.queryByText(/context ledger is off,/)).not.toBeInTheDocument();
+  });
+
   test("says when nothing is checked, and what Community lacks", async () => {
     answers["/integrity-settings"] = { data: { require_approved_files: false, ledger_enabled: false } };
     const { unmount } = renderAt("/admin/integrity-alerts");
-    expect(await screen.findByText(/context ledger is off/)).toBeInTheDocument();
+    expect(await screen.findByText(/context ledger is off,/)).toBeInTheDocument();
     unmount();
     jest.clearAllMocks();
     mockEnterprise = false;
