@@ -46,7 +46,7 @@ func TestBudgetUsageTracker_AfterPurge(t *testing.T) {
 	s := retention.New(db, config.PerformanceConfig{})
 	limits, err := s.Limits(ctx, models.RetentionChatRecords)
 	require.NoError(t, err)
-	_, err = s.Save(ctx, retention.Change{Dataset: models.RetentionChatRecords, Days: &limits.Minimum})
+	_, err = s.Save(ctx, retention.Change{Dataset: models.RetentionChatRecords, Days: &limits.Minimum, Confirm: true})
 	require.NoError(t, err)
 	// Sealed as if long ago, so that the pass has nothing to wait for.
 	var last uint

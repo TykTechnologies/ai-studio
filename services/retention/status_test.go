@@ -312,5 +312,92 @@ func TestRuns_Postgres(t *testing.T) {
 		assert.Equal(t, []uint{3, 1}, ids(logs, 10))
 		_, err := s.Runs(ctx, "users", 10)
 		require.ErrorIs(t, err, ErrInvalid)
+		for _, limit := range []int{-1, 0, MaxRuns + 1} {
+			_, err = s.Runs(ctx, logs, limit)
+			require.ErrorIs(t, err, ErrInvalid, "%d", limit)
+		}
+	})
+}
+
+// A deletion that failed stays visible behind a later run that added late records.
+func TestLastRuns_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		keep(db, chats, ptr(40))
+		old(t, db, ago(50), 3)
+		defer skipDeletes(t, db, "OLD.id = 2")()
+		purge(t, s)
+		assert.Equal(t, models.RetentionIdle, status(t, s).State, "the pass itself went on")
+		require.NoError(t, db.Create(&models.RetentionRun{Dataset: chats, Method: models.RetentionLate, StartedAt: time.Now().Add(time.Minute), Outcome: models.RetentionDone}).Error)
+		last, err := s.LastRuns(context.Background())
+		require.NoError(t, err)
+		require.Len(t, last[chats], 2)
+		assert.Equal(t, models.RetentionLate, last[chats][0].Method)
+		assert.Equal(t, models.RetentionFailed, last[chats][1].Outcome)
+		assert.Contains(t, last[chats][1].Error, "expired chat records that were not deleted: 1")
+		assert.Empty(t, last[logs])
+	})
+}
+
+// Doubt about the clock doesn't hold up late records, so without a period the
+// status has nothing to say of it.
+func TestStatus_OffWithClockInDoubt_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s, c := purger(t, db, nil)
+		keep(db, chats, ptr(40))
+		old(t, db, ago(50), 3)
+		purge(t, s)
+		old(t, db, ago(50), 2) // late
+		c.ahead += time.Hour   // the clock jumps
+		_, err := s.Purge(ctx, always)
+		require.ErrorIs(t, err, ErrClock)
+		assert.Equal(t, models.RetentionWaiting, status(t, s).State)
+
+		off(db)
+		old(t, db, ago(50), 2)
+		runs, err := s.Purge(ctx, always)
+		require.ErrorIs(t, err, ErrClock)
+		require.Len(t, runs, 1)
+		assert.Equal(t, models.RetentionLate, runs[0].Method)
+		assert.EqualValues(t, 2, runs[0].RowsRemoved)
+		assert.Equal(t, models.RetentionDone, runs[0].Outcome)
+		assert.Equal(t, Status{State: StatusOff}, status(t, s))
+	})
+}
+
+// Late records are added to their days without a period too. When that waits or
+// fails, the status says so next to "off".
+func TestStatus_OffWithLeftover_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := purger(t, db, nil)
+		off(db)
+		now := time.Now().UTC()
+		changed := now.Add(-10 * time.Minute)
+		require.NoError(t, db.Exec("UPDATE retention_settings SET updated_at = ?", changed).Error)
+		for _, c := range []struct {
+			state string
+			at    time.Time
+			shown bool
+		}{
+			{models.RetentionWaiting, now, true},
+			{models.RetentionFailed, now, true},
+			{models.RetentionIdle, now, false},
+			{models.RetentionRunning, now, false},
+			{models.RetentionFailed, changed.Add(-time.Minute), false}, // of the period that was removed
+		} {
+			require.NoError(t, db.Save(&models.RetentionStatus{ID: 1, Node: "leader", State: c.state, Reason: "why", CheckedAt: c.at}).Error)
+			got := status(t, s)
+			assert.Equal(t, StatusOff, got.State)
+			if c.shown {
+				assert.Equal(t, "why", got.Reason, c.state)
+				assert.Equal(t, "leader", got.Node)
+			} else {
+				assert.Equal(t, Status{State: StatusOff}, got, c.state)
+			}
+		}
+		require.NoError(t, db.Exec("UPDATE retention_settings SET updated_at = ?", now.Add(-2*time.Hour)).Error)
+		require.NoError(t, db.Save(&models.RetentionStatus{ID: 1, State: models.RetentionFailed, Reason: "why", CheckedAt: now.Add(-overdueAfter - time.Minute)}).Error)
+		assert.Equal(t, Status{State: StatusOff}, status(t, s), "nobody has said so lately")
 	})
 }

@@ -19,13 +19,17 @@ const overdueAfter = 3 * purgeInterval
 
 // The states of Status that the leader doesn't write.
 const (
-	// StatusOff: everything is kept.
+	// StatusOff: no data set has a period. With a Reason, adding late chat records
+	// to the daily totals of their days waits or has failed: that goes on.
 	StatusOff = "off"
 	// StatusPending: no pass has reported yet, but one will soon.
 	StatusPending = "pending"
 	// StatusOverdue: no pass has reported for overdueAfter.
 	StatusOverdue = "overdue"
 )
+
+// MaxRuns is how many runs Runs returns at most.
+const MaxRuns = 100
 
 // Status is what the purge does now.
 type Status struct {
@@ -68,13 +72,11 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 			since = setting.UpdatedAt
 		}
 	}
-	if off {
-		return Status{State: StatusOff}, nil
-	}
 	var rows []models.RetentionStatus
 	if err := s.db.WithContext(ctx).Limit(1).Find(&rows).Error; err != nil {
 		return Status{}, err
 	}
+	changed := since
 	var out Status
 	if len(rows) > 0 {
 		r := rows[0]
@@ -88,6 +90,15 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	late := func(t time.Time) bool { return now.Sub(t) > overdueAfter }
+	if off {
+		// A replica writes the row while a day has its totals. One from before the
+		// last period was removed can be about that.
+		left := Status{State: StatusOff}
+		if (out.State == models.RetentionWaiting || out.State == models.RetentionFailed) && !out.CheckedAt.Before(changed) && !late(out.CheckedAt) {
+			left.Reason, left.WaitingUntil, left.CheckedAt, left.Node = out.Reason, out.WaitingUntil, out.CheckedAt, out.Node
+		}
+		return left, nil
+	}
 	if out.CheckedAt.IsZero() || late(out.CheckedAt) {
 		out.State, out.Step, out.Dataset, out.Reason, out.WaitingUntil = StatusPending, "", "", "", nil
 		if late(since) {
@@ -233,6 +244,9 @@ func (s *Service) Periods(ctx context.Context) ([]Period, error) {
 
 // Runs returns the last runs, the latest first, of one data set or, with "", of all.
 func (s *Service) Runs(ctx context.Context, dataset models.RetentionDataset, limit int) ([]models.RetentionRun, error) {
+	if limit < 1 || limit > MaxRuns {
+		return nil, fmt.Errorf("%w: limit must be 1 to %d", ErrInvalid, MaxRuns)
+	}
 	q := s.db.WithContext(ctx).Order("started_at DESC, id DESC").Limit(limit)
 	if dataset != "" {
 		if !slices.Contains(models.RetentionDatasets, dataset) {
@@ -243,6 +257,24 @@ func (s *Service) Runs(ctx context.Context, dataset models.RetentionDataset, lim
 	runs := []models.RetentionRun{}
 	err := q.Find(&runs).Error
 	return runs, err
+}
+
+// LastRuns returns the last run of each data set and method, the latest first. By
+// method, as a run that added late records would hide that the deletion before it
+// failed.
+func (s *Service) LastRuns(ctx context.Context) (map[models.RetentionDataset][]models.RetentionRun, error) {
+	out := map[models.RetentionDataset][]models.RetentionRun{}
+	for _, dataset := range models.RetentionDatasets {
+		for _, method := range []string{models.RetentionBatch, models.RetentionLate} {
+			var last []models.RetentionRun
+			if err := s.db.WithContext(ctx).Where("dataset = ? AND method = ?", dataset, method).Order("started_at DESC, id DESC").Limit(1).Find(&last).Error; err != nil {
+				return nil, err
+			}
+			out[dataset] = append(out[dataset], last...)
+		}
+		slices.SortStableFunc(out[dataset], func(a, b models.RetentionRun) int { return b.StartedAt.Compare(a.StartedAt) })
+	}
+	return out, nil
 }
 
 // RemovedBefore returns, for each data set that records were removed from, the UTC

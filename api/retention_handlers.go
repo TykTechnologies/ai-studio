@@ -1,22 +1,23 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/retention"
 	"github.com/gin-gonic/gin"
 )
 
-const (
-	defaultRetentionRuns = 20
-	maxRetentionRuns     = 100
-)
+const defaultRetentionRuns = 20
 
 // retentionService reads the settings and what the purge has stored. The service
 // that purges is another one, on the leader.
@@ -48,6 +49,10 @@ type RetentionDatasetSettings struct {
 	// Warnings are for all periods; the preview has those of one.
 	Warnings    []RetentionWarning `json:"warnings"`
 	ConfirmedAt *time.Time         `json:"confirmed_at"`
+	// LastRuns are the last deletion and, for chat records, the last time that
+	// late ones were added to the daily totals; the latest first. A pass that finds
+	// nothing to do has no run.
+	LastRuns []RetentionRun `json:"last_runs"`
 	// UpdatedAt and UpdatedBy are when and by whom it was last saved, null for
 	// never. UpdatedByName is empty for a user that was deleted.
 	UpdatedAt     *time.Time `json:"updated_at"`
@@ -69,8 +74,8 @@ type RetentionPurge struct {
 	// State is "off" when everything is kept; "pending" or "overdue" when no
 	// replica has reported a pass lately; "running"; "idle" between two passes;
 	// "waiting" when nothing is deleted for now; "failed" when the last pass did
-	// before it came to the data sets. The failure of one data set is in
-	// /retention-runs, and the state is "idle" after it.
+	// before it came to the data sets. The failure of one data set is in its
+	// last_runs, and the state is "idle" after it.
 	State string `json:"state" enums:"off,pending,overdue,running,idle,waiting,failed"`
 	// Step is what a running pass does with the records of dataset: "summarising"
 	// adds chat records up into daily totals, which comes before "deleting" them.
@@ -80,7 +85,9 @@ type RetentionPurge struct {
 	// DailyTotals is how far the chat records are added up, null when all of them
 	// are kept or when it isn't known.
 	DailyTotals *RetentionDailyTotals `json:"daily_totals"`
-	// Reason is why it waits or failed.
+	// Reason is why it waits or failed. With the state "off" it is about chat
+	// records that came late for a day that has its daily total: adding them to it
+	// goes on without a period.
 	Reason string `json:"reason"`
 	// WaitingUntil is when a wait ends by itself, null when something has to be
 	// done first.
@@ -166,9 +173,32 @@ type RetentionRemovedResponse struct {
 	Data RetentionRemoved `json:"data"`
 }
 
+// RetentionSettingInput is the body of PUT /retention-settings/{dataset}. The
+// period and updated_at are required, and can be null.
+type RetentionSettingInput struct {
+	// RetentionDays is the new period, null to keep everything.
+	RetentionDays json.RawMessage `json:"retention_days" swaggertype:"integer" extensions:"x-nullable"`
+	// UpdatedAt is the updated_at of the setting when it was read, null for one
+	// that was never saved.
+	UpdatedAt json.RawMessage `json:"updated_at" swaggertype:"string" format:"date-time" extensions:"x-nullable"`
+	// Confirm is the consent to delete records that can't be restored. A period
+	// needs it when there was none or a longer one, and always for
+	// compliance_events.
+	Confirm bool `json:"confirm"`
+}
+
+// RetentionSettingResponse is the answer of PUT /retention-settings/{dataset}.
+type RetentionSettingResponse struct {
+	Data RetentionDatasetSettings `json:"data"`
+}
+
 func retentionError(c *gin.Context, err error) {
-	if errors.Is(err, retention.ErrInvalid) {
+	switch {
+	case errors.Is(err, retention.ErrInvalid):
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	case errors.Is(err, retention.ErrChanged):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 		return
 	}
 	logger.Errorf("%s %s: %v", c.Request.Method, c.Request.URL.Path, err)
@@ -213,22 +243,35 @@ func (a *API) getRetentionSettings(c *gin.Context) {
 		retentionError(c, err)
 		return
 	}
-	names, err := a.retentionUserNames(c, periods)
+	datasets, err := a.retentionDatasets(c, svc, periods)
 	if err != nil {
 		retentionError(c, err)
 		return
 	}
-	out := RetentionSettings{Purge: RetentionPurge{
+	out := RetentionSettings{Datasets: datasets, Purge: RetentionPurge{
 		State: status.State, Step: status.Step, Dataset: status.Dataset, Reason: status.Reason, WaitingUntil: status.WaitingUntil, CheckedAt: utcOrNil(status.CheckedAt), Replica: status.Node,
 	}}
 	if t := status.Totals; t != nil {
 		out.Purge.DailyTotals = &RetentionDailyTotals{DaysDone: t.Done, DaysLeft: t.Left}
 	}
+	c.JSON(http.StatusOK, RetentionSettingsResponse{Data: out})
+}
+
+func (a *API) retentionDatasets(c *gin.Context, svc *retention.Service, periods []retention.Period) ([]RetentionDatasetSettings, error) {
+	names, err := a.retentionUserNames(c, periods)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := svc.LastRuns(c.Request.Context())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RetentionDatasetSettings, 0, len(periods))
 	for _, p := range periods {
 		d := RetentionDatasetSettings{
 			Dataset: p.Dataset, RetentionDays: p.RetentionDays, DaysInEffect: p.InEffect,
 			MinimumDays: p.Limits.Minimum, MinimumSetBy: []string{}, Warnings: retentionWarnings(p.Limits.Warnings),
-			ConfirmedAt: p.ConfirmedAt, UpdatedAt: utcOrNil(p.UpdatedAt), UpdatedBy: p.UpdatedBy,
+			ConfirmedAt: p.ConfirmedAt, UpdatedAt: utcOrNil(p.UpdatedAt), UpdatedBy: p.UpdatedBy, LastRuns: retentionRuns(runs[p.Dataset]),
 		}
 		for _, consumer := range p.Limits.SetBy {
 			d.MinimumSetBy = append(d.MinimumSetBy, string(consumer))
@@ -236,9 +279,65 @@ func (a *API) getRetentionSettings(c *gin.Context) {
 		if p.UpdatedBy != nil {
 			d.UpdatedByName = names[*p.UpdatedBy]
 		}
-		out.Datasets = append(out.Datasets, d)
+		out = append(out, d)
 	}
-	c.JSON(http.StatusOK, RetentionSettingsResponse{Data: out})
+	return out, nil
+}
+
+// @Summary Set how long a data set is kept
+// @Description Chat records, proxy logs or compliance events older than the period are deleted, and can't be restored. The purge looks every 10 minutes and deletes whole UTC days. Chat records are first added up into daily totals, so their deletion can start later. null keeps everything from then on. A period must not be shorter than minimum_days. One for a data set that had none, or that is shorter than before, needs confirm, and so does any period for compliance_events. /retention-settings/preview says what would be deleted. 409 when the setting was changed since updated_at. A 500 says so when the setting was saved nevertheless. Full administrators only.
+// @Tags retention
+// @Accept json
+// @Produce json
+// @Param dataset path string true "Data set" Enums(llm_chat_records, proxy_logs, compliance_events)
+// @Param setting body RetentionSettingInput true "Setting"
+// @Success 200 {object} RetentionSettingResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /retention-settings/{dataset} [put]
+// @Security BearerAuth
+func (a *API) updateRetentionSetting(c *gin.Context) {
+	var in RetentionSettingInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	// Left out isn't null: a request without the period must not change it.
+	change := retention.Change{Dataset: models.RetentionDataset(c.Param("dataset")), Confirm: in.Confirm, Seen: &time.Time{}}
+	if in.RetentionDays == nil || json.Unmarshal(in.RetentionDays, &change.Days) != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "retention_days is required: a whole number of days, or null to keep everything")
+		return
+	}
+	if in.UpdatedAt == nil || !bytes.Equal(in.UpdatedAt, []byte("null")) && json.Unmarshal(in.UpdatedAt, change.Seen) != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "updated_at is required: that of the setting when it was read, null when it was never saved")
+		return
+	}
+	// Never from the request: this is who answers for what is deleted.
+	if id := currentUserID(c); id != 0 {
+		change.By = &id
+	}
+	svc := a.retentionService()
+	saved, err := svc.Save(c.Request.Context(), change)
+	if err != nil {
+		retentionError(c, err)
+		return
+	}
+	audit.ReportChange(c, audit.Change{ID: string(change.Dataset), Old: &saved.Before, New: &saved.After})
+	periods, err := svc.Periods(c.Request.Context())
+	var datasets []RetentionDatasetSettings
+	if err == nil {
+		periods = slices.DeleteFunc(periods, func(p retention.Period) bool { return p.Dataset != change.Dataset })
+		datasets, err = a.retentionDatasets(c, svc, periods)
+	}
+	if err != nil {
+		// Not as if nothing had happened: the deletion is about to start.
+		logger.Errorf("Retention: reading the setting of %s back after it was saved: %v", change.Dataset, err)
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "The setting was saved and is in effect, but it could not be read back.")
+		return
+	}
+	c.JSON(http.StatusOK, RetentionSettingResponse{Data: datasets[0]})
 }
 
 func (a *API) retentionUserNames(c *gin.Context, periods []retention.Period) (map[uint]string, error) {
@@ -309,8 +408,8 @@ func retentionPreview(dataset models.RetentionDataset, p retention.Preview) Rete
 // @Security BearerAuth
 func (a *API) listRetentionRuns(c *gin.Context) {
 	limit, err := strconv.Atoi(c.DefaultQuery("limit", strconv.Itoa(defaultRetentionRuns)))
-	if err != nil || limit < 1 || limit > maxRetentionRuns {
-		jsonError(c, http.StatusBadRequest, "Bad Request", "limit must be 1 to "+strconv.Itoa(maxRetentionRuns))
+	if err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "limit must be a whole number")
 		return
 	}
 	runs, err := a.retentionService().Runs(c.Request.Context(), models.RetentionDataset(c.Query("dataset")), limit)
@@ -318,6 +417,10 @@ func (a *API) listRetentionRuns(c *gin.Context) {
 		retentionError(c, err)
 		return
 	}
+	c.JSON(http.StatusOK, RetentionRunList{Data: retentionRuns(runs)})
+}
+
+func retentionRuns(runs []models.RetentionRun) []RetentionRun {
 	out := make([]RetentionRun, len(runs))
 	for i, r := range runs {
 		out[i] = RetentionRun{ID: r.ID, Dataset: r.Dataset, Cutoff: r.Cutoff.UTC(), Method: r.Method, RowsRemoved: r.RowsRemoved,
@@ -326,7 +429,7 @@ func (a *API) listRetentionRuns(c *gin.Context) {
 			out[i].DurationMS = &runs[i].DurationMS
 		}
 	}
-	c.JSON(http.StatusOK, RetentionRunList{Data: out})
+	return out
 }
 
 // @Summary Get before when records were removed by retention

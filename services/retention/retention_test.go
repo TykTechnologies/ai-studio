@@ -195,12 +195,14 @@ func TestSettings_SaveAndClear_Postgres(t *testing.T) {
 		ctx := context.Background()
 		s := New(db, performance(35))
 		by := uint(4)
-		saved, err := s.Save(ctx, Change{Dataset: models.RetentionProxyLogs, Days: days(36), By: &by})
+		saved, err := s.Save(ctx, Change{Dataset: models.RetentionProxyLogs, Days: days(36), Confirm: true, By: &by})
 		require.NoError(t, err)
-		assert.Equal(t, 36, *saved.RetentionDays)
-		_, err = s.Save(ctx, Change{Dataset: models.RetentionChatRecords, Days: days(400)})
+		assert.Equal(t, models.RetentionSetting{Dataset: models.RetentionProxyLogs}, saved.Before)
+		assert.Equal(t, 36, *saved.After.RetentionDays)
+		_, err = s.Save(ctx, Change{Dataset: models.RetentionChatRecords, Days: days(400), Confirm: true})
 		require.NoError(t, err)
-		_, err = s.Save(ctx, Change{Dataset: models.RetentionChatRecords, Days: days(90)})
+		saved, err = s.Save(ctx, Change{Dataset: models.RetentionChatRecords, Days: days(90), Confirm: true})
+		assert.Equal(t, days(400), saved.Before.RetentionDays)
 		require.NoError(t, err)
 		assert.Equal(t, map[models.RetentionDataset]*int{
 			models.RetentionChatRecords: days(90), models.RetentionProxyLogs: days(36), models.RetentionComplianceEvents: nil,
@@ -246,6 +248,95 @@ func TestSettings_ComplianceNeedsConfirmation_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, events().RetentionDays)
 		assert.Nil(t, events().ConfirmedAt)
+	})
+}
+
+// A period that can delete more than before has to be confirmed.
+func TestSettings_NeedsConfirmation_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := New(db, performance(35))
+		for _, dataset := range []models.RetentionDataset{models.RetentionChatRecords, models.RetentionProxyLogs} {
+			var confirmed *time.Time
+			for _, step := range []struct {
+				days    *int
+				needed  bool
+				because string
+			}{
+				{days(90), true, "the first period"},
+				{days(90), false, "the same"},
+				{days(120), false, "longer"},
+				{days(119), true, "shorter"},
+				{nil, false, "everything"},
+				{days(400), true, "after everything"},
+			} {
+				before := periods(t, s)[dataset]
+				saved, err := s.Save(ctx, Change{Dataset: dataset, Days: step.days})
+				if step.needed {
+					require.ErrorIs(t, err, ErrNotConfirmed, step.because)
+					assert.Equal(t, before, periods(t, s)[dataset], step.because)
+					saved, err = s.Save(ctx, Change{Dataset: dataset, Days: step.days, Confirm: true})
+					confirmed = saved.After.ConfirmedAt
+					assert.NotNil(t, confirmed, step.because)
+				}
+				require.NoError(t, err, step.because)
+				if step.days == nil {
+					confirmed = nil
+				}
+				assert.Equal(t, confirmed, saved.After.ConfirmedAt, step.because)
+				assert.Equal(t, step.days, periods(t, s)[dataset], step.because)
+			}
+		}
+	})
+}
+
+// What was confirmed is a change of the setting as the administrator saw it.
+func TestSettings_ChangedSince_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		s := New(db, performance(35))
+		save := func(n int, seen time.Time) (Saved, error) {
+			return s.Save(ctx, Change{Dataset: models.RetentionProxyLogs, Days: days(n), Confirm: true, Seen: &seen})
+		}
+		_, err := save(90, time.Now())
+		require.ErrorIs(t, err, ErrChanged, "it was never saved")
+		never, err := s.Settings(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, never[1].UpdatedAt, "a refusal leaves no row")
+
+		first, err := save(90, time.Time{})
+		require.NoError(t, err)
+		_, err = save(60, time.Time{})
+		require.ErrorIs(t, err, ErrChanged)
+		second, err := save(60, first.After.UpdatedAt)
+		require.NoError(t, err)
+		_, err = save(40, first.After.UpdatedAt)
+		require.ErrorIs(t, err, ErrChanged)
+		assert.Equal(t, days(60), periods(t, s)[models.RetentionProxyLogs])
+
+		// Of those that save at once, one wins: also for a setting without a row.
+		for _, dataset := range []models.RetentionDataset{models.RetentionProxyLogs, models.RetentionComplianceEvents} {
+			seen := time.Time{}
+			if dataset == models.RetentionProxyLogs {
+				seen = second.After.UpdatedAt
+			}
+			errs := make(chan error, 4)
+			for i := range cap(errs) {
+				go func() {
+					_, err := s.Save(ctx, Change{Dataset: dataset, Days: days(50 + i), Confirm: true, Seen: &seen})
+					errs <- err
+				}()
+			}
+			won := 0
+			for range cap(errs) {
+				if err := <-errs; err == nil {
+					won++
+				} else {
+					assert.ErrorIs(t, err, ErrChanged)
+				}
+			}
+			assert.Equal(t, 1, won, dataset)
+		}
 	})
 }
 

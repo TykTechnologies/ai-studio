@@ -1276,6 +1276,7 @@ func (a *API) setupRoutes() error {
 
 	// Retention (TAS-108). The runs' error texts hold SQL for a repair.
 	v1.GET("/retention-settings", authz.FullAdmin, a.getRetentionSettings)
+	v1.PUT("/retention-settings/:dataset", authz.FullAdmin, a.updateRetentionSetting)
 	v1.GET("/retention-settings/preview", authz.FullAdmin, a.previewRetention)
 	v1.GET("/retention-runs", authz.FullAdmin, a.listRetentionRuns)
 	v1.GET("/retention-removed", authz.AnyAdmin, a.getRetentionRemoved)

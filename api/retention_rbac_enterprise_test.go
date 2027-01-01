@@ -19,6 +19,9 @@ func TestRBAC_RetentionNeedsFullAdmin(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, f.do("GET", "/api/v1"+path, nil, f.editor).Code, path)
 		assert.Equal(t, http.StatusOK, f.do("GET", "/api/v1"+path, nil, f.owner).Code, path)
 	}
+	body := map[string]any{"retention_days": 90, "updated_at": nil, "confirm": true}
+	assert.Equal(t, http.StatusForbidden, f.do("PUT", "/api/v1/retention-settings/proxy_logs", body, f.editor).Code)
+	assert.Equal(t, http.StatusOK, f.do("PUT", "/api/v1/retention-settings/proxy_logs", body, f.owner).Code)
 	assert.Equal(t, http.StatusOK, f.do("GET", "/api/v1/retention-removed", nil, f.editor).Code)
 	assert.Equal(t, http.StatusOK, f.do("GET", "/api/v1/retention-removed", nil, f.viewer).Code)
 }

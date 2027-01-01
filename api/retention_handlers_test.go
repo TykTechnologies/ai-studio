@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/retention"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -100,10 +101,106 @@ func TestRetentionHandlers(t *testing.T) {
 	assert.True(t, day.Equal(*removed.Data.ProxyLogs))
 	assert.Nil(t, removed.Data.LLMChatRecords)
 
-	// Periods can't be set yet.
-	for _, r := range api.router.Routes() {
-		assert.False(t, strings.Contains(r.Path, "retention") && r.Method != http.MethodGet, "%s %s", r.Method, r.Path)
+	get("/retention-settings", http.StatusOK, &settings)
+	require.Len(t, settings.Data.Datasets[0].LastRuns, 1)
+	assert.Equal(t, "Run: ALTER", settings.Data.Datasets[0].LastRuns[0].Error)
+	assert.NotNil(t, settings.Data.Datasets[2].LastRuns)
+}
+
+func TestUpdateRetentionSetting(t *testing.T) {
+	api, admin, viewer := setupAuthzAPI(t, retentionTables)
+	db := api.service.DB
+	trail := &reportedChanges{Service: audit.NewService(nil, config.AuditConfig{})}
+	api.SetAuditService(trail)
+	// reported checks the one change that the audit trail got since the last time.
+	reported := func(dataset models.RetentionDataset, before, after *int) {
+		t.Helper()
+		require.Len(t, trail.changes, 1)
+		change := trail.changes[0]
+		trail.changes = nil
+		assert.Equal(t, string(dataset), change.ID)
+		was, is := change.Old.(*models.RetentionSetting), change.New.(*models.RetentionSetting)
+		assert.Equal(t, dataset, was.Dataset)
+		assert.Equal(t, before, was.RetentionDays)
+		assert.Equal(t, dataset, is.Dataset)
+		assert.Equal(t, after, is.RetentionDays)
+		require.NotNil(t, is.UpdatedBy)
+		assert.Equal(t, admin.ID, *is.UpdatedBy)
 	}
+	days := func(n int) *int { return &n }
+	put := func(as *models.User, dataset, body string, want int) string {
+		t.Helper()
+		w := apitest.PerformAuthRequest(api.router, http.MethodPut, "/api/v1/retention-settings/"+dataset, json.RawMessage(body), as.APIKey)
+		require.Equal(t, want, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	stored := func() (rows []models.RetentionSetting) {
+		t.Helper()
+		require.NoError(t, db.Order("dataset").Find(&rows).Error)
+		return rows
+	}
+	const first = `{"retention_days":90,"updated_at":null,"confirm":true}`
+	put(viewer, "proxy_logs", first, http.StatusForbidden)
+	for body, why := range map[string]string{
+		`{"updated_at":null,"confirm":true}`:                            "retention_days is required",
+		`{"retention_days":"90","updated_at":null,"confirm":true}`:      "retention_days is required",
+		`{"retention_days":90.5,"updated_at":null,"confirm":true}`:      "retention_days is required",
+		`{"retention_days":90,"confirm":true}`:                          "updated_at is required",
+		`{"retention_days":90,"updated_at":"yesterday","confirm":true}`: "updated_at is required",
+		`{"retention_days":90,"updated_at":null}`:                       "confirm",
+		`{"retention_days":90,"updated_at":null,"confirm":false}`:       "confirm",
+		`{"retention_days":35,"updated_at":null,"confirm":true}`:        "performance rollups",
+		`{"retention_days":0,"updated_at":null,"confirm":true}`:         "at least",
+		`[]`: "",
+	} {
+		assert.Contains(t, put(admin, "proxy_logs", body, http.StatusBadRequest), why, body)
+	}
+	assert.Contains(t, put(admin, "compliance_events", `{"retention_days":1,"updated_at":null}`, http.StatusBadRequest), "confirm")
+	put(admin, "users", first, http.StatusBadRequest)
+	put(admin, "proxy_logs", `{"retention_days":90,"updated_at":"2026-12-01T00:00:00Z","confirm":true}`, http.StatusConflict)
+	require.Empty(t, stored(), "what is refused changes nothing")
+	require.Empty(t, trail.changes)
+
+	// Who did it comes from the session.
+	var saved RetentionSettingResponse
+	require.NoError(t, json.Unmarshal([]byte(put(admin, "compliance_events", `{"retention_days":1,"updated_at":null,"confirm":true,"updated_by":4711}`, http.StatusOK)), &saved))
+	assert.Equal(t, models.RetentionComplianceEvents, saved.Data.Dataset)
+	assert.Equal(t, 1, *saved.Data.DaysInEffect)
+	assert.NotNil(t, saved.Data.ConfirmedAt)
+	assert.Equal(t, admin.Name, saved.Data.UpdatedByName)
+	rows := stored()
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].UpdatedBy)
+	assert.Equal(t, admin.ID, *rows[0].UpdatedBy)
+	reported(models.RetentionComplianceEvents, nil, days(1))
+
+	// The updated_at of an answer is good for the next change, once.
+	require.NoError(t, json.Unmarshal([]byte(put(admin, "proxy_logs", first, http.StatusOK)), &saved))
+	reported(models.RetentionProxyLogs, nil, days(90))
+	at, err := json.Marshal(saved.Data.UpdatedAt)
+	require.NoError(t, err)
+	longer := `{"retention_days":120,"updated_at":` + string(at) + `}`
+	put(admin, "proxy_logs", longer, http.StatusOK)
+	reported(models.RetentionProxyLogs, days(90), days(120))
+	put(admin, "proxy_logs", longer, http.StatusConflict)
+	require.Empty(t, trail.changes)
+	var settings RetentionSettingsResponse
+	w := apitest.PerformAuthRequest(api.router, http.MethodGet, "/api/v1/retention-settings", nil, admin.APIKey)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &settings))
+	assert.Equal(t, 120, *settings.Data.Datasets[1].RetentionDays)
+	at, err = json.Marshal(settings.Data.Datasets[1].UpdatedAt)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(put(admin, "proxy_logs", `{"retention_days":null,"updated_at":`+string(at)+`}`, http.StatusOK)), &saved))
+	assert.Nil(t, saved.Data.RetentionDays)
+	assert.Nil(t, saved.Data.DaysInEffect)
+	assert.Equal(t, admin.ID, *saved.Data.UpdatedBy, "also of who ended it")
+	reported(models.RetentionProxyLogs, days(120), nil)
+
+	// Saved, but the answer fails: it says so, and the change is in the trail.
+	require.NoError(t, db.Migrator().DropTable(&models.RetentionRun{}))
+	assert.Contains(t, put(admin, "llm_chat_records", first, http.StatusInternalServerError), "The setting was saved and is in effect")
+	assert.Equal(t, days(90), stored()[1].RetentionDays)
+	reported(models.RetentionChatRecords, nil, days(90))
 }
 
 // Every field of the purge's state and of a preview comes from its own source.
