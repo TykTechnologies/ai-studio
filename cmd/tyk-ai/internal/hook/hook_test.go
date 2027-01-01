@@ -280,15 +280,18 @@ func TestAnswers(t *testing.T) {
 		w := newWorld(t, agent)
 		w.seed()
 		w.rules(deny("push", "shell:git push *"), with(toolrule.Ask, toolrule.Rule{ID: "ask", Rule: "shell:npm publish"}),
-			with(toolrule.Allow, toolrule.Rule{ID: "ls", Rule: "shell:ls *", Reason: "Fine."}))
+			with(toolrule.Allow, toolrule.Rule{ID: "ls", Rule: "shell:ls *", Reason: "Fine."}),
+			with(toolrule.Allow, toolrule.Rule{ID: "git", Rule: "shell:git *"}), with(toolrule.Allow, toolrule.Rule{ID: "npm", Rule: "shell:npm *"})) // deny and ask win
 		terminal := func(decision, reason string) string {
 			return `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"` + decision + `","permissionDecisionReason":"` + reason + `"}}` + "\n"
 		}
 		ask := terminal("ask", "The policy asks for a confirmation of this call. (rule ask)")
+		allow := terminal("allow", "Fine.")
 		if agent == Codex {
 			ask = terminal("deny", "This call needs a confirmation, which this agent cannot ask for. (rule ask)")
+			allow = "" // it does not know this answer
 		}
-		for command, want := range map[string]string{"git push x": terminal("deny", reason), "npm publish": ask, "ls x": terminal("allow", "Fine."), "make x": ""} {
+		for command, want := range map[string]string{"git push x": terminal("deny", reason), "npm publish": ask, "ls x": allow, "make x": ""} {
 			code, out, errOut := w.answered(w.check(shellEvent(t, agent, command)))
 			assert.Equal(t, ExitOK, code)
 			assert.Equal(t, want, out, "%s %s", agent, command)
@@ -400,8 +403,16 @@ func TestAnswers_NoDecision(t *testing.T) {
 			for _, event := range events {
 				r := w.check(event)
 				r.FailClosed = true
-				_, out, _ := w.answered(r)
-				assert.Equal(t, want, decisionIn(t, out), "%s %s", agent, event)
+				code, out, errOut := w.answered(r)
+				assert.Equal(t, ExitOK, code)
+				assert.Empty(t, errOut)
+				require.NotNil(t, r.Decision)
+				assert.Equal(t, want, r.Decision.Outcome, "%s %s", agent, event)
+				said := want
+				if agent == Codex {
+					said = "" // it does not know this answer
+				}
+				assert.Equal(t, said, decisionIn(t, out), "%s %s", agent, event)
 			}
 		}
 	}

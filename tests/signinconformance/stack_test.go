@@ -725,18 +725,26 @@ func newMockVendor(t *testing.T, key string) *mockVendor {
 			return
 		}
 		m.calls++
-		reply, run := mockTurn(body)
+		reply, use := mockTurn(body)
 		if responses {
-			answerResponses(w, in.Model, reply, run)
+			answerResponses(w, in.Model, reply, use)
 			return
 		}
 		block, start, delta := map[string]any{"type": "text", "text": reply}, map[string]any{"type": "text", "text": ""},
 			map[string]any{"type": "text_delta", "text": reply}
 		stop := "end_turn"
-		if run != "" {
-			args, _ := json.Marshal(map[string]any{"command": run, "description": "Run it"})
-			block = map[string]any{"type": "tool_use", "id": "toolu_" + strconv.Itoa(m.calls), "name": "Bash", "input": json.RawMessage(args)}
-			start = map[string]any{"type": "tool_use", "id": block["id"], "name": "Bash", "input": map[string]any{}}
+		if use.prompt != "" {
+			name, input := "Bash", map[string]any{"command": use.arg, "description": "Run it"}
+			switch use.prompt {
+			case writePrompt:
+				name, input = "Write", map[string]any{"file_path": use.arg, "content": "hello\n"}
+			case mcpPrompt:
+				server, tool, _ := strings.Cut(use.arg, "/")
+				name, input = "mcp__"+server+"__"+tool, map[string]any{}
+			}
+			args, _ := json.Marshal(input)
+			block = map[string]any{"type": "tool_use", "id": "toolu_" + strconv.Itoa(m.calls), "name": name, "input": json.RawMessage(args)}
+			start = map[string]any{"type": "tool_use", "id": block["id"], "name": name, "input": map[string]any{}}
 			delta, stop = map[string]any{"type": "input_json_delta", "partial_json": string(args)}, "tool_use"
 		}
 		msg := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "model": in.Model,
@@ -766,36 +774,46 @@ func newMockVendor(t *testing.T, key string) *mockVendor {
 	return m
 }
 
-// runPrompt asks the mock vendor for a shell command.
-const runPrompt = "Run this command: "
+// These ask the mock vendor for a tool call: a shell command, a new file by its
+// path, and a tool of an MCP server as server/tool.
+const (
+	runPrompt   = "Run this command: "
+	writePrompt = "Write this file: "
+	mcpPrompt   = "Call this MCP tool: "
+)
 
-// mockTurn is the vendor's part in a conversation: the command to run if the
-// last message is a runPrompt, what came of it if that is the last message, and
+// toolUse is a tool call that one of these prompts asks for.
+type toolUse struct{ prompt, arg string }
+
+// mockTurn is the vendor's part in a conversation: the tool call if the last
+// message asks for one, what came of it if that is the last message, and
 // mockReply to all else.
-func mockTurn(body []byte) (reply, run string) {
+func mockTurn(body []byte) (reply string, use toolUse) {
 	var in struct {
 		Messages, Input json.RawMessage
 	}
 	_ = json.Unmarshal(body, &in)
 	var items []map[string]any
 	if json.Unmarshal(in.Messages, &items) != nil && json.Unmarshal(in.Input, &items) != nil || len(items) == 0 {
-		return mockReply, ""
+		return mockReply, toolUse{}
 	}
 	last := items[len(items)-1]
 	if kind, _ := last["type"].(string); strings.HasSuffix(kind, "_call_output") {
-		return "It said: " + textOf(last["output"]), ""
+		return "It said: " + textOf(last["output"]), toolUse{}
 	}
 	blocks, _ := last["content"].([]any)
 	for _, b := range blocks {
 		if b, _ := b.(map[string]any); b["type"] == "tool_result" {
-			return "It said: " + textOf(b["content"]), ""
+			return "It said: " + textOf(b["content"]), toolUse{}
 		}
 	}
-	if _, after, ok := strings.Cut(textOf(last["content"]), runPrompt); ok {
-		run, _, _ = strings.Cut(after, "\n")
-		return "", run
+	for _, prompt := range []string{runPrompt, writePrompt, mcpPrompt} {
+		if _, after, ok := strings.Cut(textOf(last["content"]), prompt); ok {
+			arg, _, _ := strings.Cut(after, "\n")
+			return "", toolUse{prompt, arg}
+		}
 	}
-	return mockReply, ""
+	return mockReply, toolUse{}
 }
 
 // textOf is the text of a message's content: a string, or blocks.
@@ -817,17 +835,25 @@ func textOf(content any) string {
 	return ""
 }
 
-// answerResponses streams reply, or a call of Codex's shell tool with run, as
-// OpenAI's Responses API does.
-func answerResponses(w http.ResponseWriter, model, reply, run string) {
+// answerResponses streams reply, or a call of one of Codex's tools, as OpenAI's
+// Responses API does.
+func answerResponses(w http.ResponseWriter, model, reply string, use toolUse) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	item := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "status": "completed",
 		"content": []any{map[string]any{"type": "output_text", "text": reply, "annotations": []any{}}}}
 	added := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "status": "in_progress", "content": []any{}}
-	if run != "" {
-		args, _ := json.Marshal(map[string]any{"cmd": run})
+	if use.prompt != "" {
+		args, _ := json.Marshal(map[string]any{"cmd": use.arg})
 		item = map[string]any{"id": "fc_mock", "type": "function_call", "status": "completed", "call_id": "call_mock",
 			"name": "exec_command", "arguments": string(args)}
+		switch use.prompt {
+		case writePrompt:
+			item = map[string]any{"id": "ctc_mock", "type": "custom_tool_call", "status": "completed", "call_id": "call_mock",
+				"name": "apply_patch", "input": "*** Begin Patch\n*** Add File: " + use.arg + "\n+hello\n*** End Patch\n"}
+		case mcpPrompt:
+			server, tool, _ := strings.Cut(use.arg, "/")
+			item["namespace"], item["name"], item["arguments"] = "mcp__"+server, tool, "{}"
+		}
 		added = item
 	}
 	done := map[string]any{"id": "resp_mock", "object": "response", "created_at": time.Now().Unix(), "status": "completed",
@@ -838,7 +864,7 @@ func answerResponses(w http.ResponseWriter, model, reply, run string) {
 		{"type": "response.created", "response": started},
 		{"type": "response.output_item.added", "output_index": 0, "item": added},
 	}
-	if run == "" {
+	if use.prompt == "" {
 		events = append(events, map[string]any{"type": "response.output_text.delta", "item_id": "msg_mock", "output_index": 0, "content_index": 0, "delta": reply})
 	}
 	for i, e := range append(events,

@@ -93,6 +93,7 @@ for (const mode of ["missing", "exit1", "kill", "sleep", "badjson", "badjson2", 
   add(`fail-${mode}-${block ? "block" : "default"}`, { hook: { mode, block } });
 for (const mode of ["allow", "deny", "ask", "exit2"]) add(`answer-${mode}`, { hook: { mode } });
 add("answer-ask-block", { hook: { mode: "ask", block: true } });
+add("answer-allow-block", { hook: { mode: "allow", block: true } });
 add("deny-mcp", { prompt: tools.mcp, hook: { mode: "deny-mcp" } });
 add("deny-read", { prompt: tools.read, hook: { mode: "deny" } });
 add("exec-deny", { hook: { mode: "deny", exec: true } });
