@@ -308,6 +308,51 @@ func TestToolDecisions_LatestOfMany(t *testing.T) {
 	})
 }
 
+// More is only about decisions that were cut, not about coding sessions.
+func TestToolDecisions_ManySessions(t *testing.T) {
+	eachDecisionDB(t, func(f *decisionFixture) {
+		for n := 1; n <= 101; n++ {
+			f.call(whose{1, 7, fmt.Sprint("s", n), claude}, decisionTrace, n, 1, "")
+		}
+		f.decide(whose{1, 7, "s101", claude}, "r", "", "")
+		got := f.read(decisionTrace)
+		assert.Len(t, got.Rows, 1)
+		assert.False(t, got.More)
+	})
+}
+
+// Retention can delete usage records while their trace is still there. A
+// decision is then placed less exactly or not at all.
+func TestToolDecisions_UsageRecordsDeleted(t *testing.T) {
+	eachDecisionDB(t, func(f *decisionFixture) {
+		f.call(dev, decisionTrace, 1, 1, turn1)
+		f.step(1, decisionTrace, 2, 1, 1, "toolu_1")
+		f.call(dev, decisionTrace, 3, 2, turn2)
+		f.decide(dev, "step", "toolu_1", turn1)
+		f.decide(dev, "turn", "", turn2)
+		assert.Equal(t, map[string]string{"step": "step span 2 turn 1", "turn": "turn turn 2"}, f.places(decisionTrace))
+
+		purge := func(span string) {
+			require.NoError(t, f.db.Unscoped().Where("trace_span_id = ?", span).Delete(&models.LLMChatRecord{}).Error)
+		}
+		purge("0000000000000001")
+		assert.Equal(t, map[string]string{"step": "session", "turn": "turn turn 2"}, f.places(decisionTrace))
+		purge("0000000000000003")
+		assert.Empty(t, f.places(decisionTrace))
+		assert.Equal(t, agenttracing.NoCodingSession, f.read(decisionTrace).Missing)
+	})
+}
+
+func TestToolDecisions_ClockBehind(t *testing.T) {
+	eachDecisionDB(t, func(f *decisionFixture) {
+		f.call(dev, decisionTrace, 1, 1, turn1)
+		for rule, behind := range map[string]time.Duration{"a day": 24 * time.Hour, "more": 24*time.Hour + time.Minute} {
+			f.decide(dev, rule, "", turn1, func(d *models.ToolDecision) { d.DecidedAt = decisionT0.Add(time.Second - behind) })
+		}
+		assert.Equal(t, map[string]string{"a day": "turn turn 1"}, f.places(decisionTrace))
+	})
+}
+
 func TestToolDecisions_ScopeAndState(t *testing.T) {
 	eachDecisionDB(t, func(f *decisionFixture) {
 		assert.Equal(t, agenttracing.NoCodingSession, f.read(decisionTrace).Missing)

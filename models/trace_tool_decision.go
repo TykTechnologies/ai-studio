@@ -19,7 +19,8 @@ type DecisionSession struct {
 }
 
 // decisionsBefore is how long before the first call of a session its decisions
-// can have been made: a client's clock may be wrong by as much.
+// can have been made. Those of a client whose clock is further behind are not
+// found.
 const decisionsBefore = maxToolDecisionAhead
 
 // SessionToolDecisions returns what was denied or asked about in the sessions,
@@ -42,7 +43,7 @@ func SessionToolDecisions(db *gorm.DB, sessions []DecisionSession, started time.
 		return nil, nil
 	}
 	var out []ToolDecision
-	// The time only says which partitions are read.
+	// The time is there so that not every partition is read.
 	err := db.Where("decided_at >= ?", started.UTC().Add(-decisionsBefore)).
 		Where("session_id IN ? AND outcome IN ?", ids, []string{"deny", "ask"}).
 		Where(strings.Join(same, " OR "), args...).

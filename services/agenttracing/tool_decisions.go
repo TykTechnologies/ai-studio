@@ -38,18 +38,23 @@ type TraceDecision struct {
 type NoDecisionsReason string
 
 const (
-	NoCodingSession NoDecisionsReason = "no_coding_session" // no coding agent made its calls
+	// NoCodingSession: no stored call of the trace is one of a coding session. No
+	// coding agent made them, or retention has deleted their usage records.
+	NoCodingSession NoDecisionsReason = "no_coding_session"
 	// NoSignedInUser: the calls name no user, as usually with an App key
 	// instead of the developer's sign-in.
 	NoSignedInUser NoDecisionsReason = "no_user"
-	// NoDecisionsFound: none is stored with the App, user, session and agent type.
+	// NoDecisionsFound: none is stored with the App, user, session and agent type
+	// of the newest maxDecisionSources coding sessions.
 	NoDecisionsFound NoDecisionsReason = "not_found"
 )
 
 // TraceDecisions is the decisions of a trace, oldest first.
 type TraceDecisions struct {
 	Rows []TraceDecision
-	// More is set when there are others: Rows has only the latest.
+	// More is set when there are others: Rows has only the latest. It doesn't say
+	// that the trace has coding sessions beyond the newest maxDecisionSources, in
+	// which decisions are not looked for.
 	More bool
 	// Missing is only there without Rows.
 	Missing NoDecisionsReason
@@ -59,7 +64,8 @@ type TraceDecisions struct {
 // the coding sessions of a trace session.
 //
 // The client chooses a decision's IDs, so they only count within the App, user,
-// session and agent type it is of. Its time is never used for a match.
+// session and agent type it is of. Its time places it nowhere, but one from more
+// than a day before the coding sessions began is left out.
 func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (out TraceDecisions, err error) {
 	db, scope, err := l.open(ctx, v)
 	if err != nil {
@@ -69,7 +75,7 @@ func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (o
 	if err != nil {
 		return out, notFound(err)
 	}
-	units, total, err := models.TraceCodingSessions(db, scope, sess.AppID, sess.ID, 0, maxDecisionSources)
+	units, _, err := models.TraceCodingSessions(db, scope, sess.AppID, sess.ID, 0, maxDecisionSources)
 	if err != nil {
 		return out, err
 	}
@@ -104,7 +110,6 @@ func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (o
 		out.Missing = NoSignedInUser
 		return out, nil
 	}
-	out.More = total > int64(len(units))
 	if len(rows) > maxTraceDecisions {
 		rows, out.More = rows[:maxTraceDecisions], true
 	}

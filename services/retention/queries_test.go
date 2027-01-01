@@ -187,6 +187,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"models/repository_usage.go", recordsOnly, "read", "the calls of a revision; UsageOfRevision says when some may be deleted"},
 	{"models/session_governance.go", recordsOnly, "SessionAutonomy", "how one coding session runs, for the cap its page shows; the guard warns (CodingSessions)"},
 	{"models/session_usage.go", recordsOnly, "var SessionTurns", "the calls of coding sessions; the guard warns (CodingSessions)"},
+	{"models/trace_tool_decision.go", recordsOnly, "TraceCallOwners TraceTurns", "which session made the calls of a trace: without it the trace places a decision in the session only, or doesn't have it. Tool decisions still lists it; the guard warns (CodingSessions)"},
 	{"services/compliance/event_record.go", recordsOnly, "EventRecord EventsByRequest", "single events; the guard warns (ComplianceOverview)"},
 	{"services/developercosts/roller.go", recordsOnly, "countNew lastRecord", "finds the days with new calls, which count then reads"},
 	{"services/guardrail_exceptions.go", recordsOnly, "checkExceptionSourceEvent", "one event; the guard warns (GuardrailReports)"},

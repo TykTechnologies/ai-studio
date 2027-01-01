@@ -18,7 +18,6 @@ import (
 
 // The matching has its tests in services/agenttracing.
 func TestAgentTraceToolDecisions(t *testing.T) {
-	withDeviceGrant(t, true)
 	f := newTraceLinkFixture(t)
 	f.trace(1, 2)
 	const turn = "11111111-1111-4111-8111-111111111111"
@@ -81,13 +80,15 @@ func TestAgentTraceToolDecisions(t *testing.T) {
 	f.api.service.AgentTracing = &stoppedTracing{}
 	code, _ = f.get(f.api.listAgentTraceToolDecisions, grants, params, "", nil)
 	assert.Equal(t, http.StatusServiceUnavailable, code)
-	withDeviceGrant(t, false)
-	code, _ = f.get(f.api.listAgentTraceToolDecisions, grants, params, "", nil)
-	assert.Equal(t, http.StatusPaymentRequired, code)
+	if !agenttracing.IsEnterpriseAvailable() {
+		f.api.service.AgentTracing = nil
+		code, body = f.get(f.api.listAgentTraceToolDecisions, grants, params, "", nil)
+		assert.Equal(t, http.StatusPaymentRequired, code)
+		assert.NotContains(t, body, "Sign-in")
+	}
 }
 
 func TestAgentTraceToolDecisions_Empty(t *testing.T) {
-	withDeviceGrant(t, true)
 	api, admin, _ := setupAuthzAPI(t)
 	f := traceLinkFixtureOf(t, workspaceFixtureOf(t, api))
 	f.trace(1)

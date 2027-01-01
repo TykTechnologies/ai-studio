@@ -44,15 +44,17 @@ type AgentTraceToolDecision struct {
 type AgentTraceToolDecisionList struct {
 	Data []AgentTraceToolDecision `json:"data"`
 	// HasMore is set when there are more: Data has the latest 500.
+	// It is not about coding sessions: only the newest 100 are searched.
 	HasMore bool `json:"has_more"`
 	// MissingReason is only there when Data is empty. None of its values says that
-	// tool rules decided nothing.
+	// tool rules decided nothing. no_coding_session can also be because usage
+	// records were deleted.
 	MissingReason agenttracing.NoDecisionsReason `json:"missing_reason,omitempty" swaggertype:"string" enums:"no_coding_session,no_user,not_found"`
 }
 
 // listAgentTraceToolDecisions godoc
 // @Summary List what tool rules decided in an agent session (Enterprise)
-// @Description What tool rules denied or asked about in the coding sessions of the trace, or would have (mode log_only), oldest first. match says how near a decision could be placed: step (the step has its tool call ID), turn (the turn has its turn ID) or session (only the coding session is the same). Decisions match by the IDs that the client reported, within one App, user, session and agent type, never by time. These IDs are no proof. missing_reason says why there are none: no_coding_session, no_user (the model calls name no signed-in user, as usually with an App key instead of the developer's sign-in) or not_found. Needs permission to read tool decisions as well as traces.
+// @Description What tool rules denied or asked about in the coding sessions of the trace, or would have (mode log_only), oldest first. match says how near a decision could be placed: step (the step has its tool call ID), turn (the turn has its turn ID) or session (only the coding session is the same). Decisions match by the IDs that the client reported, within one App, user, session and agent type, never by time. These IDs are no proof. Only the newest 100 coding sessions of the trace are searched, and has_more does not say that there are others. missing_reason says why there are none: no_coding_session (no stored call of the trace is one of a coding session), no_user (the model calls name no signed-in user, as usually with an App key instead of the developer's sign-in) or not_found. Needs permission to read tool decisions as well as traces.
 // @Tags agent-tracing
 // @Produce json
 // @Param session_id path string true "Session id (UUID)"
@@ -64,7 +66,7 @@ type AgentTraceToolDecisionList struct {
 // @Failure 503 {object} ErrorResponse
 // @Router /agent-tracing/sessions/{session_id}/tool-decisions [get]
 func (a *API) listAgentTraceToolDecisions(c *gin.Context) {
-	if !mayAlsoRead(c, authz.Read("tool-decisions")) || !requireDeviceGrant(c) {
+	if !mayAlsoRead(c, authz.Read("tool-decisions")) {
 		return
 	}
 	id, ok := sessionIDParam(c)
