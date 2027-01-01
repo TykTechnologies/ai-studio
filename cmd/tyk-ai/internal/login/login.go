@@ -8,6 +8,7 @@
 package login
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -73,6 +74,20 @@ type Manager struct {
 	InFile bool
 	// InFileCommand is the command that errors name to do so, "" for a login.
 	InFileCommand string
+
+	// only is the one login whose tokens this Manager gives (As).
+	only string
+}
+
+// ErrOtherLogin: the agent has been signed in again since, maybe by another user.
+var ErrOtherLogin = errors.New("another sign-in has replaced this one")
+
+// As returns a Manager whose Token is only ever that of the login with this ID
+// (Login), and ErrOtherLogin once another one has replaced it.
+func (m *Manager) As(id string) *Manager {
+	only := *m
+	only.only = id
+	return &only
 }
 
 // record is a login without its tokens.
@@ -82,6 +97,9 @@ type record struct {
 	Store  string `json:"store"`
 	// ID names this login: signing in again gives another one.
 	ID string `json:"id,omitempty"`
+	// User is the user as Studio names them, always in the same way, "" from an
+	// older Studio. It does not say who that is.
+	User string `json:"user,omitempty"`
 	// RefreshSent identifies the refresh token last sent to Studio. While it
 	// is still the stored one, no answer came: Studio may have used it up.
 	RefreshSent string `json:"refresh_sent,omitempty"`
@@ -104,6 +122,9 @@ type tokens struct {
 	Refresh   string    `json:"refresh_token"`
 	ExpiresAt time.Time `json:"expires_at"` // by the local clock, from expires_in
 	Lifetime  int       `json:"lifetime_seconds"`
+	Login     string    `json:"login,omitempty"` // record.ID
+
+	user string // record.User
 }
 
 func (t tokens) left(now time.Time) time.Duration { return t.ExpiresAt.Sub(now) }
@@ -224,11 +245,18 @@ func (m *Manager) find(t cliflags.Target) (record, error) {
 // it apart from an earlier or later one. ID is "" for a login that was stored
 // before there were IDs and not refreshed since.
 func (m *Manager) Login(t cliflags.Target) (login cliflags.Target, id string, err error) {
+	login, id, _, err = m.LoginUser(t)
+	return login, id, err
+}
+
+// LoginUser is Login with the user: an ID that is the same for each of their
+// logins, "" if an older Studio did not say it.
+func (m *Manager) LoginUser(t cliflags.Target) (login cliflags.Target, id, user string, err error) {
 	rec, err := m.find(t)
 	if err != nil {
-		return t, "", err
+		return t, "", "", err
 	}
-	return rec.target(), rec.ID, nil
+	return rec.target(), rec.ID, rec.User, nil
 }
 
 func (m *Manager) file() secret.Store { return secret.File{Dir: m.Dir.Logins()} }
@@ -270,15 +298,16 @@ func (m *Manager) load(ctx context.Context, rec record) (tokens, error) {
 
 // put writes tok to the store that rec names. It sets rec.ID if it has none.
 func (m *Manager) put(ctx context.Context, rec *record, tok tokens) error {
-	b, err := json.Marshal(tok)
-	if err != nil {
-		return err
-	}
 	if err := userdir.MakeDir(m.Dir.Logins()); err != nil {
 		return err
 	}
 	if rec.ID == "" {
 		rec.ID = random()
+	}
+	tok.Login = rec.ID
+	b, err := json.Marshal(tok)
+	if err != nil {
+		return err
 	}
 	s, err := m.store(*rec)
 	if err != nil {
@@ -346,7 +375,7 @@ func (m *Manager) lock(ctx context.Context, key string, wait bool) (unlock func(
 		return nil, err
 	}
 	for {
-		ok, err := tryLock(f)
+		ok, err := userdir.TryLock(f)
 		if ok {
 			return func() { _ = f.Close() }, nil
 		}
@@ -424,6 +453,10 @@ func (m *Manager) current(ctx context.Context, t cliflags.Target) (record, token
 		return rec, tokens{}, err
 	}
 	tok, err := m.load(ctx, rec)
+	// The two are not written at the same moment, so both have to say it.
+	if m.only != "" && (rec.ID != m.only || err == nil && tok.Login != "" && tok.Login != m.only) {
+		return rec, tokens{}, ErrOtherLogin
+	}
 	return rec, tok, err
 }
 
@@ -472,6 +505,7 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 		next.Refresh = tok.Refresh
 	}
 	rec.RefreshSent, rec.RetryAfter, rec.Silent = "", time.Time{}, false
+	rec.User = cmp.Or(rec.User, next.user) // it does not change during a login
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
 	if err := m.save(saveCtx, &rec, next); err != nil {

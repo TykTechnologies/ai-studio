@@ -153,6 +153,50 @@ func TestImport_Postgres(t *testing.T) {
 	})
 }
 
+// What vendors bill is for reports only: it is no chat record, and changes nothing
+// that budgets and the anomaly detection read.
+func TestImport_CostsStayApart_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrate(t, db)
+		require.NoError(t, db.AutoMigrate(append(models.AnalyticsModels(), &models.UsageDaily{}, &models.AgentSpendDay{})...))
+		now := &clock{}
+		now.set("2026-12-13 05:00")
+		user := &models.User{Email: "a@example.com"}
+		require.NoError(t, db.Create(user).Error)
+		require.NoError(t, db.Create(&models.LLMChatRecord{TimeStamp: now.at.AddDate(0, 0, -1), UserID: user.ID, Cost: 10, Currency: "USD"}).Error)
+		connector(t, db)
+		contents := func() map[string][]map[string]any {
+			tables, err := db.Migrator().GetTables()
+			require.NoError(t, err)
+			out := map[string][]map[string]any{}
+			for _, table := range tables {
+				if table == "vendor_usage_days" || table == "vendor_connectors" || strings.HasPrefix(table, "sqlite_") {
+					continue
+				}
+				var rows []map[string]any
+				require.NoError(t, db.Table(table).Find(&rows).Error)
+				out[table] = rows
+			}
+			return out
+		}
+		before := contents()
+		require.Len(t, before["llm_chat_records"], 1)
+
+		cost := int64(5e9)
+		newImporter(db, &fake{fetch: func(time.Time) ([]models.VendorUsageDay, error) {
+			var rows []models.VendorUsageDay
+			for _, product := range models.VendorCostProducts {
+				rows = append(rows, models.VendorUsageDay{Product: product, ActorType: models.VendorActorUser, Actor: "a@example.com", Currency: "USD", CostNanos: &cost})
+			}
+			return rows, nil
+		}}, now, leading()).pass(context.Background())
+		var n int64
+		require.NoError(t, db.Model(&models.VendorUsageDay{}).Count(&n).Error)
+		require.EqualValues(t, 31*len(models.VendorCostProducts), n)
+		assert.Equal(t, before, contents())
+	})
+}
+
 // Two replicas that both believe to lead import a day once.
 func TestImport_TwoReplicas_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {

@@ -65,9 +65,11 @@ type Vendor struct {
 // Field is a setting of a connector. It is stored in clear and returned, so
 // Pattern must be narrow: a credential is refused in any case.
 type Field struct {
-	Key     string         `json:"key"`
-	Label   string         `json:"label"`
-	Help    string         `json:"help"`
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Help  string `json:"help"`
+	// Switch is a setting that is "on" or left out. All others are required.
+	Switch  bool           `json:"switch"`
 	Pattern *regexp.Regexp `json:"-"`
 }
 

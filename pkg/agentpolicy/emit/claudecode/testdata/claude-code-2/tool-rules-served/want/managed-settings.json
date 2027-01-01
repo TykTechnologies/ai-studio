@@ -1,0 +1,38 @@
+{
+  "allowManagedHooksOnly": true,
+  "forceLoginGatewayUrl": "https://studio.example.com/x/claude-code",
+  "forceLoginMethod": "gateway",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "/opt/tyk-ai/tyk-ai",
+            "onFailure": "block",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "/opt/tyk-ai/tyk-ai",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

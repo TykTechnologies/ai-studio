@@ -211,6 +211,9 @@ func InitModels(db *gorm.DB) error {
 		&PerformanceRollupHour{},
 		&PerformanceRouterHour{},
 		&PerformanceRollupState{},
+		// What coding agents cost per user and day (TAS-116, agent_spend.go)
+		&AgentSpendDay{},
+		&AgentSpendState{},
 		// Retention of chat records, proxy logs and compliance events
 		// (TAS-108, retention.go)
 		&RetentionSetting{},

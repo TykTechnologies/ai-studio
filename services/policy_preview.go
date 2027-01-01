@@ -163,6 +163,15 @@ func notServed(agentType string) string {
 	return "AI Studio does not send " + agentType + " its settings: install the files for managed machines, and again for each new version."
 }
 
+// FirstToolRulesNote is what an admin has to do for the first tool rules of an
+// assigned pack.
+const FirstToolRulesNote = "This policy now has tool rules, and its current version has none. " +
+	"After you publish it, make new files for managed machines and install them on every machine. Until then, its tool rules do not apply there, or not fully."
+
+func hasToolRules(p *agentpolicy.Policy) bool {
+	return p.ToolRules != nil && len(p.ToolRules.Rules) > 0
+}
+
 // assignedAgentTypes are the agent types that assignments put a policy in
 // force for. One for a whole project stands for those with settings; for the
 // others there is WholeProjectNote.
@@ -249,6 +258,8 @@ type PolicyPreviewInput struct {
 	AgentTypes []string
 	// Delivery is by default how each agent type gets an assigned policy.
 	Delivery emit.Delivery
+	// Platform is as in emit.Input.
+	Platform string
 	// StudioURL is Studio's base URL, and SignInURL the one of the sign-in for
 	// an agent type.
 	StudioURL string
@@ -276,7 +287,8 @@ type PolicyPreview struct {
 	Checksum       string               `json:"checksum"`
 	Agents         []AgentPolicyPreview `json:"agents"`
 	// Note is WholeProjectNote, if the pack is assigned that way, after
-	// CommunityPolicyNote in the Community Edition.
+	// CommunityPolicyNote in the Community Edition, and then
+	// FirstToolRulesNote if it applies.
 	Note string `json:"note,omitempty"`
 }
 
@@ -351,6 +363,9 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 	if !config.IsEnterprise() {
 		out.Note = strings.TrimSpace(CommunityPolicyNote + " " + out.Note)
 	}
+	if config.IsEnterprise() && len(assignments) > 0 && current != nil && hasToolRules(policy) && !hasToolRules(current) {
+		out.Note = strings.TrimSpace(out.Note + " " + FirstToolRulesNote)
+	}
 	types := in.AgentTypes
 	if len(types) == 0 {
 		types = append(policyEmitters.AgentTypes(), assigned...)
@@ -362,7 +377,7 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 			return nil, err
 		}
 		input := emit.Input{
-			Policy: policy, AgentType: t, Delivery: in.Delivery, Project: project,
+			Policy: policy, AgentType: t, Delivery: in.Delivery, Platform: in.Platform, Project: project,
 			AgentSlug: models.AgentTypeSlug(t), StudioURL: in.StudioURL, SignInURL: in.SignInURL(t),
 		}
 		if input.Delivery == "" {

@@ -1,0 +1,32 @@
+[
+  {
+    "code": "requires",
+    "message": "A locked list of allowed MCP servers blocks every Codex plugin. To allow plugins, leave the MCP section on default."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.allow",
+    "message": "The user can give any remote server the allowed name wiki. To prevent that, add the server's URL to the entry. The name does not allow a local command."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, tool calls run unchecked."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "message": "The hook is only in the machine's files, not in the settings that AI Studio serves after sign-in. If this is the first tool rule of a policy in use, or the first time it logs MCP servers, make a new machine pack and install it on every machine. Until then, this does not apply there, or not fully."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "platform": "windows",
+    "message": "These files have the path of tyk-ai on macOS and Linux. For Windows, use the machine pack for Windows."
+  },
+  {
+    "code": "unsupported",
+    "field": "mcp.mode",
+    "message": "The agent has no such setting. The lists of MCP servers are enforced, not only logged."
+  }
+]

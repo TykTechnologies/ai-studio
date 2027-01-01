@@ -19,10 +19,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/hook"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 )
 
 // policyFixture is a Studio that signs in and serves a policy, and a user.
@@ -402,8 +404,8 @@ func TestPolicyHelper_Program(t *testing.T) {
 	require.NoError(t, err, "%s", out)
 	require.NoError(t, os.WriteFile(filepath.Join(elsewhere, "tyk-ai-policy.json"), []byte(`{"studio":"https://wrong.example.com"}`), 0o644))
 
-	helper := func(program string) string {
-		cmd := exec.Command(program)
+	helper := func(program string, args ...string) string {
+		cmd := exec.Command(program, args...)
 		cmd.Dir = elsewhere
 		cmd.Env = append(os.Environ(), "HOME="+dir, "XDG_CONFIG_HOME="+filepath.Join(dir, "config"), "LocalAppData="+filepath.Join(dir, "config"), "PATH="+elsewhere)
 		var stdout, stderr bytes.Buffer
@@ -411,6 +413,14 @@ func TestPolicyHelper_Program(t *testing.T) {
 		assert.Error(t, cmd.Run())
 		assert.Empty(t, stdout.String())
 		return stderr.String()
+	}
+	// It starts itself like this in the background, and takes nothing else.
+	seed := toolrule.SeedPath(runtime.GOOS, hook.AgentType(policyAgent))
+	if _, err := os.Stat(seed); err != nil {
+		assert.Contains(t, helper(program, syncArgs(policyAgent)...), seed)
+	}
+	for _, args := range [][]string{{"hook", policyAgent}, {"hook", "--sync", "codex"}, append(syncArgs(policyAgent), "x"), {"policy"}} {
+		assert.Contains(t, helper(program, args...), "it takes no arguments", args)
 	}
 	conf := filepath.Join(admin, "tyk-ai-policy.json")
 	assert.Contains(t, helper(program), conf+" is missing")

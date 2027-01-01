@@ -1,0 +1,42 @@
+[
+  {
+    "code": "requires",
+    "message": "Codex fetches served settings with its built-in sign-in, which needs an operating system keyring. Without one, such as on a server or in CI, deliver the settings to the machine and use the token helper."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, it blocks every tool call too, because the policy has a rule that denies while the rules are unavailable. Each developer has to sign in once with tyk-ai login. Until then, the rules of the installed machine pack apply, without later changes, and AI Studio does not get the decisions."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook is only in the machine's files, not in the settings that AI Studio serves after sign-in. If this is the first tool rule of a policy in use, or the first time it logs MCP servers, make a new machine pack and install it on every machine. Until then, this does not apply there, or not fully."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The machine's files say that a call is blocked if the hook fails. If you add the first rule that denies while the rules are unavailable to a policy in use, install its new machine pack too. Until then, calls still run when the hook fails."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "platform": "windows",
+    "message": "These files have the path of tyk-ai on macOS and Linux. For Windows, use the machine pack for Windows."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "Developers have no interactive terminal sessions in Codex with these settings."
+  },
+  {
+    "code": "may_fail",
+    "field": "tool_rules.rules",
+    "message": "Codex cannot ask the user in a hook. It denies the calls for which these rules ask: \"push\"."
+  },
+  {
+    "code": "not_enforced",
+    "field": "tool_rules.rules",
+    "message": "For Codex, also lock the Sandbox section. Tool rules for Codex rely on it. Choose a mode other than off."
+  }
+]

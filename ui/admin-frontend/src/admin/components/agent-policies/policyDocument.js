@@ -205,7 +205,7 @@ export const SECTIONS = [
     key: "tool_rules",
     title: "Tool rules",
     description:
-      "Rules that AI Studio's own hook checks before the agent uses a tool, and records. Deny wins over ask, and ask over allow. A call that no rule matches is left to the agent's own permissions.",
+      "Rules that AI Studio's own hook checks before the agent uses a tool, and records. Deny wins over ask, and ask over allow. A call that no rule matches is left to the agent's own permissions. Each developer has to sign in once with tyk-ai login: before that, the rules of the installed machine pack apply, without later changes.",
     enterprise: true,
     start: { rules: [] },
     // Shown while the section is in use.

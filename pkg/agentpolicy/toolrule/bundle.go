@@ -98,6 +98,17 @@ func Verify(raw []byte, trusted map[string]ed25519.PublicKey, now time.Time) (*B
 	return b, nil
 }
 
+// AnnouncedKeys returns the keys that a bundle names, if one of the trusted
+// keys signed it. Its dates do not count: an expired bundle still says which
+// keys came after its own.
+func AnnouncedKeys(raw []byte, trusted map[string]ed25519.PublicKey) (map[string]ed25519.PublicKey, error) {
+	b, err := verify(raw, trusted)
+	if err != nil {
+		return nil, err
+	}
+	return b.Keys, nil
+}
+
 func verify(raw []byte, trusted map[string]ed25519.PublicKey) (*Bundle, error) {
 	var e envelope
 	if err := json.Unmarshal(raw, &e); err != nil {
@@ -144,6 +155,16 @@ func ParseSeed(raw []byte) (*Seed, *Bundle, error) {
 }
 
 var agentTypes = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// ProgramPath is where tyk-ai is on an operating system (a GOOS). A hook runs it
+// by this path, not by its name, so that it is the one that the machine pack has
+// checked.
+func ProgramPath(os string) string {
+	if os == "windows" {
+		return `C:\Program Files\tyk-ai\tyk-ai.exe`
+	}
+	return "/opt/tyk-ai/tyk-ai"
+}
 
 // SeedPath is where the seed file for an agent type is on an operating system
 // (a GOOS), next to tyk-ai-policy.json. It is fixed: an environment variable

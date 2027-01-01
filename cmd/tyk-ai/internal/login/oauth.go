@@ -184,6 +184,7 @@ func (m *Manager) exchange(ctx context.Context, t cliflags.Target, form url.Valu
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int    `json:"expires_in"`
+		User         string `json:"user"`
 	}
 	if err := m.post(ctx, t, "/oauth/token", form, &res, seeThrough); err != nil {
 		return tokens{}, err
@@ -192,7 +193,7 @@ func (m *Manager) exchange(ctx context.Context, t cliflags.Target, form url.Valu
 		return tokens{}, &answerError{kind: ErrUnexpected, unknown: true, detail: "200 without a usable token"}
 	}
 	return tokens{Access: res.AccessToken, Refresh: res.RefreshToken, Lifetime: res.ExpiresIn,
-		ExpiresAt: asked.Add(time.Duration(res.ExpiresIn) * time.Second)}, nil
+		ExpiresAt: asked.Add(time.Duration(res.ExpiresIn) * time.Second), user: res.User}, nil
 }
 
 // revoke ends the login in Studio: its refresh token's whole family.

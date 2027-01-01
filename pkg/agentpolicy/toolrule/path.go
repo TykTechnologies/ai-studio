@@ -2,6 +2,7 @@ package toolrule
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -64,6 +65,9 @@ type location struct {
 	// a device.
 	drive    string
 	segments []string
+	// unsure: it can also be another path. A rule that restricts and does not
+	// match it is then a gap, and nothing allows it.
+	unsure bool
 }
 
 // unknownDevice is the drive of a path such as \\?\GLOBALROOT\x or \\.\pipe\x.
@@ -78,6 +82,10 @@ const unknownDrive = "?"
 // remote is a path on a share, or on a device that has no drive's name. It can
 // be a file that also has a path on a drive.
 func (l location) remote() bool { return strings.HasPrefix(l.drive, "//") }
+
+func (l location) equal(o location) bool {
+	return l.abs == o.abs && l.drive == o.drive && l.unsure == o.unsure && slices.Equal(l.segments, o.segments)
+}
 
 func (l location) lower() location {
 	out := l
@@ -95,7 +103,11 @@ type file struct {
 	// lower are the same in lower case where the system usually ignores case.
 	// A rule that restricts then does so too.
 	lower []places
-	left  *work
+	// crossed are for a rule that restricts and starts from the home or the
+	// working directory, if links change one of those: the path as named from the
+	// directories without links, and the other way round. In lower case like lower.
+	crossed []places
+	left    *work
 }
 
 // places are a path and the directories that patterns start from.
@@ -103,6 +115,12 @@ type places struct {
 	path, cwd, home location
 	// share is the path on a share with the names of the server and the share.
 	share []string
+}
+
+// unsure reports whether the path, or the directory that a pattern with this
+// base starts from, can also be another one.
+func (p places) unsure(b base) bool {
+	return p.path.unsure || b == fromHome && p.home.unsure || b == fromCwd && p.cwd.unsure
 }
 
 func (p places) lower() places {
@@ -121,17 +139,43 @@ func newFile(c Call, left *work) subject {
 	if !cwd.abs {
 		cwd = location{} // relative paths still start there
 	}
-	for _, p := range []string{c.Path, c.ResolvedPath} {
+	linked := places{cwd: cwd, home: home}
+	if c.ResolvedCwd != "" {
+		linked.cwd = resolved(c.ResolvedCwd, windows)
+	}
+	if c.ResolvedHome != "" {
+		linked.home = resolved(c.ResolvedHome, windows)
+	}
+	cross := !linked.cwd.equal(cwd) || !linked.home.equal(home)
+	ignoresCase := windows || c.OS == "darwin"
+	for i, p := range []string{c.Path, c.ResolvedPath} {
 		if p == "" {
 			continue
 		}
-		at := places{path: locate(p, cwd, home, windows), cwd: cwd, home: home}
+		path := locate(p, cwd, home, windows)
+		at := places{path: path, cwd: cwd, home: home}
+		other := places{path: path, cwd: linked.cwd, home: linked.home}
+		if i == 1 {
+			at, other = other, at
+		}
 		f.paths = append(f.paths, at)
-		if windows || c.OS == "darwin" {
-			f.lower = append(f.lower, at.lower())
+		if ignoresCase {
+			f.lower, other = append(f.lower, at.lower()), other.lower()
+		}
+		if cross {
+			f.crossed = append(f.crossed, other)
 		}
 	}
 	return f
+}
+
+// resolved is a directory without links. One that is not known is not even the
+// one that a relative path starts from.
+func resolved(dir string, windows bool) location {
+	if l := locate(dir, location{}, location{}, windows); l.abs {
+		return l
+	}
+	return location{drive: unknownDevice}
 }
 
 // cutDevice cuts what starts a path of a Windows device.
@@ -151,6 +195,7 @@ func locate(p string, cwd, home location, windows bool) location {
 		return location{drive: unknownDevice}
 	}
 	if windows {
+		out.unsure = p != "" && PlaceOnWindows(p) == Elsewhere
 		p = strings.ReplaceAll(p, `\`, "/")
 		if device, ok := cutDevice(p); ok {
 			p = device
@@ -183,7 +228,7 @@ func locate(p string, cwd, home location, windows bool) location {
 	case strings.HasPrefix(p, "/"):
 		from.abs, from.drive = true, out.drive
 		if out.drive == "" {
-			from.drive = cwd.drive
+			from.drive, from.unsure = cwd.drive, cwd.unsure
 			if windows && from.drive == "" {
 				from.drive = unknownDrive
 			}
@@ -213,7 +258,7 @@ func locate(p string, cwd, home location, windows bool) location {
 			segments[i] = name
 		}
 	}
-	out.abs, out.drive = from.abs, from.drive
+	out.abs, out.drive, out.unsure = from.abs, from.drive, out.unsure || from.unsure
 	joined := strings.Join(append(append([]string{}, from.segments...), segments...), "/")
 	if out.abs {
 		joined = "/" + joined
@@ -244,7 +289,16 @@ func (f file) restricted(r *rule) (match bool, why gap) {
 		if m {
 			return true, 0
 		}
-		known = known && k
+		known = known && k && !p.unsure(r.path.base)
+	}
+	if r.path.base == fromHome || r.path.base == fromCwd {
+		for _, p := range f.crossed {
+			m, k := r.path.match(p, segments, f.left)
+			if m {
+				return true, 0
+			}
+			known = known && k && !p.unsure(r.path.base)
+		}
 	}
 	switch {
 	case !f.left.take(0):
@@ -259,7 +313,8 @@ func (f file) parts() int { return len(f.paths) }
 
 func (f file) allowed(part int, r *rule) (match bool, why gap) {
 	match, known := r.path.match(f.paths[part], r.path.segments, f.left)
-	return match && known && f.paths[part].path.drive != unknownDevice, 0
+	at := f.paths[part]
+	return match && known && at.path.drive != unknownDevice && !at.unsure(r.path.base), 0
 }
 
 // match compares a path with the pattern, whose segments are given in the

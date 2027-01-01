@@ -1,0 +1,49 @@
+allow_managed_hooks_only = true
+default_permissions = 'tyk'
+
+[allowed_permission_profiles]
+tyk = true
+tyk-read-only = true
+
+[features]
+hooks = true
+unified_exec_tty = false
+
+[hooks]
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+onFailure = 'block'
+timeout = 10
+type = 'command'
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+timeout = 10
+type = 'command'
+
+[permissions]
+[permissions.filesystem]
+deny_read = ['~/.tyk-ai-sandbox-lock']
+
+[permissions.tyk]
+extends = ':workspace'
+
+[permissions.tyk.filesystem]
+'~/.bashrc' = 'read'
+'~/.profile' = 'read'
+'~/.zlogin' = 'read'
+'~/.zlogin.zwc' = 'read'
+'~/.zprofile' = 'read'
+'~/.zprofile.zwc' = 'read'
+'~/.zshenv' = 'read'
+'~/.zshenv.zwc' = 'read'
+'~/.zshrc' = 'read'
+'~/.zshrc.zwc' = 'read'
+
+[permissions.tyk-read-only]
+extends = ':read-only'
+
+[windows]
+allowed_sandbox_implementations = ['elevated']

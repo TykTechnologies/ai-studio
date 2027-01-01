@@ -409,7 +409,9 @@ func (sel *selection) templateCandidate(input *ScriptInput, si int) (tplCandidat
 		if i < 0 || i >= len(input.Messages) || textParts(input.Messages[i]) != 1 {
 			return c, false
 		}
-		c.message = i
+		// The message's own role: a developer message is placed with system
+		// messages, whatever its segment's role (templateRole).
+		c.message, c.role = i, roleName(input.Messages[i].Role)
 	default:
 		if si != 0 {
 			return c, false

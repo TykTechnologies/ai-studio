@@ -214,7 +214,7 @@ func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error
 	defer unlock()
 	old, oldTok, oldErr := m.current(ctx, t)
 
-	rec := record{Studio: t.Studio, Agent: t.Agent, Store: secret.FileName}
+	rec := record{Studio: t.Studio, Agent: t.Agent, Store: secret.FileName, User: tok.user}
 	switch {
 	case m.InFile:
 		m.Message("Warning: the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())

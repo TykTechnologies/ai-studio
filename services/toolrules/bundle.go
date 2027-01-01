@@ -189,7 +189,7 @@ func Seed(db *gorm.DB, studioURL, agentType string, v *models.PolicyPackVersion)
 	if err != nil {
 		return nil, err
 	}
-	if policy.ToolRules == nil && (policy.MCP == nil || policy.MCP.Mode != agentpolicy.ModeLogOnly) {
+	if !policy.NeedsHook() {
 		return nil, nil
 	}
 	keys, err := Keys(db)
