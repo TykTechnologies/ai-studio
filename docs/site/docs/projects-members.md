@@ -224,7 +224,7 @@ An administrator can **pin** an App you built to a project for charging. Its req
 
 ## Refusals
 
-A refused request gets an error with a code that says why, in the format of the API you called (a spent budget is the exception, [below](#budget-refusals)):
+A refused request gets an error with a code that says why, in the format of the API you called. A spent budget has its code only in OpenAI's format ([below](#budget-refusals)):
 
 | Code | HTTP status | Why | What to do |
 |---|---|---|---|

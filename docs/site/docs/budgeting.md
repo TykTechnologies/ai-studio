@@ -78,7 +78,7 @@ In the Enterprise Edition you can also let requests go on with a [cheaper model]
 
 ### What the client gets
 
-| Status | Code | Why |
+| Status | Code (OpenAI's format only) | Why |
 |---|---|---|
 | 403 | `budget_exceeded` | The budget is used up |
 | 403 | `app_inactive` | The App has been deactivated |
@@ -117,7 +117,7 @@ For example, from an OpenAI provider's address under `/llm/rest/`:
 
 There is no `Retry-After` header. Coding agents may retry before they show the message:
 
-- **Codex** retries for about 7 seconds.
+- **Codex** (0.180.0) retries for about 7 seconds.
 - **Claude Code** (2.1.358) tries other models first after a 403. After a 503, it retries for about 3 minutes.
 
 ### Streams cut short
