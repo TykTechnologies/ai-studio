@@ -119,6 +119,7 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 - **A renamed tool counts as new.** It opens no alert, unless it hides text.
 - **All definitions are new again** after the context ledger gets a new key, and after an upgrade that changes how definitions are compared. Approve them again.
 - **Codex may not send the definitions of its MCP tools to the gateway.** Then no alert opens when one of these tools changes or hides text, and the tool isn't on the tab **Tool definitions**. This depends on the model. With models for which it uses its `exec` tool, such as `gpt-5.6-luna`, Codex sends only the MCP server's name and instructions, also after a call. With a model without `exec`, such as `gpt-5.4`, it sends the definitions, and changes open an alert. This was tested with Codex CLI 0.180.0. Allow only MCP servers that you have checked, with a [policy](./coding-agent-policies.md#mcp-servers).
+- **Hidden text in the description of an MCP tool opens no alert for Claude Code.** Claude Code strips invisible characters from these descriptions before it sends them, so the gateway doesn't see them, and the model doesn't get them. This was seen with Claude Code 2.1.358. Codex doesn't strip them: if it sends the definition, an alert opens.
 - **The tools of MCP servers in Claude Code** are checked once the model has loaded them, which by default it does before the first call. Tools that it never loads are not checked.
 - **Tools that the vendor provides or calls itself** are not checked, such as web search or an MCP server that the vendor connects to. The gateway doesn't see their definitions.
 - **Some agents don't say where the server's name ends.** Such a tool is listed under its whole name, without a server.
@@ -144,7 +145,7 @@ AI Studio also stores the namespace for both, and the agent type for a tool defi
 
 **To [erase a person's data](./agent-tracing.md#erasing-one-end-user), agent tracing must be on in AI Studio.** The erasure also removes the person's sessions from the alerts. Some can't be found by person:
 
-- While tracing is off in AI Studio, sessions are stored without whom the call was for.
+- While tracing is off in AI Studio, sessions are stored without whom the call was for: neither the `on_behalf_of` user nor an end user that the client names. The ID of a signed-in AI Studio user is stored with tracing on or off.
 - While tracing is off on a Microgateway, it reports only the user that the call's token or key names (`on_behalf_of`), not an end user that the client names.
 - Microgateways that are not upgraded to 2.4 don't report whom a call was for.
 
@@ -154,7 +155,7 @@ Such a session goes only if its call is in a trace that is erased. Otherwise it 
 
 - **An open alert about a change to something approved** stays until you approve the version, also after 90 days. The exception is an instruction file that was only ever seen as text that may be pasted. Its alert is deleted 90 days after the version was last seen.
 - **If you delete a user,** the alerts and sessions stay, with the user's ID only. This doesn't remove an end user that a client named in its calls, which can be the same person: erase the end user for that.
-- **[Erasing an end user](./agent-tracing.md#privacy-and-erasure)** in agent tracing also removes their sessions here. If agent tracing is off in AI Studio, there is no erasure. The person is then not stored for new sessions, but stays in older ones until those expire. If tracing is off on a Microgateway, it doesn't know an end user that only the client names, so an erasure can't find those sessions by that person. A Microgateway that isn't upgraded yet doesn't say for whom a call was made. An erasure finds its sessions only by session and call.
+- **[Erasing an end user](./agent-tracing.md#privacy-and-erasure)** in agent tracing also removes their sessions here, except those that it can't find, as described above.
 
 ### Who sees what
 

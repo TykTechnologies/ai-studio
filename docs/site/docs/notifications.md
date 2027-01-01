@@ -23,7 +23,7 @@ The Notification System aims to:
 
 Examples of events that might trigger notifications include:
 
-*   **[Budget Control](./llm-management.md#budget-control):**
+*   **[Budget Control](./budgeting.md#alerts) (Enterprise Edition):**
     *   Approaching spending limit threshold (80% and 100% of the budget, unless you [choose others](./budgeting.md#alerts)).
     *   Reaching or exceeding spending limit.
 *   **[User Management](./user-management.md):**
@@ -83,7 +83,7 @@ Administrators configure core notification settings:
 
 Users can manage their notification preferences in their profile settings:
 *   Opt-in/opt-out of specific notification categories
-*   Choose preferred delivery channels (e.g., receive budget alerts via email)
+*   Choose preferred delivery channels (e.g., receive budget alerts via email, in the Enterprise Edition)
 
 ## Integration
 
