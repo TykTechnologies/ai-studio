@@ -28,7 +28,7 @@ AI Studio shows the work of coding agents on two pages of the **Agents** menu. *
 | **People** | Named, when the call's user is known | Shown as pseudonyms without `trace-content` read. AI Studio users, such as the App owner, are named |
 | **What is one session** | The calls with one session ID, in one App and for one user | The calls with one session ID in one App. Calls without an ID are grouped by credential |
 | **Which session ID counts** | The agent's own, then `X-Tyk-Session-Id` | `X-Tyk-Session-Id`, then the agent's own |
-| **Kept for** | As long as the usage records | 30 days, content 7 days, unless you change it |
+| **Kept for** | No limit by default. A full administrator can have old usage records deleted. The session stays in the list, but its figures then lack those calls | 30 days, content 7 days, unless you change it |
 
 ## Go from one to the other
 
