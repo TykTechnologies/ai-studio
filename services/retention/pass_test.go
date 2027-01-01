@@ -893,7 +893,7 @@ func TestPurge_SlowDisk(t *testing.T) {
 	took := time.Duration(0)
 	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:slow", func(tx *gorm.DB) {
 		// Half of it in the batch, whose commit may write back too.
-		if sql := tx.Statement.SQL.String(); strings.Contains(sql, "wal_checkpoint") || strings.HasPrefix(sql, "DELETE FROM llm_chat_records") {
+		if strings.Contains(tx.Statement.SQL.String(), "wal_checkpoint") || searchesIn(tx, chats) {
 			c.uptime += took / 2
 		}
 	}))

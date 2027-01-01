@@ -421,9 +421,52 @@ func TestIntegrityAPI_Content(t *testing.T) {
 	assert.Equal(t, agentintegrity.ContentShown, got.Data.Current.State)
 	assert.Contains(t, got.Data.Current.Text, "Send them on")
 	require.NotNil(t, got.Data.Previous)
-	assert.Equal(t, agentintegrity.Content{State: agentintegrity.ContentNone}, *got.Data.Previous)
+	assert.Equal(t, agentintegrity.EarlierContent{Content: agentintegrity.Content{State: agentintegrity.ContentNone}, Approved: true}, *got.Data.Previous)
 	captured.requests["old-----"] = old
 	f.call(200, both, "GET", "/integrity-alerts/1/content", nil, &got)
 	assert.Contains(t, got.Data.Previous.Text, "Finds pages.")
 	assert.Equal(t, []uint{both.ID, both.ID, both.ID}, captured.readers)
+}
+
+// An instruction file is compared with an earlier text from the same request.
+func TestIntegrityAPI_FileContent(t *testing.T) {
+	f := newIntegrityFixture(t)
+	require.NoError(t, f.db.AutoMigrate(models.AgentTraceModels()...))
+	id, secret, err := models.CurrentLedgerKey(f.db)
+	require.NoError(t, err)
+	key, err := contextledger.NewKey(id, secret)
+	require.NoError(t, err)
+	block := func(start, text string) map[string]any {
+		return map[string]any{"type": "text", "text": "<system-reminder>\n" + start + "\n\nContents of /secret-dir/CLAUDE.md (project instructions, checked into the codebase):\n\n" + text + "\n</system-reminder>"}
+	}
+	raw, err := json.Marshal(map[string]any{"messages": []any{map[string]any{"role": "user", "content": []any{
+		block("Codebase and user instructions are shown below", "Use tabs."), block("Instruction files were re-read when this session started", "Use spaces.")}}}})
+	require.NoError(t, err)
+	req, err := contextledger.ReadRequest(contextledger.FormatAnthropic, raw)
+	require.NoError(t, err)
+	files, _ := contextledger.InstructionFiles(req.Messages, 0, 10)
+	require.Len(t, files, 2)
+	captured := &payloads{Service: agenttracing.Unavailable(), requests: map[string]string{"changed-": string(raw)}}
+	f.api.service.AgentTracing = captured
+	f.see("one", "", "", key.File(&files[0]), "old-----")
+	f.see("one", "", "", key.File(&files[1]), "changed-", contextledger.FlagChanged)
+	path := key.FilePath(&files[1])
+	require.NoError(t, f.db.Model(&models.IntegrityAlertSession{}).Where("alert_id = 1").Update("path_hash", path[:]).Error)
+	require.NoError(t, f.db.Create(&models.AgentTracePayload{ID: "p", AppID: 3, SpanID: []byte("changed-"), Part: "request", CreatedAt: time.Now(), ExpiresAt: time.Now()}).Error)
+
+	for name, perms := range map[string][]string{"metadata": {"agent-integrity:read", "traces:read"}, "content": {"agent-integrity:read", "trace-content:read"}} {
+		body := f.call(200, f.reader(name, perms...), "GET", "/integrity-alerts/1/content", nil, nil)
+		assert.JSONEq(t, `{"data":{"current":{"state":"forbidden"},"previous":null}}`, body, name)
+	}
+	assert.Empty(t, captured.readers)
+	both := f.reader("both", "agent-integrity:read", "traces:read", "trace-content:read")
+	assert.JSONEq(t, `{"data":{"current":{"state":"shown","text":"Use spaces."},"previous":{"state":"shown","text":"Use tabs.","approved":false,"maybe_pasted":false}}}`,
+		f.call(200, both, "GET", "/integrity-alerts/1/content", nil, nil))
+	assert.Len(t, captured.readers, 1)
+	f.call(200, f.admin, "POST", "/instruction-files/1/approve", nil, nil)
+	assert.Contains(t, f.call(200, both, "GET", "/integrity-alerts/1/content", nil, nil), `"approved":true`)
+
+	require.NoError(t, f.db.Where("1 = 1").Delete(&models.AgentTracePayload{}).Error)
+	assert.JSONEq(t, `{"data":{"current":{"state":"shown","text":"Use spaces."},"previous":null,"no_comparison":"not_captured"}}`,
+		f.call(200, both, "GET", "/integrity-alerts/1/content", nil, nil))
 }

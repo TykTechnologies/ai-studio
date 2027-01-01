@@ -7,7 +7,7 @@ import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog
 import { agentTypeName, apiError, formatTime } from "../components/coding-agents/format";
 import { callReason, tracePath } from "../components/coding-agents/traceLinks";
 import { Details, Reasons, useIntegrityActions } from "../components/integrity/integrityParts";
-import { COMBINED, KINDS, hides, notWatchedText, sessionCount, subjectName, userName } from "../components/integrity/integrityText";
+import { COMBINED, KINDS, changedInSession, hides, notWatchedText, sessionCount, subjectName, userName } from "../components/integrity/integrityText";
 import VersionContent from "../components/integrity/VersionContent";
 import { usePermissions } from "../context/PermissionsContext";
 import { integrityService } from "../services/integrityService";
@@ -125,6 +125,7 @@ const IntegrityAlertDetail = () => {
     );
   }
   const open = alert.status === "open";
+  const compare = !!alert.previous_version_id || changedInSession(alert);
   return (
     <>
       <TitleBox top="64px">
@@ -182,8 +183,8 @@ const IntegrityAlertDetail = () => {
           <Field label="Sessions">{sessionCount(alert)}</Field>
           {notWatchedText(alert.watch) && <Field label="Watching">{notWatchedText(alert.watch)}</Field>}
         </Grid>
-        <Heading>{alert.previous_version_id ? "What changed" : "Text"}</Heading>
-        <VersionContent key={`text ${alert.id}`} alertId={alert.id} compare={!!alert.previous_version_id} />
+        <Heading>{compare ? "What changed" : "Text"}</Heading>
+        <VersionContent key={`text ${alert.id}`} alertId={alert.id} kind={alert.kind} compare={compare} />
         <Heading>Sessions</Heading>
         <Sessions key={`sessions ${alert.id}`} alert={alert} catalog={catalog} />
       </ContentBox>

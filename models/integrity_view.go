@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -160,6 +161,33 @@ const alertSessionColumns = "alert_id, app_id, user_id, session_id, agent_type, 
 func ListIntegrityAlertSessions(db *gorm.DB, alertID uint, offset, limit int) (out []IntegrityAlertSession, err error) {
 	err = db.Select(alertSessionColumns).Where("alert_id = ?", alertID).Order("hiding_path DESC, seen_at DESC, app_id, user_id, session_id").Offset(offset).Limit(limit).Find(&out).Error
 	return out, err
+}
+
+// ListCapturedAlertSessions are the sessions of an alert whose call has a captured
+// request, the first seen first.
+func ListCapturedAlertSessions(db *gorm.DB, alertID uint, limit int) (out []IntegrityAlertSession, err error) {
+	err = db.Select(alertSessionColumns).Where("alert_id = ?", alertID).
+		Where("EXISTS (SELECT 1 FROM agent_trace_payloads p WHERE p.app_id = integrity_alert_sessions.app_id AND p.span_id = integrity_alert_sessions.span_id AND p.part = ?)", agenttrace.PartRequest).
+		Order("seen_at, app_id, user_id, session_id").Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// InstructionFileStatuses are the statuses of the versions of v's file name with
+// these hashes, in its namespace and by its rules and key. One that is not known is
+// left out.
+func InstructionFileStatuses(db *gorm.DB, v IntegrityVersionView, hashes [][]byte) (map[string]IntegrityStatus, error) {
+	out := map[string]IntegrityStatus{}
+	for batch := range slices.Chunk(hashes, integrityBatch) {
+		var rows []InstructionFileVersion
+		if err := db.Select("content_hash", "status").Where("namespace = ? AND name = ? AND hash_version = ? AND key_id = ? AND content_hash IN ?",
+			v.Namespace, v.Name, v.HashVersion, v.KeyID, batch).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[string(r.ContentHash)] = r.Status
+		}
+	}
+	return out, nil
 }
 
 // IntegrityVersionView is a version of a tool's definition or an instruction

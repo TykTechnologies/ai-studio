@@ -100,18 +100,15 @@ func TestManagedSettingsWarnings(t *testing.T) {
 		assert.Contains(t, string(got.Settings), "rm *")
 		assert.NotContains(t, string(got.Settings), "word:x")
 	}
-	// What each agent makes of the first rule.
-	for agentType, message := range map[string]string{
-		models.AgentTypeClaudeCode: "word:x: left out", models.AgentTypeCodex: "word:x also applies",
-	} {
+	for _, agentType := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex} {
 		var lines []string
 		for line := range strings.Lines(log.String()) {
-			if strings.Contains(line, message) {
+			if strings.Contains(line, "agent_type="+agentType) && strings.Contains(line, "code=partial") {
 				lines = append(lines, line)
 			}
 		}
 		require.Len(t, lines, 1, log.String())
-		for _, want := range []string{"level=WARN", "agent_type=" + agentType, "pack_id=eng", "pack_version=1", "code=partial", "field=permissions.deny"} {
+		for _, want := range []string{"level=WARN", "pack_id=eng", "pack_version=1", "field=permissions.deny"} {
 			assert.Contains(t, lines[0], want)
 		}
 	}
@@ -126,7 +123,7 @@ func TestManagedSettingsWarnings(t *testing.T) {
 	_, err = s.ForClaudeCode(nil, 0, studio, signIn)
 	require.NoError(t, err)
 	for _, agentType := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex} {
-		assert.Regexp(t, `agent_type=`+agentType+` .*code=requires .*without encryption`, log.String())
+		assert.Regexp(t, `agent_type=`+agentType+` .*code=requires field=telemetry.endpoint`, log.String())
 	}
 }
 
@@ -247,5 +244,5 @@ func TestUnservablePolicyInForce(t *testing.T) {
 		require.ErrorIs(t, err, ErrPolicyNotServable)
 	}
 	assert.Equal(t, 1, strings.Count(log.String(), "level=ERROR"), log.String())
-	assert.Contains(t, log.String(), "models.allow")
+	assert.Contains(t, log.String(), `reason="locked entries" fields=[models.allow]`)
 }

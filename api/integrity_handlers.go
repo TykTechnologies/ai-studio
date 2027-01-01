@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -137,11 +136,15 @@ type IntegrityLimitResponse struct {
 	LastAt    *time.Time           `json:"last_at"`
 }
 
-// IntegrityContentResponse are the texts of a version and the approved one it
-// differs from. Previous is null when there is none.
+// IntegrityContentResponse are the texts of a version and the one it is compared
+// with: the approved one of a tool, or an earlier one of an instruction file from the
+// same session. Previous is null when there is none.
 type IntegrityContentResponse struct {
-	Current  agentintegrity.Content  `json:"current"`
-	Previous *agentintegrity.Content `json:"previous"`
+	Current  agentintegrity.Content         `json:"current"`
+	Previous *agentintegrity.EarlierContent `json:"previous"`
+	// NoComparison is why an instruction file has no Previous: only_changed_lines,
+	// no_earlier_text, redacted_or_cut or not_captured.
+	NoComparison string `json:"no_comparison,omitempty"`
 }
 
 // IntegritySettingsResponse are the settings of integrity alerts.
@@ -547,8 +550,8 @@ func (a *API) integritySessionResponses(c *gin.Context, rows []models.IntegrityA
 	return out, nil
 }
 
-// @Summary Get the text of an integrity alert's version, and of the approved one before it
-// @Description Read from the payload that agent tracing captured of the last call that had it, for as long as that is kept. state is shown, forbidden (it needs traces read and trace-content read), not_captured, or redacted_or_cut. Hidden characters are written out, such as <U+202E>. Each payload read has an audit record.
+// @Summary Get the text of an integrity alert's version, and of the one before it
+// @Description For a tool definition, previous is the approved version. For an instruction file, it is an earlier text of the same path in the same request: the approved one if there is one (approved), and maybe_pasted if the user may have pasted it. Without one, no_comparison says why. Read from the payload that agent tracing captured of a call that had it, for as long as that is kept. state is shown, forbidden (it needs traces read and trace-content read), not_captured, or redacted_or_cut. Hidden characters are written out, such as <U+202E>. Each payload read has an audit record.
 // @Tags agent-integrity
 // @Produce json
 // @Param id path int true "Alert id"
@@ -566,29 +569,36 @@ func (a *API) getIntegrityAlertContent(c *gin.Context) {
 	}
 	viewer := agentTracingViewer(c)
 	viewer.CanReadContent = viewer.CanReadContent && authz.Can(c, authz.Read("traces"))
-	read := func(ctx context.Context, id uint) (*agentintegrity.Content, error) {
-		db := a.service.DB.WithContext(ctx)
+	ctx := c.Request.Context()
+	db := a.service.DB.WithContext(ctx)
+	read := func(id uint) (content agentintegrity.FileContent, err error) {
 		versions, _, err := models.ListIntegrityVersions(db, models.IntegrityVersionFilter{Kind: alert.Kind, ID: id}, 0, 1)
 		if err != nil {
-			return nil, err
+			return content, err
 		}
 		if len(versions) == 0 {
-			return &agentintegrity.Content{State: agentintegrity.ContentNone}, nil // no longer kept
+			content.Current.State = agentintegrity.ContentNone // no longer kept
+			return content, nil
 		}
-		content, err := agentintegrity.ReadContent(ctx, db, a.agentTracing(), viewer, agentAccessMeta(c), alert.Kind, versions[0])
-		return &content, err
+		if alert.Kind == models.IntegrityInstructionFile {
+			return agentintegrity.ReadFileContent(ctx, db, a.agentTracing(), viewer, agentAccessMeta(c), alert.ID, versions[0])
+		}
+		content.Current, err = agentintegrity.ReadContent(ctx, db, a.agentTracing(), viewer, agentAccessMeta(c), alert.Kind, versions[0])
+		return content, err
 	}
-	current, err := read(c.Request.Context(), alert.VersionID)
+	current, err := read(alert.VersionID)
 	if err != nil {
 		integrityError(c, err)
 		return
 	}
-	out := IntegrityContentResponse{Current: *current}
+	out := IntegrityContentResponse{Current: current.Current, Previous: current.Earlier, NoComparison: current.NoComparison}
 	if alert.PreviousVersionID != nil {
-		if out.Previous, err = read(c.Request.Context(), *alert.PreviousVersionID); err != nil {
+		previous, err := read(*alert.PreviousVersionID)
+		if err != nil {
 			integrityError(c, err)
 			return
 		}
+		out.Previous = &agentintegrity.EarlierContent{Content: previous.Current, Approved: true}
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
 }

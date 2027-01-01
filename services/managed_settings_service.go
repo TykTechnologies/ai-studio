@@ -29,7 +29,8 @@ type ManagedSettings struct {
 	// Checksum is "sha256:" and the hex SHA-256 of Settings, as Claude Code
 	// computes it. Only its served settings have one.
 	Checksum string
-	// Warnings say what the agent does not do as the policy says.
+	// Warnings say what the agent does not do as the policy says, for its user
+	// (emit.ForUsers).
 	Warnings []emit.Warning
 }
 
@@ -47,6 +48,8 @@ type ManagedSettingsService struct {
 // ErrPolicyNotServable: a policy is in force that cannot be put in the
 // agent's settings. It is logged once per version.
 var ErrPolicyNotServable = errors.New("the policy cannot be served")
+
+var errNoSettings = errors.New("it compiles to no settings")
 
 type managedSettingsKey struct {
 	agentType, packID, version, checksum, studioURL, signInURL string
@@ -115,9 +118,22 @@ func (s *ManagedSettingsService) forAgent(agentType string, delivery emit.Delive
 		if failed := s.failed[key]; failed != nil {
 			return nil, failed
 		}
-		err = fmt.Errorf("policy pack %q version %s: %w: %w", a.PackID, a.PackVersion, ErrPolicyNotServable, err)
-		slog.Error("managed settings: the policy in force cannot be served, so the agent may not start",
-			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "error", err)
+		// The reason can quote the policy, which fewer people can read than the log.
+		var fields []emit.Field
+		var unenforced *emit.UnenforcedError
+		var invalid *agentpolicy.ValidationError
+		reason := "not translated"
+		switch {
+		case errors.As(err, &unenforced):
+			reason, fields = "locked entries", unenforced.Fields
+		case errors.As(err, &invalid):
+			reason = "invalid policy"
+		case errors.Is(err, errNoSettings):
+			reason = "no settings"
+		}
+		err = fmt.Errorf("policy pack %q version %s: %w", a.PackID, a.PackVersion, ErrPolicyNotServable)
+		slog.Error("managed settings: the policy in force cannot be served, so the agent may not start. The policy's preview shows why",
+			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "reason", reason, "fields", fields)
 		if len(s.failed) >= maxCompiledSettings {
 			clear(s.failed)
 		}
@@ -128,17 +144,27 @@ func (s *ManagedSettingsService) forAgent(agentType string, delivery emit.Delive
 		return other, nil
 	}
 	// What the client does not enforce as the policy says. Logged when a
-	// version is first served, not on every fetch.
+	// version is first served, not on every fetch. The messages can quote the
+	// policy, which fewer people can read than the log.
+	type logged struct {
+		code  emit.WarningCode
+		field emit.Field
+	}
+	seen := map[logged]bool{}
 	for _, w := range warnings {
 		if w.Message == codex.ServedNeedsKeyring { // true of every policy
 			continue
 		}
-		msg := "managed settings: the agent does not follow a policy pack in full"
+		if seen[logged{w.Code, w.Field}] {
+			continue
+		}
+		seen[logged{w.Code, w.Field}] = true
+		msg := "managed settings: the agent does not follow a policy pack in full. The policy's preview has the details"
 		if w.Code == emit.WarnRecommended {
 			msg = "managed settings: recommendation for a policy pack"
 		}
 		slog.Warn(msg,
-			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "code", w.Code, "field", w.Field, "message", w.Message)
+			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "code", w.Code, "field", w.Field)
 	}
 	if len(s.compiled) >= maxCompiledSettings {
 		clear(s.compiled)
@@ -225,7 +251,7 @@ func compileManagedSettings(key managedSettingsKey, content string) (*ManagedSet
 	if err != nil {
 		return nil, nil, err
 	}
-	out := &ManagedSettings{PackID: key.packID, PackVersion: key.version, Warnings: res.Warnings}
+	out := &ManagedSettings{PackID: key.packID, PackVersion: key.version, Warnings: emit.ForUsers(policy, res.Warnings)}
 	if key.agentType == models.AgentTypeCodex {
 		// The client shows id and name as the source of a setting.
 		out.Settings, err = codex.Bundle(key.packID+"@"+key.version, "Policy "+key.packID+", version "+key.version, res.Files)
@@ -254,7 +280,7 @@ func compileManagedSettings(key managedSettingsKey, content string) (*ManagedSet
 		return out, res.Warnings, nil
 	}
 	// Settings without content are an error, never served.
-	return nil, nil, errors.New("it compiles to no settings")
+	return nil, nil, errNoSettings
 }
 
 // settingsChecksum hashes settings, compact JSON with sorted keys. Go

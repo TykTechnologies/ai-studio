@@ -18,6 +18,7 @@ import {
 } from "@mui/material";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import Section from "../components/common/Section";
+import RuleMatches from "../components/what-if/RuleMatches";
 import { levelText, leverText, reasonText } from "../components/what-if/levers";
 import { agentTypeName, apiError, formatMoney, formatTime } from "../components/coding-agents/format";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
@@ -124,9 +125,25 @@ const LeverResult = ({ lever, currency }) => {
   const title = leverText(lever);
   const level = lever.level && (
     <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-      {lever.projected ? "Calculated from" : "Works with"} {levelText(lever.level)}.
+      {lever.projected || lever.matches || lever.matches_withheld ? "Calculated from" : "Works with"} {levelText(lever.level)}.
     </Typography>
   );
+  if (lever.matches) {
+    return (
+      <Section title={title}>
+        {level}
+        <RuleMatches matches={lever.matches} rule={lever.params?.rule} outcome={lever.params?.outcome} />
+      </Section>
+    );
+  }
+  if (lever.matches_withheld) {
+    return (
+      <Section title={title}>
+        {level}
+        <Alert severity="info">The result comes from captured content, which you may not read.</Alert>
+      </Section>
+    );
+  }
   if (!lever.projected) {
     return (
       <Section title={title}>

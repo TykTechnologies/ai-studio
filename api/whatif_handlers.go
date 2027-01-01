@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
 	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -44,7 +45,8 @@ type WhatIfInput struct {
 type WhatIfLeverInput struct {
 	// ID is truncate_tool_results (max_tokens), unused_mcp_tools, model_routing
 	// (from, to_vendor, to_model), cache_lifetime (minutes: 5 or 60), budget
-	// (amount, per: day or month) or compression, which is not available yet.
+	// (amount, per: day or month), tool_rule (rule: mcp:server/tool as in a policy,
+	// outcome: deny or ask) or compression, which is not available yet.
 	ID     string         `json:"id"`
 	Params map[string]any `json:"params"`
 }
@@ -87,8 +89,8 @@ type WhatIfLeverResult struct {
 	Level contextledger.Level `json:"level" swaggertype:"string"`
 	// Skipped is why it was not applied, "" when it was: not_available,
 	// needs_sessions, needs_period, no_calls, model_not_used, no_mcp_tools,
-	// cache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools
-	// or currency. It has no figures then.
+	// cache_split, no_price, no_cache_lifetime, raw_expired, too_many_tools,
+	// currency, session_gone, row_limit or time_limit. It has no figures then.
 	Skipped models.WhatIfReason `json:"skipped" swaggertype:"string"`
 	// QualityUnknown says that nothing here tells whether the answers would do.
 	QualityUnknown bool `json:"quality_unknown"`
@@ -100,6 +102,62 @@ type WhatIfLeverResult struct {
 	// most, or days on which a budget was reached.
 	Items     []WhatIfResultItem `json:"items"`
 	ItemCount int                `json:"item_count"`
+	// Matches is the result of tool_rule, which has no figures, and null for others.
+	Matches *WhatIfMatches `json:"matches"`
+	// MatchesWithheld says that the matches were found in captured content, which
+	// the caller may not read.
+	MatchesWithheld bool `json:"matches_withheld"`
+}
+
+// WhatIfMatches are the recorded tool calls that a rule of a policy matches.
+type WhatIfMatches struct {
+	// Calls are the model calls of the scope, and CheckedCalls those whose tool
+	// calls are known. The other numbers are only of these.
+	Calls        int64 `json:"calls"`
+	CheckedCalls int64 `json:"checked_calls"`
+	// ToolCalls are calls of the rule's kind. NotEvaluable are those that the rule
+	// may match: the records do not tell. They are not in Matched.
+	ToolCalls    int64 `json:"tool_calls"`
+	Matched      int64 `json:"matched"`
+	NotEvaluable int64 `json:"not_evaluable"`
+	// Reasons say why, for each of the NotEvaluable. For input_not_captured,
+	// input_truncated, input_redacted, place_unknown and calls_inside, the hook on the
+	// developer's machine knows what is missing here. For hook_undecided it does not
+	// either: the call runs, and with a rule that is fail-closed it is blocked. For
+	// no_hook, no hook sees the call. For agent_unknown, the call does not say which
+	// agent it is from, so that is not known.
+	Reasons []WhatIfUnclear `json:"reasons"`
+	// Incomplete is why some calls were not checked: raw_expired, session_gone,
+	// row_limit or time_limit. Then there can be more matches.
+	Incomplete []models.WhatIfReason `json:"incomplete" swaggertype:"array,string"`
+	// Sessions are the 50 of SessionCount with most matches.
+	Sessions     []WhatIfMatchedSession `json:"sessions"`
+	SessionCount int                    `json:"session_count"`
+}
+
+// WhatIfUnclear are tool calls that a rule cannot be decided for.
+type WhatIfUnclear struct {
+	Reason models.WhatIfReason `json:"reason" swaggertype:"string"`
+	Calls  int64               `json:"calls"`
+}
+
+// WhatIfMatchedSession is a session with tool calls that a rule matches, or may
+// match.
+type WhatIfMatchedSession struct {
+	// SessionID is null for a session whose breakdown is gone or not made yet.
+	SessionID    *uint `json:"session_id"`
+	Matched      int64 `json:"matched"`
+	NotEvaluable int64 `json:"not_evaluable"`
+	// Calls are the last 50 of them, newest first.
+	Calls []WhatIfMatchedCall `json:"calls"`
+}
+
+// WhatIfMatchedCall is a tool call that a model asked for.
+type WhatIfMatchedCall struct {
+	CallID       uint      `json:"call_id"` // of the model call
+	At           time.Time `json:"at"`
+	Tool         string    `json:"tool"`
+	NotEvaluable bool      `json:"not_evaluable"`
 }
 
 // WhatIfResultItem is what a lever saves on a tool or MCP server, or what was
@@ -262,6 +320,13 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details boo
 			projects = append(projects, *r.Scope.ProjectID)
 		}
 		rollupIDs = append(rollupIDs, r.Scope.SessionRollupIDs...)
+		for _, l := range r.Levers {
+			if details && l.Matches != nil {
+				for _, s := range l.Matches.Sessions {
+					rollupIDs = append(rollupIDs, s.SessionRollupID)
+				}
+			}
+		}
 	}
 	userNames, err := models.AgentTraceNames(db, "user", users)
 	if err != nil {
@@ -296,6 +361,30 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details boo
 		}
 		return f
 	}
+	matches := func(m *models.WhatIfMatches) *WhatIfMatches {
+		if m == nil {
+			return nil
+		}
+		o := &WhatIfMatches{Calls: m.Calls, CheckedCalls: m.CheckedCalls, ToolCalls: m.ToolCalls, Matched: m.Matched, NotEvaluable: m.NotEvaluable,
+			Incomplete: append([]models.WhatIfReason{}, m.Incomplete...), Reasons: []WhatIfUnclear{}, Sessions: []WhatIfMatchedSession{}, SessionCount: m.SessionCount}
+		for _, r := range m.Reasons {
+			o.Reasons = append(o.Reasons, WhatIfUnclear(r))
+		}
+		if !details {
+			return o
+		}
+		for _, s := range m.Sessions {
+			one := WhatIfMatchedSession{Matched: s.Matched, NotEvaluable: s.NotEvaluable, Calls: []WhatIfMatchedCall{}}
+			if id, ok := sessions[s.SessionRollupID]; ok {
+				one.SessionID = &id
+			}
+			for _, call := range s.Calls {
+				one.Calls = append(one.Calls, WhatIfMatchedCall{call.RecordID, call.At, call.Tool, call.NotEvaluable})
+			}
+			o.Sessions = append(o.Sessions, one)
+		}
+		return o
+	}
 	out := make([]WhatIfRun, len(runs))
 	for i, r := range runs {
 		run := WhatIfRun{ID: r.ID, Name: r.Name, CreatedBy: r.CreatedBy, CreatedByName: userNames[r.CreatedBy], Own: r.CreatedBy == currentUserID(c), Shared: r.Shared,
@@ -324,8 +413,12 @@ func (a *API) whatIfRuns(c *gin.Context, runs []models.WhatIfResult, details boo
 			}
 		}
 		for _, l := range r.Levers {
+			withheld := l.Matches != nil && l.Level == contextledger.LevelPayload && !authz.Can(c, ledger.ReadContent)
+			if withheld {
+				l.Matches = nil
+			}
 			lever := WhatIfLeverResult{ID: l.ID, Params: l.Params, Level: l.Level, Skipped: l.Skipped, QualityUnknown: l.QualityUnknown,
-				Baseline: figures(l.Baseline), Projected: figures(l.Projected), Items: []WhatIfResultItem{}, ItemCount: l.ItemCount}
+				Baseline: figures(l.Baseline), Projected: figures(l.Projected), Items: []WhatIfResultItem{}, ItemCount: l.ItemCount, Matches: matches(l.Matches), MatchesWithheld: withheld}
 			if details {
 				for _, item := range l.Items {
 					lever.Items = append(lever.Items, WhatIfResultItem{item.Name, item.Blocks, item.Tokens, float64(item.CostNanos) / ledgerNanos})
@@ -348,7 +441,7 @@ func (a *API) answerWhatIfRun(c *gin.Context, status int, run models.WhatIfResul
 }
 
 // @Summary Calculate what coding agents' calls would have cost with something changed
-// @Description Calculates each lever on its own from the recorded calls of some sessions or of a period, in the background and without any call to a model (Enterprise). Read the run until its status is no longer running. All figures are estimates, only of the covered calls. A user can have one run calculated at a time.
+// @Description Calculates each lever on its own from the recorded calls of some sessions or of a period, in the background and without any call to a model (Enterprise). Read the run until its status is no longer running. All figures are estimates, only of the covered calls. A user can have one run calculated at a time. A tool_rule about commands or files reads captured content: it needs trace-content read, and the reads are audited.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -356,8 +449,10 @@ func (a *API) answerWhatIfRun(c *gin.Context, status int, run models.WhatIfResul
 // @Success 202 {object} WhatIfRunResponse
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 402 {object} models.ErrorResponse
+// @Failure 403 {object} models.ErrorResponse
 // @Failure 409 {object} models.ErrorResponse "The caller's last run is not done yet"
 // @Failure 500 {object} models.ErrorResponse
+// @Failure 503 {object} models.ErrorResponse "Agent tracing is off, or the audit trail cannot record the reads"
 // @Router /analytics/what-if [post]
 // @Security BearerAuth
 func (a *API) createWhatIfRun(c *gin.Context) {
@@ -377,6 +472,9 @@ func (a *API) createWhatIfRun(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !a.mayReadContent(c, in.Levers) {
+		return
+	}
 	run := models.WhatIfResult{Name: name, CreatedBy: currentUserID(c), Shared: in.Shared, ProjectID: scope.ProjectID, Scope: scope}
 	for _, l := range in.Levers {
 		run.Levers = append(run.Levers, models.WhatIfLever{ID: l.ID, Params: l.Params})
@@ -392,6 +490,31 @@ func (a *API) createWhatIfRun(c *gin.Context) {
 	default:
 		a.answerWhatIfRun(c, http.StatusAccepted, run)
 	}
+}
+
+// mayReadContent answers the request if levers need captured content and the caller
+// may not read it, or nobody can.
+func (a *API) mayReadContent(c *gin.Context, in []WhatIfLeverInput) bool {
+	levers := make([]models.WhatIfLever, len(in))
+	for i, l := range in {
+		levers[i] = models.WhatIfLever{ID: l.ID, Params: l.Params}
+	}
+	if !ledger.ReadsContent(levers) {
+		return true
+	}
+	if !authz.Can(c, ledger.ReadContent) {
+		c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(ledger.ReadContent))
+		return false
+	}
+	err := error(agenttracing.ErrDisabled)
+	if reader, ok := a.agentTracing().(agenttracing.ToolInputReader); ok {
+		err = reader.ToolInputs(c.Request.Context(), agentTracingViewer(c), 0, nil, "", agentAccessMeta(c), nil)
+	}
+	if err != nil {
+		respondAgentContent(c, nil, err)
+		return false
+	}
+	return true
 }
 
 // @Summary List what-if runs
