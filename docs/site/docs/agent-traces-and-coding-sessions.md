@@ -201,9 +201,10 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 | `traces` and `analytics` read | The links connect a trace to a coding session, which names the user |
 | `traces` and `proxy-logs` read | A proxy log has the ID of its trace step. It names the user, or the user the agent acted for |
 | `traces` and `tool-decisions` read | A tool decision belongs to a user, and its IDs lead to a place in the trace: for Claude Code usually the exact step, for Codex the turn |
+| `traces` and `compliance` read | The [compliance event](./coding-agent-tool-rules.md#compliance-events) of a tool rule can have the session ID next to the user's ID. Only sessions with such an event are affected: a call was denied, would have been denied, or couldn't be fully checked. The event shows the user's ID only; the name needs `users` read |
 | `traces` read alone | Someone who already knows a person's ID, email address or session ID can filter by it, and so find that person's sessions and pseudonym |
 
-The built-in roles Viewer, Editor and Auditor have both `traces` and `analytics` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs` and `tool-decisions` read closes the first three of these ways, but not the last. **There can be others:** anything that shows a user next to a call's request ID or session ID can connect the two. So don't rely on a role to keep people in traces anonymous.
+The built-in roles Viewer, Editor and Auditor have `traces`, `analytics`, `compliance` and `users` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs`, `tool-decisions` and `compliance` read closes the first four of these ways, but not the last. **There can be others:** anything that shows a user next to a call's request ID or session ID can connect the two. So don't rely on a role to keep people in traces anonymous.
 
 **Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, proxy logs (without their bodies), the context ledger, tool decisions and compliance events.
 
