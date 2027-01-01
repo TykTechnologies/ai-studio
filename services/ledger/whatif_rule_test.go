@@ -1,6 +1,8 @@
 package ledger
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -32,12 +34,20 @@ func asksFor(tools ...string) obj {
 func named(g *gateway) sessionRows {
 	rows := g.arrived()
 	for i := range rows.records {
-		rows.records[i].RequestID = g.id + "-" + rows.records[i].RequestID
+		r := &rows.records[i]
+		r.RequestID = g.id + "-" + r.RequestID
+		r.TraceSpanID = traceSpan(r.RequestID)
 	}
 	for i := range rows.calls {
 		rows.calls[i].RequestID = g.id + "-" + rows.calls[i].RequestID
 	}
 	return rows
+}
+
+// traceSpan is the span of a request's model call in agent tracing.
+func traceSpan(request string) string {
+	sum := sha256.Sum256([]byte(request))
+	return hex.EncodeToString(sum[:8])
 }
 
 func (h *hub) recordID(request string) uint {
@@ -282,6 +292,9 @@ func TestWhatIfRule_Names(t *testing.T) {
 		// Tools whose calls no hook decides about: of another agent, or run by the vendor.
 		{"opencode", "mcp:jira/*", "jira__search", true, unclear, noHook},
 		{"gemini_cli", "mcp:jira/*", "mcp_jira_search", true, unclear, noHook},
+		{"gemini_cli", "mcp:jira/*", "mcp__jira__search", true, unclear, noHook},
+		{"opencode", "mcp:jira/*", "mcp__jira__search", true, unclear, noHook},
+		{"opencode", "mcp:jira/*", "mcp__wiki__search", true, no, ""},
 		{"claude_code", "mcp:jira/*", "jira/search", true, unclear, noHook},
 		{"", "mcp:jira/delete_*", "mcp_jira_search", true, no, ""},
 		// It is not known which agent it is, so it can be one that has a hook, and whose

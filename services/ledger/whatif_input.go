@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -171,22 +172,22 @@ type askedTool struct {
 	// Of the call and its chat record.
 	call  *models.LedgerCall
 	agent string // type
+	span  []byte // of the model call in agent tracing, empty for none
 
 	verdicts map[*ruleRun]judgement // of the rules that read its input
 }
 
 // span is where the input of a tool call may be.
 type span struct {
-	id    []byte
-	start time.Time
-	tool  string
+	id     []byte
+	parent []byte // the model call that asked for it
+	tool   string
 }
 
-// of reports whether s can be the span of tool. A client can send an id again, in
-// another session or for another tool.
+// of reports whether s is the span of tool. An id alone does not say it: a client can
+// send one again, in another session or for another tool.
 func (s span) of(tool *askedTool) bool {
-	at := tool.call.CalledAt
-	return !s.start.Before(at) && !s.start.After(at.Add(inputSlack)) && ownName(s.tool) == ownName(tool.name)
+	return bytes.Equal(s.parent, tool.span) && ownName(s.tool) == ownName(tool.name)
 }
 
 type inputKey struct {
@@ -217,7 +218,7 @@ func (c *ruleScan) judgeInputs(tools []*askedTool) error {
 			}
 			tool.verdicts[rule] = j
 		}
-		if tool.ref == "" || !tool.needsInput() {
+		if tool.ref == "" || len(tool.span) == 0 || !tool.needsInput() {
 			continue
 		}
 		k := inputKey{tool.call.AppID, tool.call.KeyID, tool.ref}
@@ -250,7 +251,7 @@ func (t *askedTool) needsInput() bool {
 
 func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]*askedTool) error {
 	var rows []models.AgentTraceSpan
-	if err := c.db.Select("span_id", "start_time", "tool_name", "tool_call_ids").
+	if err := c.db.Select("span_id", "parent_span_id", "tool_name", "tool_call_ids").
 		Where("app_id = ? AND kind = ? AND start_time >= ? AND start_time <= ?", app, clientTool, from, to).
 		Order("start_time, span_id").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
 		return err
@@ -265,7 +266,7 @@ func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]
 				ref := k.ToolRef(id)
 				at := inputKey{app, key, string(ref[:])}
 				if _, ok := wanted[at]; ok {
-					found[at] = append(found[at], span{rows[i].SpanID, rows[i].StartTime, rows[i].ToolName})
+					found[at] = append(found[at], span{rows[i].SpanID, rows[i].ParentSpanID, rows[i].ToolName})
 				}
 			}
 		}

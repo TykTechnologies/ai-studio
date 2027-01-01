@@ -3,6 +3,7 @@ package ledger
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -98,10 +99,6 @@ func (t *toolRule) prepare() error {
 	return err
 }
 
-// resourceTools read the resources of an MCP server that their arguments name,
-// which the ledger does not have.
-var resourceTools = []string{"ReadMcpResourceTool", "ListMcpResourcesTool", "read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"}
-
 // judge says whether a tool belongs to an MCP server, or can call one that does, and
 // what a rule about MCP tools says about a call of it. It is what the hook on a
 // developer's machine would have said, or ruleUnclear.
@@ -136,11 +133,12 @@ func (t *toolRule) judgeName(agentType, tool string) judgement {
 	case agent == toolcall.GrokBuild && strings.Contains(tool, "__"): // server__tool, also for a server mcp
 		hooked, calls = true, splits(tool, "__")
 	case ok:
-		// Claude Code and Codex name them so, and it counts as theirs without a type.
+		// Claude Code and Codex name them so, and it counts as theirs without a type. Of
+		// another agent no hook sees it.
 		// Codex sends the server as a namespace: mcp__server/tool. Its hook gets
 		// mcp__server__tool.
-		hooked, calls = true, splits(strings.Replace(rest, "/", "__", 1), "__")
-	case slices.Contains(resourceTools, tool):
+		hooked, calls = agent != "" || unknown, splits(strings.Replace(rest, "/", "__", 1), "__")
+	case toolcall.ReadsResources(tool): // of the server that its input names, which the ledger does not have
 		calls, reason = [][2]string{{t.server, tool}}, models.WhatIfInputNotCaptured
 	default:
 		// Another agent's name for it, or a server that the vendor connects to, whose
@@ -160,7 +158,7 @@ func (t *toolRule) judgeName(agentType, tool string) judgement {
 			verdict = ruleUnclear
 		}
 	}
-	out := judgement{about: verdict != ruleSilent || contextledger.MCPServer(tool) != "" || slices.Contains(resourceTools, tool), verdict: verdict}
+	out := judgement{about: verdict != ruleSilent || contextledger.MCPServer(tool) != "" || toolcall.ReadsResources(tool), verdict: verdict}
 	if verdict == ruleUnclear {
 		out.reason = reason
 	}
@@ -429,8 +427,9 @@ func (c *ruleScan) read(q *gorm.DB) error {
 			continue
 		}
 		mine = append(mine, r)
+		span, _ := hex.DecodeString(r.TraceSpanID)
 		for _, tool := range asked[string(of.CallID)] {
-			tool.call, tool.agent = of.LedgerCall, agentTypeOf(r)
+			tool.call, tool.agent, tool.span = of.LedgerCall, agentTypeOf(r), span
 			tools = append(tools, tool)
 		}
 	}
@@ -493,7 +492,7 @@ func (c *ruleScan) records(calls []models.LedgerCall) (out []*models.LLMChatReco
 	}
 	for some := range slices.Chunk(ids, 500) {
 		var rows []*models.LLMChatRecord
-		if err := c.db.Select("id", "request_id", "llm_id", "time_stamp", "project_id", "agent_type_id", "agent_type_source",
+		if err := c.db.Select("id", "request_id", "llm_id", "time_stamp", "project_id", "agent_type_id", "agent_type_source", "trace_span_id",
 			"prompt_tokens", "response_tokens", "cache_read_prompt_tokens", "cache_write_prompt_tokens").
 			Where("request_id IN ?", some).Where(models.NotOwnCallSQL("")).Find(&rows).Error; err != nil {
 			return nil, fmt.Errorf("reading chat records: %w", err)

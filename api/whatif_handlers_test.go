@@ -191,6 +191,15 @@ func TestWhatIfRoutes_NeedAnalyticsOfAllApps(t *testing.T) {
 	}
 }
 
+// What is in the answer depends on the caller, so no cache keeps it.
+func TestWhatIfRoutes_NoStore(t *testing.T) {
+	a, _ := setupTestAPI(t)
+	for _, route := range []string{"GET /analytics/what-if", "POST /analytics/what-if", "GET /analytics/what-if/1", "PATCH /analytics/what-if/1"} {
+		method, path, _ := strings.Cut(route, " ")
+		assert.Equal(t, "no-store", performRequest(a.router, method, "/api/v1"+path, nil).Header().Get("Cache-Control"), route)
+	}
+}
+
 // inputs is agent tracing with captured content.
 type inputs struct {
 	agenttracing.Service

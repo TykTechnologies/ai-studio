@@ -80,6 +80,9 @@ const patchTool = "apply_patch"
 // server, which their input names.
 var resourceTools = []string{"ReadMcpResourceTool", "ListMcpResourcesTool", "read_mcp_resource", "list_mcp_resources", "list_mcp_resource_templates"}
 
+// ReadsResources reports whether a tool reads the resources of an MCP server.
+func ReadsResources(name string) bool { return slices.Contains(resourceTools, name) }
+
 // Fields is a JSON object. Unlike a struct, it tells "command" from "Command".
 type Fields map[string]json.RawMessage
 
@@ -116,7 +119,7 @@ func (c Call) Read(base toolrule.Call) (e Effect) {
 			base.Shell = shellOf(c.Agent, c.Name, base.OS, c.Grok)
 		}
 		e.known(t, c.Name, c.Input, base)
-	} else if slices.Contains(resourceTools, c.Name) {
+	} else if ReadsResources(c.Name) {
 		if server := c.Input.Text("server"); server != "" { // else it lists those of all servers
 			e.mcp(base, [][2]string{{server, c.Name}})
 		}

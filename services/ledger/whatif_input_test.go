@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,12 +37,14 @@ type captured struct {
 	err    error
 }
 
-// add stores the span of a tool call with an id of asksFor, and its input if there
-// is one.
-func (c *captured) add(app uint, callID string, at time.Time, in *agenttracing.ToolInput) {
+// add stores the span of a tool call with an id of asksFor, which the answer to a
+// request asked for, and its input if there is one.
+func (c *captured) add(app uint, request, callID string, at time.Time, in *agenttracing.ToolInput) {
 	c.t.Helper()
 	id := fmt.Appendf(nil, "%08d", len(c.inputs)+1)
-	require.NoError(c.t, c.db.Create(&models.AgentTraceSpan{AppID: app, SpanID: id, TraceID: []byte("trace"), SessionID: "s", Kind: clientTool, Name: "x", ToolName: strings.TrimLeft(callID, "t0123456789"),
+	parent, err := hex.DecodeString(traceSpan(request))
+	require.NoError(c.t, err)
+	require.NoError(c.t, c.db.Create(&models.AgentTraceSpan{AppID: app, SpanID: id, ParentSpanID: parent, TraceID: []byte("trace"), SessionID: "s", Kind: clientTool, Name: "x", ToolName: strings.TrimLeft(callID, "t0123456789"),
 		StartTime: at, Status: "ok", ContentState: "full", ToolCallIDs: []string{callID}}).Error)
 	if in == nil {
 		in = &agenttracing.ToolInput{}
@@ -112,15 +115,15 @@ func TestWhatIfInput_Postgres(t *testing.T) {
 			h.put(rows)
 		}
 		end := a.at.Add(time.Second)
-		c.add(1, "t0Bash", end, input(`{"command":"git push --force origin main"}`))
-		c.add(1, "t1Bash", end, input(`{"command":"ls && git status"}`))
-		c.add(1, "t2Bash", end, &agenttracing.ToolInput{Content: []byte(`{"command":"git push --force`), Truncated: true})
-		c.add(1, "t3Bash", end, &agenttracing.ToolInput{Content: []byte(`{"command":"git push --force [REDACTED:SECRET]"}`), Redacted: true})
-		c.add(1, "t4Bash", end, input(`{"command":"$CMD --force"}`))
-		c.add(1, "t5Bash", end, nil) // not captured
-		c.add(1, "t6Read", end, input(`{"file_path":"/home/dev/.env"}`))
-		c.add(2, "t5Bash", end, input(`{"command":"git push --force"}`)) // another App's
-		c.add(1, "t1Read", b.at.Add(time.Second), input(`{"file_path":"src/a.go"}`))
+		c.add(1, "a-req-1", "t0Bash", end, input(`{"command":"git push --force origin main"}`))
+		c.add(1, "a-req-1", "t1Bash", end, input(`{"command":"ls && git status"}`))
+		c.add(1, "a-req-1", "t2Bash", end, &agenttracing.ToolInput{Content: []byte(`{"command":"git push --force`), Truncated: true})
+		c.add(1, "a-req-1", "t3Bash", end, &agenttracing.ToolInput{Content: []byte(`{"command":"git push --force [REDACTED:SECRET]"}`), Redacted: true})
+		c.add(1, "a-req-1", "t4Bash", end, input(`{"command":"$CMD --force"}`))
+		c.add(1, "a-req-1", "t5Bash", end, nil) // not captured
+		c.add(1, "a-req-1", "t6Read", end, input(`{"file_path":"/home/dev/.env"}`))
+		c.add(2, "a-req-1", "t5Bash", end, input(`{"command":"git push --force"}`)) // another App's
+		c.add(1, "b-req-1", "t1Read", b.at.Add(time.Second), input(`{"file_path":"src/a.go"}`))
 		h.work()
 
 		got := c.whatIf(theDay(), "shell:git push --force*", "read:**/.env", "read:/etc/**", "write:/etc/**", "mcp:jira/*")
@@ -258,35 +261,52 @@ func TestAbout(t *testing.T) {
 // A client can send the id of a call again. The input of one call never decides
 // about another.
 func TestWhatIfInput_ReusedID(t *testing.T) {
-	const push = `{"command":"git push"}`
-	for name, c := range map[string]struct {
-		after   time.Duration // the span after the call
-		matched int64
-	}{
-		"its own":         {time.Minute, 1},
-		"before the call": {-time.Minute, 0},
-		"much later":      {inputSlack + time.Minute, 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, in, at := oneCall(t, "Bash")
-			// Other calls of the same quarter of an hour, which is read at once, make
-			// the run look at the time of the span too.
-			for id, d := range map[string]time.Duration{"early": -4 * time.Minute, "late": 9 * time.Minute} {
-				g := h.session(id)
-				g.at = at.Add(d)
-				g.call(user("go"), asksFor("Read", "Bash"))
-				h.put(claude(g))
-			}
-			h.work()
-			in.add(1, "t0Bash", at.Add(c.after), input(push))
-			m := in.whatIf(theDay(), "shell:git push")[0]
-			assert.Equal(t, []int64{3, c.matched, 3 - c.matched}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable})
-		})
+	const push, list = `{"command":"git push"}`, `{"command":"ls"}`
+	// A second session of the App asks for the same tool with the same id, minutes later.
+	two := func(t *testing.T) (*hub, *captured, time.Time) {
+		h, in, at := oneCall(t, "Bash")
+		g := h.session("b")
+		g.at = at.Add(3 * time.Minute)
+		g.call(user("go"), asksFor("Bash"))
+		h.put(claude(g))
+		h.work()
+		return h, in, at
 	}
+	matches := func(h *hub, in *captured, session string) []int64 {
+		rollup, _ := h.stored(session)
+		m := in.whatIf(models.WhatIfScope{SessionRollupIDs: []uint{rollup.ID}}, "shell:git push")[0]
+		return []int64{m.ToolCalls, m.Matched, m.NotEvaluable}
+	}
+	t.Run("each its own", func(t *testing.T) {
+		h, in, at := two(t)
+		in.add(1, "a-req-1", "t0Bash", at.Add(6*time.Minute), input(push)) // later than the other's
+		in.add(1, "b-req-1", "t0Bash", at.Add(5*time.Minute), input(list))
+		assert.Equal(t, []int64{1, 1, 0}, matches(h, in, "a"))
+		assert.Equal(t, []int64{1, 0, 0}, matches(h, in, "b"))
+		m := in.whatIf(theDay(), "shell:git push")[0]
+		assert.Equal(t, []int64{2, 1, 0}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable})
+	})
+	t.Run("only the other's", func(t *testing.T) {
+		h, in, at := two(t)
+		in.add(1, "b-req-1", "t0Bash", at.Add(5*time.Minute), input(push))
+		assert.Equal(t, []int64{1, 0, 1}, matches(h, in, "a"))
+		assert.Empty(t, in.read[1], "the other's input is not read")
+		assert.Equal(t, []int64{1, 1, 0}, matches(h, in, "b"))
+	})
+	t.Run("a call or a span without the link", func(t *testing.T) {
+		h, in, at := two(t)
+		in.add(1, "a-req-1", "t0Bash", at.Add(2*time.Minute), input(push))
+		in.add(1, "b-req-1", "t0Bash", at.Add(5*time.Minute), input(push))
+		require.NoError(t, h.db.Model(&models.LLMChatRecord{}).Where("request_id = ?", "a-req-1").Update("trace_span_id", "").Error)
+		require.NoError(t, h.db.Model(&models.AgentTraceSpan{}).Where("1 = 1").Update("parent_span_id", nil).Error)
+		m := in.whatIf(theDay(), "shell:git push")[0]
+		assert.Equal(t, []int64{2, 0, 2}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable})
+		assert.Empty(t, in.read[1])
+	})
 	t.Run("of another tool", func(t *testing.T) {
 		h, c, at := oneCall(t, "Bash")
 		h.work()
-		c.add(1, "t0Bash", at.Add(time.Minute), input(push))
+		c.add(1, "a-req-1", "t0Bash", at.Add(time.Minute), input(push))
 		require.NoError(t, h.db.Model(&models.AgentTraceSpan{}).Where("1 = 1").Update("tool_name", "Monitor").Error)
 		m := c.whatIf(theDay(), "shell:git push")[0]
 		assert.Equal(t, []models.WhatIfUnclear{{Reason: models.WhatIfInputNotCaptured, Calls: 1}}, m.Reasons)
