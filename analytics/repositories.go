@@ -53,7 +53,9 @@ func (s *repositories) hasReports(now time.Time) (bool, error) {
 		return last, err
 	}
 	s.mu.Lock()
-	s.reports = has
+	if has || s.reportsAt.Equal(now) { // a late "none" can be out of date
+		s.reports = has
+	}
 	s.mu.Unlock()
 	return has, nil
 }
