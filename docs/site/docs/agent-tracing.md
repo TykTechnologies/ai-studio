@@ -498,7 +498,9 @@ All routes are under `/api/v1/agent-tracing` and answer with `Cache-Control: no-
 | `GET /sessions/{id}/tool-decisions` | `traces:read` and `tool-decisions:read` |
 | `GET /config` | `traces:read` |
 
-`acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. `on_behalf_of` is personal data, so it is accepted only in the body of `POST /sessions/query`; in the address of `GET /sessions` it answers `400`. Each can have at most 255 characters.
+`acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. Each can have at most 255 characters.
+
+**`end_user`, `external_id` and `on_behalf_of` can be personal data, so send them only in the body of `POST /sessions/query`.** In the address of either request they answer `400`, in upper or lower case. If a client sends one there anyway, AI Studio leaves its value out of its request log and out of the `url` of the [audit record](./audit-trail.md). Audit records from before the upgrade to 2.4 keep their `url` until the audit trail's retention deletes them.
 
 ### Exports
 
