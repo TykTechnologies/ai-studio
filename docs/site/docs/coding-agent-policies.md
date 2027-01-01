@@ -89,7 +89,7 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 - **An allowed server** has a name, a URL or a command, or a name together with a URL or a command. With both, both must match, as far as the agent checks them: [Claude Code checks only the URL or the command](#claude-code). If the policy is for both agents, give the name and the URL or command: Codex allows a server only by its name.
 - **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
 - **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
-- **Write URLs and commands in the lists of MCP servers without variables.** For Claude Code, AI Studio leaves out an entry with `${...}` and shows a warning. It refuses a policy that enforces a list of denied servers with such an entry.
+- **Write URLs and commands in the lists of MCP servers without variables.** For Claude Code, AI Studio leaves out an entry with `${...}`, and for Copilot one with `$`, and shows a warning. It refuses a policy that enforces a list of denied servers with such an entry.
 - **For a remote MCP server,** use an MCP proxy on your Tyk Gateway. With AI Studio Enterprise and a connection in full mode, you can [register it from AI Studio](./tyk-mcp-integration.md#registering-a-proxy-from-ai-studio), also [without a Tyk Dashboard](./tyk-oss-gateway-mcp.md). Tyk checks who may call it, unless the proxy is keyless. Then allow the proxy's address here. The policy only says which servers an agent may use; it sets up no proxy and gives no access to one.
 - **To try the lists first,** set `"mode": "log_only"`. They then [block nothing and are only recorded](./coding-agent-tool-rules.md#only-record-the-lists-of-mcp-servers) (Claude Code and Codex).
 
@@ -335,7 +335,7 @@ A sign-in token lasts one hour by default. You can shorten that for each sign-in
 
 AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps of the upgrade to 2.4 make going back possible:
 
-1. **Before the upgrade, back up the database.** 2.3 doesn't start on a database that 2.4 has upgraded, so going back to 2.3 means restoring that backup. It has no policies, assignments or sign-ins in it, and no Apps that you made since. App keys that you deactivated since the backup work again, and users you removed or blocked since then have access again: repeat those changes before you let users back in. Protect the backup like the database itself: it contains credentials.
+1. **Before the upgrade, back up the database.** 2.3 doesn't start on a database that 2.4 has upgraded, so going back to 2.3 means restoring that backup. It has no policies, assignments or sign-ins in it, and no Apps that you made since. App keys that you deactivated since the backup work again, and users you removed or blocked since then have access again: repeat those changes before you let users back in. Protect the backup like the database itself: it contains credentials. Keep `TYK_AI_SECRET_KEY` somewhere else than the backup, because whoever has both can decrypt the credentials in it.
 2. **While 2.4 is running, make a fallback pack and keep it (Enterprise).** With it, your policy's rules stay on the machines while you use 2.3, and 2.3 can't make it. Do this when you first assign a policy, and again for each new version of it. If teams or projects have policies of their own, make one for each, for the machines of those people. In the Community Edition, skip this step: agents there use the key of an App instead of a sign-in.
 
 **To make the fallback pack:**
@@ -346,7 +346,7 @@ AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps 
 
 **Before you go back, while 2.4 is still running:**
 
-1. Back up the database of 2.4 too, and keep `TYK_AI_SECRET_KEY`. That makes it easier to [upgrade again](#upgrade-to-2-4-again).
+1. Back up the database of 2.4 too, and keep `TYK_AI_SECRET_KEY`, apart from the backup. That makes it easier to [upgrade again](#upgrade-to-2-4-again).
 2. If a policy has tool rules, let the machines send the decisions that wait there. Each user closes the agent and runs `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`, which can take a few minutes. Everything is sent when there is no `queue.jsonl` and no `sending.jsonl` left in the folder below and its subfolders. If there is, run it again. The message `decisions are given up` means that those could not be sent, and the rest was. On an account that several users share, each of them has to sign in and do this, and the files only go once all of them have.
    - Linux: `~/.config/tyk-ai/rules`, or `tyk-ai/rules` in `$XDG_CONFIG_HOME` if that is set
    - macOS: `~/Library/Application Support/tyk-ai/rules`

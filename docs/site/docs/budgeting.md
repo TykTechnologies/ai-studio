@@ -118,7 +118,10 @@ For example, from an OpenAI provider's address under `/llm/rest/`:
 There is no `Retry-After` header. Coding agents may retry before they show the message:
 
 - **Codex** (0.180.0) retries for about 7 seconds.
-- **Claude Code** (2.1.358) tries other models first after a 403. After a 503, it retries for about 3 minutes.
+- **Claude Code** (2.1.358) retries for about 3 minutes after a 503. After a 403, it depends on how it gets its token:
+  - With the [gateway sign-in](./coding-agent-sign-in.md), it shows the message after about 3 seconds.
+  - With the `tyk-ai token` helper, for example [in CI or on a server](./coding-agent-policies.md#use-a-token-helper-instead), it repeats the request and shows the message only after about 4 minutes. Allow for that in the time limit of a CI job.
+  - With a token in `ANTHROPIC_AUTH_TOKEN`, it can try other models first.
 
 ### Streams cut short
 
@@ -155,9 +158,9 @@ A request is charged from the [model prices](./llm-management.md#model-pricing).
 
 ## Alerts
 
-AI Studio sends an alert when spend reaches 80% and 100% of a budget, once per threshold and budget period. If you change the amount, the new one can alert again. Alerts go to administrators, and also to the owner of an App, and to the Leads and Coordinators of a project.
+Budget alerts need the Enterprise Edition. AI Studio sends an alert when spend reaches 80% and 100% of a budget, once per threshold and budget period. If you change the amount, the new one can alert again. Alerts go to administrators, and also to the owner of an App, and to the Leads and Coordinators of a project.
 
-In the Enterprise Edition you can choose the percentages for each budget, under **Send alerts at (%)**:
+You can choose the percentages for each budget, under **Send alerts at (%)**:
 
 - Enter whole percentages from 1 to 100, separated by commas, at most 10. Empty means 80 and 100.
 - **Without 100, no alert says that the budget is used up.**
@@ -216,7 +219,7 @@ This provides **eventually-accurate** budget control. There may be a slight over
 
 ### After a gateway restart
 
-From 2.4 a Microgateway stores the spend of LLM budgets, and of the [budgets per user and per agent type](#budgets-per-user-and-per-agent-type-enterprise), in its own database, as it already does for Apps. After a restart it counts on from there, also while AI Studio can't be reached. This needs a database that survives the restart.
+From 2.4 a Microgateway stores the spend of LLM budgets, and of the [budgets per user and per agent type](#budgets-per-user-and-per-agent-type-enterprise), in its own database, as it already does for Apps. After a restart it counts on from there. This needs a database that survives the restart. By default a Microgateway doesn't start while AI Studio can't be reached. With `EDGE_START_FROM_LAST_KNOWN_GOOD=true` it can, and then it counts on without AI Studio. See [Starting without a control plane](./edge-gateways.md#starting-without-a-control-plane).
 
 *   **What can be missing:** when the process is killed, the spend since its last write is lost. Writes follow each other within a fraction of a second while there is traffic. A normal shutdown writes everything.
 *   **When the stored spend can't be read at the start:** the blocks and limits the gateway has stored still hold, and it counts from zero until the read works or the next budget pulse arrives. It tries again every 5 seconds. If the stored blocks and limits can't be read either, they aren't enforced until they can be read or the next pulse arrives.
