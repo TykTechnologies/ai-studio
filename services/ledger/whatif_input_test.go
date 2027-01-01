@@ -303,6 +303,27 @@ func TestWhatIfInput_ReusedID(t *testing.T) {
 		assert.Equal(t, []int64{2, 0, 2}, []int64{m.ToolCalls, m.Matched, m.NotEvaluable})
 		assert.Empty(t, in.read[1])
 	})
+	t.Run("many calls with one id", func(t *testing.T) {
+		const calls = 30
+		h, in, at := oneCall(t, "Bash")
+		g := h.session("b")
+		g.at = at.Add(3 * time.Minute)
+		for range calls {
+			g.call(user("go"), asksFor("Bash"))
+		}
+		h.put(claude(g))
+		h.work()
+		for i := range calls { // the spans come in another order than the calls
+			text := list
+			if i%3 == 0 {
+				text = push
+			}
+			in.add(1, fmt.Sprint("b-req-", i+1), "t0Bash", at.Add(4*time.Minute+time.Duration(calls-i)*time.Second), input(text))
+		}
+		in.add(1, "b-req-1", "t0Bash", at.Add(8*time.Minute), input(list)) // a later one of the first call does not count
+		assert.Equal(t, []int64{calls, calls / 3, 0}, matches(h, in, "b"))
+		assert.Len(t, in.read[1], calls)
+	})
 	t.Run("of another tool", func(t *testing.T) {
 		h, c, at := oneCall(t, "Bash")
 		h.work()
@@ -312,6 +333,54 @@ func TestWhatIfInput_ReusedID(t *testing.T) {
 		assert.Equal(t, []models.WhatIfUnclear{{Reason: models.WhatIfInputNotCaptured, Calls: 1}}, m.Reasons)
 		assert.Empty(t, c.read[1])
 	})
+}
+
+// A client that always sends the same id must not keep the only worker busy: the time
+// limit counts between the windows, not in one. So this takes as long as with other ids.
+func TestJudgeInputs_OneIDInManyCalls(t *testing.T) {
+	const calls = 30_000
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, db.AutoMigrate(models.AgentTraceModels()...))
+	key, err := contextledger.NewKey(1, testSecret)
+	require.NoError(t, err)
+	rule := &toolRule{Rule: "shell:git push", Outcome: toolrule.Deny}
+	require.NoError(t, rule.prepare())
+	c := &ruleScan{ctx: t.Context(), db: db, rules: []*ruleRun{{toolRule: rule}}, keys: map[int32]*contextledger.Key{1: key}}
+	read := 0
+	c.inputs = func(_ context.Context, _ uint, ids [][]byte, _ func([]byte, agenttracing.ToolInput)) error {
+		read += len(ids)
+		return nil
+	}
+	const same, others = 1, 2 // the Apps
+	tools := map[uint][]*askedTool{}
+	for app := uint(same); app <= others; app++ {
+		call, spans := &models.LedgerCall{AppID: app, KeyID: 1, CalledAt: today()}, make([]models.AgentTraceSpan, calls)
+		for i := range calls {
+			id, span := "same", fmt.Appendf(nil, "%d%07d", app, i)
+			if app == others {
+				id = string(span)
+			}
+			ref := key.ToolRef(id)
+			tools[app] = append(tools[app], &askedTool{name: "Bash", agent: "claude_code", ref: string(ref[:]), span: span, call: call})
+			spans[i] = models.AgentTraceSpan{AppID: app, SpanID: span, ParentSpanID: span, TraceID: []byte("trace"), SessionID: "s", Kind: clientTool, Name: "x",
+				ToolName: "Bash", StartTime: today().Add(time.Duration(calls-i) * time.Millisecond), Status: "ok", ContentState: "full", ToolCallIDs: []string{id}}
+		}
+		require.NoError(t, db.CreateInBatches(spans, 500).Error)
+	}
+	took := func(app uint) time.Duration {
+		read = 0
+		started := time.Now()
+		require.NoError(t, c.judgeInputs(tools[app]))
+		require.Equal(t, calls, read)
+		return time.Since(started)
+	}
+	var one, other time.Duration
+	for range 3 { // the computer may be busy with something else
+		if other, one = took(others), took(same); one < 5*other {
+			return
+		}
+	}
+	assert.Fail(t, "one id takes longer", "%s, and %s with others", one, other)
 }
 
 // The runs of a user that may not read content any more, or whose reads cannot be

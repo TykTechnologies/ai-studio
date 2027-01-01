@@ -243,6 +243,35 @@ func TestWhatIfRule_EdgeOfPeriod(t *testing.T) {
 	}
 }
 
+// An edge reports its request ids itself, so that two Apps can have the same one.
+func TestWhatIfRule_RequestIDOfTwoApps(t *testing.T) {
+	h := newHub(t, pgtest.OpenSQLite(t))
+	record := map[string]uint{}
+	for i, session := range []string{"a", "b"} {
+		g := h.session(session)
+		g.at = today().Add(time.Hour + time.Duration(i)*time.Minute)
+		g.call(user("go"), asksFor("mcp__jira__delete_issue"))
+		rows, project := g.arrived(), uint(7+i)
+		rows.records[0].AppID, rows.calls[0].AppID, rows.records[0].ProjectID = uint(1+i), uint(1+i), &project
+		h.put(rows)
+		record[session] = rows.records[0].ID
+	}
+	h.work()
+	for i, session := range []string{"a", "b"} {
+		rollup, _ := h.stored(session)
+		project := uint(7 + i)
+		for name, scope := range map[string]models.WhatIfScope{
+			"session": {SessionRollupIDs: []uint{rollup.ID}},
+			"project": theDay(func(s *models.WhatIfScope) { s.ProjectID = &project }),
+		} {
+			m := whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+			require.NotNil(t, m, name)
+			assert.Equal(t, map[uint][]string{rollup.ID: {fmt.Sprint(record[session], " mcp__jira__delete_issue")}}, matched(m), "%s of %s", name, session)
+			assert.Equal(t, []int64{1, 1}, []int64{m.Calls, m.CheckedCalls}, "%s of %s", name, session)
+		}
+	}
+}
+
 // Long lists are cut, and their counts are not.
 func TestWhatIfRule_Lists(t *testing.T) {
 	h := newHub(t, pgtest.OpenSQLite(t))

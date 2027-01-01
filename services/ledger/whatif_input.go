@@ -1,7 +1,6 @@
 package ledger
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -177,23 +176,14 @@ type askedTool struct {
 	verdicts map[*ruleRun]judgement // of the rules that read its input
 }
 
-// span is where the input of a tool call may be.
-type span struct {
-	id     []byte
-	parent []byte // the model call that asked for it
-	tool   string
-}
-
-// of reports whether s is the span of tool. An id alone does not say it: a client can
+// inputKey finds the span of a tool call. An id (ref) alone does not say it: a client can
 // send one again, in another session or for another tool.
-func (s span) of(tool *askedTool) bool {
-	return bytes.Equal(s.parent, tool.span) && ownName(s.tool) == ownName(tool.name)
-}
-
 type inputKey struct {
-	app uint
-	key int32
-	ref string
+	app  uint
+	key  int32
+	ref  string
+	call string // the span of the model call that asked for it
+	tool string
 }
 
 // judgeInputs fills in the verdicts of tools. No input is kept.
@@ -221,7 +211,7 @@ func (c *ruleScan) judgeInputs(tools []*askedTool) error {
 		if tool.ref == "" || len(tool.span) == 0 || !tool.needsInput() {
 			continue
 		}
-		k := inputKey{tool.call.AppID, tool.call.KeyID, tool.ref}
+		k := inputKey{tool.call.AppID, tool.call.KeyID, tool.ref, string(tool.span), ownName(tool.name)}
 		wanted[k] = append(wanted[k], tool)
 		at, seen := apps[tool.call.AppID]
 		if !seen || tool.call.CalledAt.Before(at[0]) {
@@ -259,30 +249,23 @@ func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]
 	if len(rows) == maxRuleBlocks {
 		return errRowLimit
 	}
-	found := map[inputKey][]span{}
+	of := map[string][]*askedTool{} // by span
+	var ids [][]byte
 	for i := range rows {
 		for _, id := range rows[i].ToolCallIDs {
 			for key, k := range c.keys {
 				ref := k.ToolRef(id)
-				at := inputKey{app, key, string(ref[:])}
-				if _, ok := wanted[at]; ok {
-					found[at] = append(found[at], span{rows[i].SpanID, rows[i].ParentSpanID, rows[i].ToolName})
+				at := inputKey{app, key, string(ref[:]), string(rows[i].ParentSpanID), ownName(rows[i].ToolName)}
+				tools, ok := wanted[at]
+				if !ok {
+					continue
 				}
+				delete(wanted, at) // the first span counts
+				if of[string(rows[i].SpanID)] == nil {
+					ids = append(ids, rows[i].SpanID)
+				}
+				of[string(rows[i].SpanID)] = append(of[string(rows[i].SpanID)], tools...)
 			}
-		}
-	}
-	of := map[string][]*askedTool{} // by span
-	var ids [][]byte
-	for at, spans := range found {
-		for _, tool := range wanted[at] {
-			i := slices.IndexFunc(spans, func(s span) bool { return s.of(tool) })
-			if i < 0 {
-				continue
-			}
-			if id := string(spans[i].id); of[id] == nil {
-				ids = append(ids, spans[i].id)
-			}
-			of[string(spans[i].id)] = append(of[string(spans[i].id)], tool)
 		}
 	}
 	slices.SortFunc(ids, slices.Compare[[]byte])

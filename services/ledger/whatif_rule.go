@@ -492,7 +492,7 @@ func (c *ruleScan) records(calls []models.LedgerCall) (out []*models.LLMChatReco
 	}
 	for some := range slices.Chunk(ids, 500) {
 		var rows []*models.LLMChatRecord
-		if err := c.db.Select("id", "request_id", "llm_id", "time_stamp", "project_id", "agent_type_id", "agent_type_source", "trace_span_id",
+		if err := c.db.Select("id", "request_id", "app_id", "llm_id", "time_stamp", "project_id", "agent_type_id", "agent_type_source", "trace_span_id",
 			"prompt_tokens", "response_tokens", "cache_read_prompt_tokens", "cache_write_prompt_tokens").
 			Where("request_id IN ?", some).Where(models.NotOwnCallSQL("")).Find(&rows).Error; err != nil {
 			return nil, fmt.Errorf("reading chat records: %w", err)
