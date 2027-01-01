@@ -18,7 +18,7 @@ func (c *compiler) required() {
 	if m == nil || m.Required == nil {
 		return
 	}
-	denied := emit.MatchServers(m.Deny)
+	denied, later := emit.MatchServers(m.Deny), emit.MatchServers(emit.RecordedDeny(c.policy))
 	servers := settings{}
 	for _, s := range m.Required {
 		switch {
@@ -30,6 +30,9 @@ func (c *compiler) required() {
 			servers[s.Name] = settings{"type": "http", "url": s.URL, "tools": []string{"*"}}
 		default:
 			servers[s.Name] = settings{"type": "local", "command": s.Command[0], "args": s.Command[1:], "tools": []string{"*"}}
+		}
+		if servers[s.Name] != nil && later(s) {
+			c.out.Warn(emit.WarnRequires, field, fmt.Sprintf(emit.DeniedLater, s.Name))
 		}
 	}
 	if len(servers) > 0 {
