@@ -430,7 +430,7 @@ func TestAnswers_FailClosed(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(out), &a), at)
 		assert.Equal(t, "deny", a["permission"], at)
 		assert.Contains(t, a["user_message"], unchecked, at)
-		assert.Equal(t, a["user_message"], a["agent_message"], at)
+		assert.Equal(t, unchecked, a["agent_message"], at)
 		assert.Empty(t, errOut, at)
 	}
 	for name, event := range unread {

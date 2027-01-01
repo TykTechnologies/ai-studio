@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
@@ -52,6 +54,8 @@ type Event struct {
 	// Turn is the client's id of the turn, or of the prompt that started it, ""
 	// if it says none.
 	Turn string
+	// Cwd is the folder that the session is in, "" if the client does not say.
+	Cwd string
 	// Kind is "" if no rule can be about the event.
 	Kind permission.Kind
 	// Calls are what the tool call does. All of them have to be allowed.
@@ -151,6 +155,36 @@ func thisMachine() machine {
 
 var errPayload = errors.New("the agent's message to the hook cannot be read")
 
+// ReadEvent reads an event of agent, for a hook that decides nothing. It returns
+// by the deadline.
+func ReadEvent(agent string, in io.Reader, deadline time.Time) (*Event, error) {
+	type read struct {
+		e   *Event
+		err error
+	}
+	done := make(chan read, 1)
+	go func() {
+		e, err := readEvent(agent, in, thisMachine())
+		done <- read{e, err}
+	}()
+	late := time.NewTimer(time.Until(deadline))
+	defer late.Stop()
+	select {
+	case r := <-done:
+		return r.e, r.err
+	case <-late.C:
+		return nil, errPayload
+	}
+}
+
+func readEvent(agent string, in io.Reader, m machine) (*Event, error) {
+	raw, err := io.ReadAll(io.LimitReader(in, maxPayload+1))
+	if err != nil || len(raw) > maxPayload {
+		return nil, errPayload
+	}
+	return parse(agent, raw, m)
+}
+
 // parse reads an event of agent. It does not look at any file: where the paths
 // lead is for follow.
 func parse(agent string, raw []byte, m machine) (*Event, error) {
@@ -167,6 +201,7 @@ func parse(agent string, raw []byte, m machine) (*Event, error) {
 			cwd = roots[0]
 		}
 	}
+	e.Cwd = cwd
 	base := toolrule.Call{Cwd: cwd, Home: m.home, OS: m.os}
 	name, input := in.text("tool_name", "toolName"), in.object("tool_input", "toolInput")
 	switch in.text("hook_event_name") {

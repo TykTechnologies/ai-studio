@@ -135,6 +135,8 @@ func (a *app) after(ctx context.Context, agent string, r hook.Result) {
 			hook.Greet(r.Event, "The tool rules of your company cannot be updated, because this agent is not signed in to AI Studio. Run: "+t.Command("login"), a.stdout, a.stderr)
 		}
 		err = nil
+	} else if err == nil && r.Event.SessionStart {
+		_ = a.reportWorkingCopy(t, id, &r.Event)
 	}
 	if r.Decision != nil {
 		ctx, cancel := context.WithTimeout(ctx, recordTime)
