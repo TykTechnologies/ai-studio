@@ -1,17 +1,18 @@
 # Vendor Usage (TAS-112, Enterprise)
 
-Connectors import what the vendors of coding agents report about use and cost, for each person or key and UTC day. This covers use that doesn't go through a gateway. The figures are stored, but no page or route returns them yet. User documentation: [Vendor Usage](../docs/site/docs/coding-agent-vendor-usage.md).
+Connectors import what the vendors of coding agents report about use and cost, for each person or key and UTC day. This covers use that doesn't go through a gateway. Developer costs (TAS-116, [below](#developer-costs)) reports them. User documentation: [Vendor Usage](../docs/site/docs/coding-agent-vendor-usage.md), [Developer Costs](../docs/site/docs/coding-agent-developer-costs.md).
 
 ## Parts
 
 | Part | Where |
 |---|---|
-| Vendors and their APIs | `services/vendorusage`: `vendor.go` (the list and what each vendor defines), `anthropic.go`, `openai.go` (two connectors) |
+| Vendors and their APIs | `services/vendorusage`: `vendor.go` (the list and what each vendor defines), `anthropic.go`, `openai.go` (two connectors), `copilot.go`, `copilot_costs.go`, `grok.go` |
 | Requests | `client.go`: rate, retries, no redirects, the [outbound policy](../docs/site/docs/proxy.md#outbound-network-policy), errors without URL or key |
 | Import | `import.go`: started by `pkg/studio` on every replica, runs on the leader only |
-| Matching to Studio users | `match.go`: by email address, in memory; imported rows hold no user ID. Not used yet |
+| Matching to Studio users | `match.go`: by email address, in memory; imported rows hold no user ID. `identities.go`: for a vendor without addresses (`Vendor.NoEmail`, GitHub Copilot), an administrator maps the vendor's ID of the account (`vendor_identities`) |
 | API and UI | `api/vendor_connector_handlers.go`, `ui/admin-frontend/src/admin/pages/VendorUsage.js` |
-| Tables | `vendor_connectors`, `vendor_usage_days` (`models/vendor_usage.go`); `vendor_identities` and `vendor_seat_prices` are there but not used yet |
+| Tables | `vendor_connectors`, `vendor_usage_days`, `vendor_identities`, `vendor_seat_prices` (`models/vendor_usage.go`); `agent_spend_days` and `agent_spend_state` (`models/agent_spend.go`) |
+| Developer costs | `services/developercosts`: `roller.go` counts the gateways' costs, `report.go` makes the report; `api/developer_cost_handlers.go`, `pages/DeveloperCosts.js`, `components/vendorusage/SeatPrices.js` |
 
 ## Rules
 
@@ -21,6 +22,17 @@ Connectors import what the vendors of coding agents report about use and cost, f
 - **Apart from the gateway's own figures:** nothing enters `llm_chat_records`, budgets or spend anomalies.
 - **Keys** are encrypted with `TYK_AI_SECRET_KEY` and never returned. `$SECRET/NAME` needs `secrets` read. Settings are stored in clear, so a value that looks like a credential is refused.
 - **Matching:** two accounts whose addresses differ only in case match nobody. If an earlier account with the same address was deleted, the days up to its deletion match nobody, so they never go to the new account.
+
+## Developer costs
+
+- **Gateway costs per user, UTC day and currency** are counted from `llm_chat_records` into `agent_spend_days` (schema 111) on the leader, every 10 minutes. A day with new records is counted again as a whole and replaced, so late records and repeated runs give the same rows. The cursor passes a record only after two cycles, because one with a lower ID can be committed later.
+- **The past** is counted newest day first. After each day the roller rests four times as long as that day took, at most a minute. A price recalculation starts this again. `agent_spend_state` says how far it is, and the page shows it. 400 days are kept, which is also the longest report.
+- **No budget and no anomaly detection reads it.** Nothing from vendors is written to `llm_chat_records`.
+- **The total** is the gateways' costs plus what vendors bill (`Billed`). Costs that a vendor reports for API keys (`Vendor.APICost`) are shown but not in the total: a gateway's own key can be among them.
+- **Seat prices** (`vendor_seat_prices`) are for vendors with `Vendor.SeatPrice`. Each user who was active at the vendor in the month gets one seat's price, the rest is `unused_seats`. With `Vendor.SeatNote` (Anthropic), all of it is: the vendor's reports don't tell who uses a seat. `Share` divides in whole nano units, so the parts always add up to the amount.
+- **Copilot costs** (`copilot_costs.go`, setting `costs`, off by default) are the organization's amounts of a day, divided among today's seat holders and by the credits used. Their products (`models.VendorCostProducts`) are no use: they don't count as activity. Turning the setting off keeps imported costs, except those of the days that are read again (`Corrected`).
+- **Copilot features without amounts** (`copilotFlags`) are stored as one product per feature, such as `copilot_cloud_agent`, only for users without prompts, requests, tokens and credits that day.
+- **A deleted user's gateway costs stay** in `agent_spend_days`, as their chat records do, and are shown together as deleted users. Vendors' rows match live users only, so those of a deleted user are listed under the vendor's address or user name.
 
 ## Add a vendor
 

@@ -223,6 +223,7 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 - [Coding Agent Policies](./coding-agent-policies.md)
 - [Integrity Alerts](./coding-agent-integrity-alerts.md) (Enterprise): changed tool definitions, and tools and instruction files that hide text
 - [Cost by Repository](./coding-agent-repository-cost.md)
+- [Developer Costs](./coding-agent-developer-costs.md) (Enterprise): what coding agents cost per person and team, with seats
 - [Vendor Usage](./coding-agent-vendor-usage.md) (Enterprise): import what vendors report about agents that don't use AI Studio
 - [Context Cost and Insights](./coding-agent-context-cost.md) (Enterprise): what the context of a session cost, and where money was probably wasted
 - [Context Ledger](./context-ledger.md) (Enterprise): what the context of a session was made of
