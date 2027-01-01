@@ -499,7 +499,7 @@ All routes are under `/api/v1/agent-tracing` and answer with `Cache-Control: no-
 | `GET /spans/{span_id}/integrity-alerts?app_id=` | `traces:read` and `agent-integrity:read` |
 | `GET /config` | `traces:read` |
 
-`acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. Each can have at most 255 characters.
+`acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. It can have at most 255 characters, and so can each of the three filters below.
 
 **`end_user`, `external_id` and `on_behalf_of` can be personal data, so send them only in the body of `POST /sessions/query`.** In the address of either request they answer `400`, in upper or lower case. If a client sends one there anyway, AI Studio leaves its value out of its request log and out of the `url` of the [audit record](./audit-trail.md). Audit records from before the upgrade to 2.4 keep their `url` until the audit trail's retention deletes them.
 
@@ -589,7 +589,7 @@ AI Studio repeats a failed export of traces for up to `retry.max_elapsed`, one m
 
 - **A short outage usually loses nothing.** In our tests, one of 22 seconds lost nothing with the default settings. Don't count on the full minute: the waits between attempts grow to up to 30 seconds, so the last attempt can come well before it is over.
 - **After a longer outage, the spans of that export are missing in your backend.** AI Studio logs the failure, counts it in `tyk_tracing_export_failures_total` and doesn't send them again. The traces stay in AI Studio.
-- **New spans wait in a queue meanwhile,** 2,048 for each exporter by default. What doesn't fit is dropped, and **that is not logged**. By our calculation, the default is enough for about 29 new spans a second. If you have more, raise `batch.max_queue_size`.
+- **New spans wait in a queue meanwhile,** 2,048 for each exporter by default. What doesn't fit is dropped, and **that is not logged**. By our calculation, the default is enough for about 29 new spans a second (2,048 spans over the 70 seconds that one export can take). If you have more, raise `batch.max_queue_size`.
 - **One export can take `retry.max_elapsed` plus `timeout`,** 70 seconds by default. A collector that accepts the connection but never answers can hold an export for that long.
 - **When AI Studio stops,** it waits at most 10 seconds in total for its trace exporters. Spans that are still waiting then are lost.
 
