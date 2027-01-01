@@ -418,7 +418,12 @@ const SpanDrawer = () => {
       anchor="right"
       open={open}
       onClose={() => dispatch({ type: "close" })}
-      PaperProps={{ sx: { width, maxWidth: "100vw" }, "aria-labelledby": "span-drawer-title", role: "dialog" }}
+      PaperProps={{
+        // Below the top bar, which would cover the title and Close.
+        sx: { width, maxWidth: "100vw", top: "var(--studio-header-height)", height: "calc(100% - var(--studio-header-height))" },
+        "aria-labelledby": "span-drawer-title",
+        role: "dialog",
+      }}
       data-testid="span-drawer"
     >
       <Box
