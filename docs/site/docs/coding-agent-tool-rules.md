@@ -115,7 +115,7 @@ The section **MCP servers** of a policy has its own lists of [allowed and denied
 - **Each developer has to sign in once with `tyk-ai login`.** Until then, the lists in the installed files count, and AI Studio gets no records.
 - **List servers by their names where you can.** The hook sees only the name of a server. If a decision depends on a URL or a command, the call is recorded as not fully checked.
 - **Only calls are recorded.** A server that the agent starts and never calls doesn't show up.
-- **Not in OpenCode.** There, the lists are then neither enforced nor recorded. The same goes for Grok Build's terminal command on Windows.
+- **Not in OpenCode.** There, the lists are then neither enforced nor recorded.
 - **Servers that the policy sets up for everyone** are still set up.
 
 ## The decision log
