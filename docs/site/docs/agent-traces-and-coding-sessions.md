@@ -136,7 +136,13 @@ A trace can show where your [tool rules](./coding-agent-tool-rules.md) denied a 
 
 **For the complete list, use [Agents > Tool decisions](./coding-agent-tool-rules.md#the-decision-log).** It has every decision that AI Studio received, for [as long as decisions are kept](./coding-agent-tool-rules.md#how-long-decisions-are-kept). A trace shows only those that can be matched with it. That it shows none doesn't mean that nothing was decided.
 
-**Tool rule decisions**, above the transcript and the timeline, counts them, and **Show** lists them. At most the latest 500 are listed. Calls that were allowed or that no rule matched are not among them.
+**Tool rule decisions**, above the transcript and the timeline, counts them, and **Show** lists them. Calls that were allowed or that no rule matched are only in **Tool decisions**, not in the trace.
+
+Three limits apply:
+
+- **500 decisions:** at most the latest 500 are listed. In the API, `has_more` says that there were more.
+- **100 coding sessions:** AI Studio searches only the newest 100 coding sessions of a trace. Nothing in the trace says that it has more, and `has_more` doesn't either.
+- **24 hours:** decisions from more than 24 hours before the trace's coding sessions began are left out.
 
 AI Studio places each decision as exactly as the IDs from the agent allow. The transcript and the timeline show it there, and the details of a step show its decisions:
 
@@ -156,6 +162,7 @@ AI Studio never guesses by time. What to expect:
 
 - **The IDs come from the agent and are no proof.** AI Studio compares them only within the same App, user, session and agent type. The user must also own the App. A match only decides where a decision is shown. It changes no outcome, count or alert.
 - **A trace that [sampling](./agent-tracing.md#retention-sampling-and-purge) left out** has no steps or turns to place decisions at.
+- **Deleted usage records** make a match less exact. If some of the trace's are gone, a decision can be placed at the session only, or not be shown.
 - **A decision can arrive late,** because developers' machines send them in the background. Reload the page to see new ones.
 - **A decision never contains the command, the path or the arguments.** What the trace shows of them comes from [content capture](./agent-tracing.md#content-capture).
 - **Before the first sign-in:** decisions made before the first sign-in are recorded for whoever signs in next for that agent on that OS account, which on a shared account may be someone else.
@@ -166,15 +173,17 @@ Decisions can be matched if the developer [signed in from the coding tool](./cod
 
 | Case | API |
 |---|---|
-| **The model calls use an App key** instead of the sign-in, for example one that several people share | `no_user` |
+| **The model calls use an App key** instead of the developer's sign-in. A personal key and a project member's App key are exceptions, because they name their user | Usually `no_user` |
 | **An auth plugin names the person** the calls were made for. That person is not known as an AI Studio user | `no_user` |
 | **An agent with its own identity** makes the calls for a user. They belong to the agent's App, not to the one of the developer's sign-in | `not_found` |
 | **The developer's App changed** before the decision was sent. The decision then belongs to the new App | `not_found` |
-| **The trace has no coding session** | `no_coding_session` |
+| **No stored call of the trace belongs to a coding session.** The agent isn't a coding agent, or the usage records were deleted | `no_coding_session` |
 
 `not_found` is also the answer if the hook doesn't run, or if no call was denied or asked about. If the agent uses the vendor directly, there are decisions but no trace.
 
-The page gives the reason and links to **Tool decisions**. For a trace without a coding session, it shows nothing.
+The page gives the reason and links to **Tool decisions**. For `no_coding_session`, it shows nothing.
+
+The API answers `402` in the Community Edition, and `503` in the Enterprise Edition while agent tracing is off.
 
 ## Why the two can show different things
 
