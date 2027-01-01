@@ -313,108 +313,192 @@ func TestAnswers_Desktop(t *testing.T) {
 		"deny", "This call needs a confirmation, which this agent cannot ask for. No w. (rule w)")
 }
 
-// TestAnswers_NoDecision: an allow could keep the agent from asking the user.
-// For a call that the hook neither denies nor asks about, only the desktop app
-// gets one, and only if it would block the call without.
-func TestAnswers_NoDecision(t *testing.T) {
-	logged := deny("log", "shell:make *")
-	logged.Mode = toolrule.LogOnly
-	push, shut := deny("push", "shell:git push *"), closed(deny("shut", "read:/shut"))
-	desktop := []string{
+// desktopCalls has a call for each event of the desktop app, the one of a shell
+// command first.
+func desktopCalls(t *testing.T) []string {
+	return []string{
 		payload(t, GrokBuild, "beforeShellExecution", "", "echo ok > marker.txt", "make x"),
 		`{"hook_event_name":"beforeMCPExecution","conversation_id":"c","mcp_server_name":"other","tool_name":"echo","cwd":"/w"}`,
 		`{"hook_event_name":"beforeReadFile","conversation_id":"c","file_path":"/w/a.txt","content":"A=b","workspace_roots":["/w"]}`,
 		`{"hook_event_name":"preToolUse","conversation_id":"c","tool_name":"Write","tool_input":{"file_path":"/w/a.txt"},"cwd":"/w"}`,
 	}
+}
+
+// decisionIn is the decision in an answer, "" if there is no answer.
+func decisionIn(t *testing.T, out string) string {
+	t.Helper()
+	if out == "" {
+		return ""
+	}
+	var a struct {
+		Permission string `json:"permission"`
+		Specific   struct {
+			Decision string `json:"permissionDecision"`
+		} `json:"hookSpecificOutput"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &a), out)
+	return a.Permission + a.Specific.Decision
+}
+
+// TestAnswers_NoDecision: only a rule allows a call. For one that the hook
+// neither denies nor asks about, it says nothing, and the agent's own
+// permissions decide.
+func TestAnswers_NoDecision(t *testing.T) {
+	logged := deny("log", "shell:make *")
+	logged.Mode = toolrule.LogOnly
+	push, shut := deny("push", "shell:git push *"), closed(deny("shut", "read:/shut"))
+	desktop := desktopCalls(t)
 	shell := desktop[:1]
 	for name, tc := range map[string]struct {
 		setup  func(w *world)
 		events []string
+		gap    string
 	}{
-		"no rule":                      {func(w *world) { w.rules(push) }, desktop},
-		"no rule, one is fail-closed":  {func(w *world) { w.rules(push, shut) }, desktop},
-		"a log-only rule":              {func(w *world) { w.rules(logged) }, shell},
-		"no valid rules":               {func(*world) {}, desktop},
-		"too late":                     {func(w *world) { w.rules(deny("make", "shell:make *")); w.slowly() }, shell},
-		"too late, one is fail-closed": {func(w *world) { w.rules(deny("make", "shell:make *"), shut); w.slowly() }, shell},
+		"no rule":                      {func(w *world) { w.rules(push) }, desktop, ""},
+		"no rule, one is fail-closed":  {func(w *world) { w.rules(push, shut) }, desktop, ""},
+		"a log-only rule":              {func(w *world) { w.rules(logged) }, shell, ""},
+		"no valid rules":               {func(*world) {}, desktop, GapMissing},
+		"too late":                     {func(w *world) { w.rules(deny("make", "shell:make *")); w.slowly() }, shell, GapDeadline},
+		"too late, one is fail-closed": {func(w *world) { w.rules(deny("make", "shell:make *"), shut); w.slowly() }, shell, GapDeadline},
 	} {
 		w := newWorld(t, GrokBuild)
 		w.seed()
 		tc.setup(w)
 		for _, event := range tc.events {
-			for closed, want := range map[bool]string{false: "", true: `{"permission":"allow"}` + "\n"} {
+			for _, closed := range []bool{false, true} {
 				r := w.check(event)
 				r.FailClosed = closed
+				if tc.gap != "" {
+					require.NotNil(t, r.Decision, name)
+					assert.Equal(t, tc.gap, r.Decision.Gap, name)
+				}
 				code, out, errOut := w.answered(r)
 				assert.Equal(t, ExitOK, code, name)
-				assert.Equal(t, want, out, "%s %s", name, event)
+				assert.Empty(t, out, "%s %s", name, event)
 				assert.Empty(t, errOut)
 			}
 		}
 	}
 
-	// What the hook denies, or cannot read, does not depend on it.
-	w := newWorld(t, GrokBuild)
-	w.seed()
-	for _, closed := range []bool{false, true} {
-		answer := func(event string, rules ...toolrule.Rule) (int, string) {
-			w.seed(rules...)
-			w.rules(rules...)
-			r := w.check(event)
-			r.FailClosed = closed
-			code, out, _ := w.answered(r)
-			return code, out
-		}
-		code, out := answer(shell[0], deny("make", "shell:make *"))
-		assert.Equal(t, ExitOK, code)
-		assert.Contains(t, out, `"permission":"deny"`)
-		_, out = answer(shell[0], with(toolrule.Ask, deny("make", "shell:make *")))
-		assert.Contains(t, out, `"permission":"ask"`)
-		code, out = answer("{", push)
-		assert.Equal(t, ExitFailed, code, "the app's setting decides")
-		assert.Empty(t, out)
-		code, out = answer("{", shut)
-		assert.Equal(t, ExitDeny, code)
-		assert.Empty(t, out)
-		_, out = answer(`{"hook_event_name":"sessionStart","conversation_id":"c"}`, push)
-		assert.Empty(t, out)
+	// An allow is from a rule, in each form and for each agent.
+	allow := func(id, rule string) toolrule.Rule {
+		return with(toolrule.Allow, toolrule.Rule{ID: id, Rule: rule})
 	}
-
-	// The rules are newer than the app's file, which decides.
-	for name, tc := range map[string]struct {
-		file       bool
-		old, newer toolrule.Rule
-		event, out string
-	}{
-		"no longer fail-closed":        {true, shut, push, shell[0], `{"permission":"allow"}` + "\n"},
-		"fail-closed only now":         {false, push, shut, shell[0], ""},
-		"fail-closed only now, denied": {false, push, closed(deny("make", "shell:make *")), shell[0], `{"permission":"deny","user_message":"No make. (rule make)","agent_message":"No make. (rule make)"}` + "\n"},
-	} {
-		w := newWorld(t, GrokBuild)
-		w.seed(tc.old)
-		w.rules(tc.newer)
-		r := w.check(tc.event)
-		r.FailClosed = tc.file
-		code, out, _ := w.answered(r)
-		assert.Equal(t, ExitOK, code, name)
-		assert.Equal(t, tc.out, out, name)
-	}
-
 	for agent := range clients {
-		w := newWorld(t, agent)
-		w.seed()
-		w.rules(push)
-		events := map[string]bool{shellEvent(t, agent, "make x"): false}
-		for _, name := range []string{"beforeShellExecution", "beforeMCPExecution", "beforeReadFile", "preToolUse"} {
-			events[`{"hook_event_name":"`+name+`","session_id":"s","mcp_server_name":"m","tool_name":"Write","command":"make x","file_path":"/w/a","tool_input":{"file_path":"/w/a"},"cwd":"/w"}`] = agent == GrokBuild
+		events := []string{shellEvent(t, agent, "make x")}
+		if agent == GrokBuild {
+			events = append(events, desktop...)
 		}
-		for event, allow := range events {
-			r := w.check(event)
-			r.FailClosed = true
-			_, out, _ := w.answered(r)
-			assert.Equal(t, allow, strings.Contains(out, "allow"), "%s %s", agent, event)
+		for want, rules := range map[string][]toolrule.Rule{
+			"":      {push},
+			"allow": {allow("make", "shell:make *"), allow("mcp", "mcp:other/*"), allow("read", "read:**"), allow("write", "write:**")},
+		} {
+			w := newWorld(t, agent)
+			w.seed()
+			w.rules(rules...)
+			for _, event := range events {
+				r := w.check(event)
+				r.FailClosed = true
+				_, out, _ := w.answered(r)
+				assert.Equal(t, want, decisionIn(t, out), "%s %s", agent, event)
+			}
 		}
 	}
+}
+
+// brokenWriter takes nothing.
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+// TestAnswers_FailClosed: with the flag, the hook denies what it cannot read or
+// check at all, in the desktop app's form, whatever it knows about the event.
+func TestAnswers_FailClosed(t *testing.T) {
+	push, shut := deny("push", "shell:git push *"), closed(deny("shut", "read:/shut"))
+	call := desktopCalls(t)[0]
+	unread := map[string]string{"half an object": "{", "no JSON": "make x", "nothing": ""}
+	answered := func(w *world, event string, flag bool) (code int, out, errOut string) {
+		r := w.check(event)
+		r.FailClosed = flag
+		return w.answered(r)
+	}
+	isDeny := func(code int, out, errOut, at string) {
+		t.Helper()
+		assert.Equal(t, ExitOK, code, at)
+		var a map[string]string
+		require.NoError(t, json.Unmarshal([]byte(out), &a), at)
+		assert.Equal(t, "deny", a["permission"], at)
+		assert.Contains(t, a["user_message"], unchecked, at)
+		assert.Equal(t, a["user_message"], a["agent_message"], at)
+		assert.Empty(t, errOut, at)
+	}
+	for name, event := range unread {
+		for rule, r := range map[string]toolrule.Rule{"none is fail-closed": push, "one is fail-closed": shut} {
+			w := newWorld(t, GrokBuild)
+			w.seed(r)
+			w.rules(r)
+			code, out, errOut := answered(w, event, true)
+			isDeny(code, out, errOut, name+", "+rule)
+			code, out, _ = answered(w, event, false)
+			assert.Equal(t, map[bool]int{true: ExitDeny, false: ExitFailed}[r.ID == "shut"], code, name)
+			assert.Empty(t, out)
+		}
+	}
+
+	// An event that it does not know.
+	w := newWorld(t, GrokBuild)
+	w.seed(push)
+	const unknown = `{"hook_event_name":"beforeLunch","conversation_id":"c","command":"make x"}`
+	code, out, errOut := answered(w, unknown, true)
+	isDeny(code, out, errOut, "an unknown event")
+	code, out, _ = answered(w, unknown, false)
+	assert.Equal(t, ExitOK, code)
+	assert.Empty(t, out)
+
+	// The rules on the machine are missing or damaged.
+	w = newWorld(t, GrokBuild)
+	code, out, errOut = answered(w, call, true)
+	isDeny(code, out, errOut, "no rules")
+	require.NoError(t, os.WriteFile(w.seedPath(), []byte("{"), 0o600))
+	code, out, errOut = answered(w, call, true)
+	isDeny(code, out, errOut, "damaged rules")
+
+	// A call that it can read is denied only if such a rule could be about it.
+	w = newWorld(t, GrokBuild)
+	w.seed()
+	w.rules(closed(deny("make", "shell:make *")))
+	w.slowly()
+	code, out, errOut = answered(w, call, true)
+	assert.Equal(t, ExitOK, code)
+	assert.Equal(t, "deny", decisionIn(t, out))
+	assert.Empty(t, errOut)
+
+	// Without a place for the answer, the exit code denies.
+	for name, r := range map[string]Result{"no decision": {Err: errPayload}, "a rule": {Unread: true, Outcome: toolrule.Deny, Reason: unchecked}} {
+		r.FailClosed = true
+		var said bytes.Buffer
+		assert.Equal(t, ExitDeny, Answer(GrokBuild, r, brokenWriter{}, &said), name)
+		assert.Contains(t, said.String(), unchecked, name)
+	}
+
+	// The start of a session is never denied, and the flag is not for others.
+	for name, tc := range map[string]struct {
+		agent string
+		r     Result
+	}{
+		"a session":     {GrokBuild, Result{Err: errPayload, Event: Event{SessionStart: true, form: desktop}}},
+		"another agent": {ClaudeCode, Result{Err: errPayload}},
+	} {
+		tc.r.FailClosed = true
+		var said, errors bytes.Buffer
+		assert.Equal(t, ExitFailed, Answer(tc.agent, tc.r, &said, &errors), name)
+		assert.Empty(t, said.String(), name)
+	}
+	w = newWorld(t, GrokBuild)
+	w.seed(push)
+	code, out, _ = answered(w, `{"hook_event_name":"sessionStart","conversation_id":"c"}`, true)
+	assert.Equal(t, ExitOK, code)
+	assert.Empty(t, out)
 }
 
 // TestStates has a case for each row of the design's table.

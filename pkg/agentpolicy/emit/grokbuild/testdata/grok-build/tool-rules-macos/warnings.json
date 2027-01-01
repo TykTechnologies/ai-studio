@@ -7,7 +7,7 @@
   {
     "code": "requires",
     "field": "tool_rules.rules",
-    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, it blocks every tool call too, because the policy has a rule that denies while the rules are unavailable. Each developer has to sign in once with tyk-ai login. Until then, the rules of the installed machine pack apply, without later changes, and AI Studio does not get the decisions."
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the terminal command grok blocks every tool call, and calls in the desktop app may run unchecked. The policy has a rule that denies while the rules are unavailable. Without tyk-ai or the installed rules, the terminal command grok therefore blocks every tool call. In the desktop app, the hook itself denies the calls: every call if the installed rules are missing or cannot be read, and otherwise a call that it cannot check and that such a rule could be about. If tyk-ai is missing, is stopped or does not answer in time, calls in the desktop app run unchecked. Each developer has to sign in once with tyk-ai login. Until then, the rules of the installed machine pack apply, without later changes, and AI Studio does not get the decisions."
   },
   {
     "code": "requires",
@@ -17,7 +17,7 @@
   {
     "code": "requires",
     "field": "tool_rules.rules",
-    "message": "The machine's files say that a call is blocked if the hook fails or cannot read it. If you add the first rule that denies while the rules are unavailable to a policy in use, such calls still run until the new machine pack is installed. The other rules apply without it."
+    "message": "The machine's files say that a call is blocked if the hook cannot read it, and in the terminal also if the hook fails. If you add the first rule that denies while the rules are unavailable to a policy in use, such calls still run until the new machine pack is installed. The other rules apply without it."
   },
   {
     "code": "requires",
@@ -28,11 +28,6 @@
     "code": "requires",
     "field": "tool_rules.rules",
     "message": "The rules apply on the machine that has these files, not to cloud agents. We tested the desktop app 3.36.19 on macOS, with shell commands and MCP calls only, and the terminal command grok 1.0.122 on Linux and macOS."
-  },
-  {
-    "code": "requires",
-    "field": "tool_rules.rules",
-    "message": "The policy has a rule that denies while the rules are unavailable. According to its documentation, the desktop app then also blocks a call for which the hook gives no answer. The hook therefore answers allow to every call that it neither denies nor asks about: calls that no rule is about, calls that a log-only rule would have stopped, calls that it could not check, and all others while the rules on the machine have expired or cannot be verified. We have not confirmed what the app does with that answer. It may run these calls without asking the user, where it would have asked."
   },
   {
     "code": "requires",

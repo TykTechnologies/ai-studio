@@ -3,28 +3,24 @@
     "beforeMCPExecution": [
       {
         "command": "/opt/tyk-ai/tyk-ai hook --fail-closed grok-build",
-        "failClosed": true,
         "timeout": 10
       }
     ],
     "beforeReadFile": [
       {
         "command": "/opt/tyk-ai/tyk-ai hook --fail-closed grok-build",
-        "failClosed": true,
         "timeout": 10
       }
     ],
     "beforeShellExecution": [
       {
         "command": "/opt/tyk-ai/tyk-ai hook --fail-closed grok-build",
-        "failClosed": true,
         "timeout": 10
       }
     ],
     "preToolUse": [
       {
         "command": "/opt/tyk-ai/tyk-ai hook --fail-closed grok-build",
-        "failClosed": true,
         "matcher": "^(Write|Delete|Grep)$",
         "timeout": 10
       }

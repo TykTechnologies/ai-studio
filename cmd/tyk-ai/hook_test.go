@@ -788,22 +788,48 @@ func TestHook_Usage(t *testing.T) {
 	assert.Equal(t, 0, code)
 }
 
-// TestHook_FailClosed: the flag of the desktop app's command reaches the answer.
+// TestHook_FailClosed: with the flag of the desktop app's command, the hook
+// denies a call that it cannot read or check at all, in the app's form.
 func TestHook_FailClosed(t *testing.T) {
 	f := newHookFixture(t)
+	const call = `{"hook_event_name":"beforeShellExecution","conversation_id":"c","command":"make x","cwd":"/w"}`
+	denied := func(code int, out, errOut, at string) {
+		t.Helper()
+		assert.Equal(t, 0, code, at)
+		var answer map[string]string
+		require.NoError(t, json.Unmarshal([]byte(out), &answer), at)
+		assert.Equal(t, "deny", answer["permission"], at)
+		assert.NotEmpty(t, answer["user_message"], at)
+		assert.NotContains(t, out, "hookSpecificOutput", at)
+	}
+	code, out, errOut := f.run(call, "hook", "--fail-closed", "grok-build")
+	denied(code, out, errOut, "no rules on the machine")
+	code, out, _ = f.run(call, "hook", "grok-build")
+	assert.Equal(t, hook.ExitFailed, code)
+	assert.Empty(t, out)
+
 	at := f.now.Add(-time.Hour).Truncate(time.Second)
 	bundle, err := toolrule.Sign(toolrule.Bundle{PackID: "p", Version: "1", AgentType: "grok_build", IssuedAt: at, ExpiresAt: at.Add(toolrule.Lifetime), Keys: f.public}, "k", f.key)
 	require.NoError(t, err)
 	seed, err := json.Marshal(toolrule.Seed{Studio: f.studio.URL, Keys: f.public, Bundle: bundle})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "grok_build.json"), seed, 0o600))
-	const call = `{"hook_event_name":"beforeShellExecution","conversation_id":"c","command":"make x","cwd":"/w"}`
-	code, out, errOut := f.run(call, "hook", "--fail-closed", "grok-build")
-	assert.Equal(t, 0, code, errOut)
-	assert.Equal(t, `{"permission":"allow"}`+"\n", out)
-	code, out, errOut = f.run(call, "hook", "grok-build")
-	assert.Equal(t, 0, code, errOut)
-	assert.Empty(t, out)
+	for _, args := range [][]string{{"hook", "--fail-closed", "grok-build"}, {"hook", "grok-build"}} {
+		code, out, errOut = f.run(call, args...)
+		assert.Equal(t, 0, code, errOut)
+		assert.Empty(t, out, "no rule is about the call")
+	}
+	code, out, errOut = f.run("{", "hook", "--fail-closed", "grok-build")
+	denied(code, out, errOut, "a call that cannot be read")
+	code, out, errOut = f.run(call, "hook", "--fail-closed", "--x", "grok-build")
+	denied(code, out, errOut, "a flag that it does not know")
+
+	var stdout, stderr bytes.Buffer
+	code = cannotStart([]string{"hook", "--fail-closed", "grok-build"}, errors.New("no home"), &stdout, &stderr)
+	denied(code, stdout.String(), stderr.String(), "no folder for the user")
+	stdout.Reset()
+	assert.Equal(t, 1, cannotStart([]string{"hook", "grok-build"}, errors.New("no home"), &stdout, &stderr))
+	assert.Empty(t, stdout.String())
 }
 
 // TestNoRules: without a seed file, no other command starts anything or leaves

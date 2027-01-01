@@ -551,7 +551,7 @@ func (c *compiler) hooks() {
 		c.windowsHooks = maps.Clone(events)
 		toolHook.Add(c.windowsHooks, c.policy, true)
 		toolHook.Add(events, c.policy, false)
-		emit.ToolHookWarnings(c.in, c.out, emit.FailsClosedLater)
+		emit.ToolHookWarnings(c.in, c.out, "", emit.FailsClosedLater)
 	}
 	if len(events) > 0 {
 		c.machine["hooks"] = events

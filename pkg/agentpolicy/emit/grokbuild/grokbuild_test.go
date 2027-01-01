@@ -87,10 +87,10 @@ func rules(enforcement, rules string) string {
 // The hook is in both files, on Windows only in the desktop app's, and stops
 // calls on a failure only if a rule says so.
 func TestToolHook(t *testing.T) {
-	const allow, deny = `{"id":"a","rule":"shell:rm *","outcome":"deny"}`, `{"id":"b","rule":"shell:rm *","outcome":"deny","on_unavailable":"deny"}`
+	const open, closed = `{"id":"a","rule":"shell:rm *","outcome":"deny"}`, `{"id":"b","rule":"shell:rm *","outcome":"deny","on_unavailable":"deny"}`
 	for sections, want := range map[string]struct{ hook, closed, locked bool }{
-		rules("lock", deny): {true, true, true}, rules("lock", allow): {true, false, true},
-		rules("default", allow+","+deny): {true, true, false}, rules("default", ""): {hook: true},
+		rules("lock", closed): {true, true, true}, rules("lock", open): {true, false, true},
+		rules("default", open+","+closed): {true, true, false}, rules("default", ""): {hook: true},
 		`"mcp":{"allow":[],"mode":"log_only"}`: {hook: true},
 		`"mcp":{"allow":[]}`:                   {}, `"permissions":{"enforcement":"lock","deny":["shell:a"]}`: {},
 	} {
@@ -109,7 +109,7 @@ func TestToolHook(t *testing.T) {
 			entry := func(more map[string]any) []any {
 				h := map[string]any{"command": program + " hook grok-build", "timeout": 10.0}
 				if more != nil && want.closed {
-					h["command"], h["failClosed"] = program+" hook --fail-closed grok-build", true
+					h["command"] = program + " hook --fail-closed grok-build"
 				}
 				for k, v := range more {
 					h[k] = v
@@ -153,10 +153,12 @@ func TestToolRuleWarnings(t *testing.T) {
 	assert.True(t, has(shell, emit.WarnNotEnforced, "windows", "Tool rules do not apply to the terminal command grok on Windows"))
 	assert.True(t, has(shell, emit.WarnRequires, "", "with shell commands and MCP calls only"))
 	const closed = `{"id":"q","rule":"shell:rm *","outcome":"deny","on_unavailable":"deny"}`
-	for _, text := range []string{"no rule is about", "a log-only rule would have stopped", "could not check", "have expired or cannot be verified", "without asking the user", "until the new machine pack is installed"} {
+	for _, text := range []string{"the terminal command grok therefore blocks every tool call", "the hook itself denies the calls",
+		"If tyk-ai is missing, is stopped or does not answer in time, calls in the desktop app run unchecked.", "until the new machine pack is installed"} {
 		assert.True(t, has(closed, emit.WarnRequires, "", text), text)
+		assert.False(t, has(shell, emit.WarnRequires, "", text), text)
 	}
-	assert.False(t, has(shell, emit.WarnRequires, "", "without asking the user"), "the hook gives no answer then")
+	assert.True(t, has(shell, emit.WarnRequires, "", "Without tyk-ai or the installed rules, tool calls run unchecked."))
 	for rule, want := range map[string]bool{
 		shell: false,
 		`{"id":"q","rule":"mcp:a/b","outcome":"deny"}`:       false,

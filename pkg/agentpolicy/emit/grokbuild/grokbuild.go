@@ -95,7 +95,7 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 		out.Add(emit.Document{Name: RequirementsFile, Format: emit.TOML, Settings: s, Lists: lists,
 			NoSchema: "Grok Build publishes no schema for requirements.toml."})
 	}
-	emit.ToolHookWarnings(in, out, failsClosedLater)
+	emit.ToolHookWarnings(in, out, without(emit.FailsClosed(in.Policy)), failsClosedLater)
 	if t != nil {
 		mark.Wrote(emit.ToolRules, t.Enforcement)
 		warnings(in.Policy, mark.Locks(t.Section), out)
@@ -111,14 +111,15 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 const otherTools = "^(Write|Delete|Grep)$"
 
 // desktop is hooks.json. It has the hook at each event at which the app can
-// stop a call.
+// stop a call. The app's setting failClosed is left out: how the app treats the
+// calls that the hook has no opinion about is not measured with it.
 func desktop(windows, closed bool) settings {
 	program := toolrule.ProgramPath("linux") // macOS has the same path
 	if windows {
 		program = toolrule.ProgramPath("windows")
 	}
-	entry := func(more settings) []any {
-		h := settings{"command": DesktopCommand(program, windows, more["failClosed"] == true), "timeout": emit.ToolHookTimeout}
+	entry := func(closed bool, more settings) []any {
+		h := settings{"command": DesktopCommand(program, windows, closed), "timeout": emit.ToolHookTimeout}
 		for k, v := range more {
 			h[k] = v
 		}
@@ -129,13 +130,10 @@ func desktop(windows, closed bool) settings {
 		if matcher != "" {
 			more["matcher"] = matcher
 		}
-		if closed {
-			more["failClosed"] = true
-		}
-		return entry(more)
+		return entry(closed, more)
 	}
 	return settings{"version": 1, "hooks": settings{
-		"sessionStart":         entry(nil),
+		"sessionStart":         entry(false, nil),
 		"beforeShellExecution": call(""),
 		"beforeMCPExecution":   call(""),
 		"beforeReadFile":       call(""),
@@ -145,9 +143,8 @@ func desktop(windows, closed bool) settings {
 
 // DesktopCommand is the command of the hook in the desktop app, which hands it
 // to a shell, on Windows to PowerShell. There it pipes the call into the
-// command, so nothing may come before the program. closed is the failClosed of
-// the hook, which has to know it: its answer to a call that it does not decide
-// depends on it.
+// command, so nothing may come before the program. closed tells the hook to deny
+// a call that it cannot read or check at all.
 func DesktopCommand(program string, windows, closed bool) string {
 	if windows {
 		program = "& '" + program + "'"
@@ -172,7 +169,19 @@ func terminal(closed bool) settings {
 }
 
 // failsClosedLater is emit.FailsClosedLater for Grok Build.
-const failsClosedLater = "The machine's files say that a call is blocked if the hook fails or cannot read it. If you add the first rule that denies while the rules are unavailable to a policy in use, such calls still run until the new machine pack is installed. The other rules apply without it."
+const failsClosedLater = "The machine's files say that a call is blocked if the hook cannot read it, and in the terminal also if the hook fails. If you add the first rule that denies while the rules are unavailable to a policy in use, such calls still run until the new machine pack is installed. The other rules apply without it."
+
+// without says what happens without tyk-ai or the rules, in place of the text of
+// emit.ToolHookWarnings.
+func without(closed bool) string {
+	const old = "With a tyk-ai that does not have the hook command, the terminal command grok blocks every tool call, and calls in the desktop app may run unchecked. "
+	if !closed {
+		return old + "Without tyk-ai or the installed rules, tool calls run unchecked."
+	}
+	return old + "The policy has a rule that denies while the rules are unavailable. Without tyk-ai or the installed rules, the terminal command grok therefore blocks every tool call. " +
+		"In the desktop app, the hook itself denies the calls: every call if the installed rules are missing or cannot be read, and otherwise a call that it cannot check and that such a rule could be about. " +
+		"If tyk-ai is missing, is stopped or does not answer in time, calls in the desktop app run unchecked."
+}
 
 // warnings are about how far the tool rules of p reach.
 func warnings(p *agentpolicy.Policy, locked bool, out *emit.Output) {
@@ -181,11 +190,6 @@ func warnings(p *agentpolicy.Policy, locked bool, out *emit.Output) {
 	}
 	out.Warn(emit.WarnRequires, emit.ToolRules, "In the desktop app, hooks of the user and of a repository run too, also if the section is locked, and they can change a call. In our tests with shell commands and MCP calls, they could not allow what the rules deny.")
 	out.Warn(emit.WarnRequires, emit.ToolRules, "The rules apply on the machine that has these files, not to cloud agents. We tested the desktop app 3.36.19 on macOS, with shell commands and MCP calls only, and the terminal command grok 1.0.122 on Linux and macOS.")
-	if emit.FailsClosed(p) {
-		out.Warn(emit.WarnRequires, emit.ToolRules, "The policy has a rule that denies while the rules are unavailable. According to its documentation, the desktop app then also blocks a call for which the hook gives no answer. "+
-			"The hook therefore answers allow to every call that it neither denies nor asks about: calls that no rule is about, calls that a log-only rule would have stopped, calls that it could not check, and all others while the rules on the machine have expired or cannot be verified. "+
-			"We have not confirmed what the app does with that answer. It may run these calls without asking the user, where it would have asked.")
-	}
 	if ids := fileRules(p); ids != "" {
 		out.Warn(emit.WarnRequires, emit.ToolRules, "We have not tested rules for reading, changing and searching files in the desktop app. There, these rules rely on what its documentation says: "+ids+". Try them before you rely on them.")
 	}

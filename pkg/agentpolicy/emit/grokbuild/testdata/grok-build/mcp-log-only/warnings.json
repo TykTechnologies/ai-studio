@@ -7,7 +7,7 @@
   {
     "code": "requires",
     "field": "mcp.mode",
-    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, tool calls run unchecked."
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the terminal command grok blocks every tool call, and calls in the desktop app may run unchecked. Without tyk-ai or the installed rules, tool calls run unchecked."
   },
   {
     "code": "requires",

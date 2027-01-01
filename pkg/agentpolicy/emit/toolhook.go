@@ -75,18 +75,22 @@ func FailsClosed(p *agentpolicy.Policy) bool {
 }
 
 // ToolHookWarnings says what the hook of in.Policy needs on the machine.
+// without says what happens without tyk-ai or the rules, "" for the usual.
 // failsClosedLater is FailsClosedLater, or what the agent has in its place.
-func ToolHookWarnings(in Input, out *Output, failsClosedLater string) {
+func ToolHookWarnings(in Input, out *Output, without, failsClosedLater string) {
 	field := ToolRules
 	if in.Policy.ToolRules == nil {
 		field = "mcp.mode"
 	}
-	text := "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. " +
-		"With a tyk-ai that does not have the hook command, the agent blocks every tool call. "
-	if FailsClosed(in.Policy) {
-		text += "Without tyk-ai or the installed rules, it blocks every tool call too, because the policy has a rule that denies while the rules are unavailable."
-	} else {
-		text += "Without tyk-ai or the installed rules, tool calls run unchecked."
+	text := "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. "
+	const old = "With a tyk-ai that does not have the hook command, the agent blocks every tool call. "
+	switch {
+	case without != "":
+		text += without
+	case FailsClosed(in.Policy):
+		text += old + "Without tyk-ai or the installed rules, it blocks every tool call too, because the policy has a rule that denies while the rules are unavailable."
+	default:
+		text += old + "Without tyk-ai or the installed rules, tool calls run unchecked."
 	}
 	if in.Policy.ToolRules != nil {
 		text += " Each developer has to sign in once with tyk-ai login. Until then, the rules of the installed machine pack apply, without later changes, and AI Studio does not get the decisions."

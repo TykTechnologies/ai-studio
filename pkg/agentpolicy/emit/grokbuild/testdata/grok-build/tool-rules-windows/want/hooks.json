@@ -3,28 +3,24 @@
     "beforeMCPExecution": [
       {
         "command": "& 'C:\\Program Files\\tyk-ai\\tyk-ai.exe' hook --fail-closed grok-build",
-        "failClosed": true,
         "timeout": 10
       }
     ],
     "beforeReadFile": [
       {
         "command": "& 'C:\\Program Files\\tyk-ai\\tyk-ai.exe' hook --fail-closed grok-build",
-        "failClosed": true,
         "timeout": 10
       }
     ],
     "beforeShellExecution": [
       {
         "command": "& 'C:\\Program Files\\tyk-ai\\tyk-ai.exe' hook --fail-closed grok-build",
-        "failClosed": true,
         "timeout": 10
       }
     ],
     "preToolUse": [
       {
         "command": "& 'C:\\Program Files\\tyk-ai\\tyk-ai.exe' hook --fail-closed grok-build",
-        "failClosed": true,
         "matcher": "^(Write|Delete|Grep)$",
         "timeout": 10
       }
