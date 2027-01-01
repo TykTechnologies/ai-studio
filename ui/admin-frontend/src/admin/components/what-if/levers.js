@@ -1,6 +1,7 @@
 // The levers of a what-if run, as in services/ledger/whatif.go. fields are their
 // parameters; sessionsOnly and periodOnly say where they apply. priced fields are
-// chosen from the model prices, by those who may read them.
+// chosen from the model prices, by those who may read them. details: it looks at
+// single calls, also in a period.
 export const LEVERS = [
   {
     id: "unused_mcp_tools",
@@ -42,8 +43,24 @@ export const LEVERS = [
       { name: "per", label: "For each", initial: "day", options: { day: "Day", month: "Month" } },
     ],
   },
+  {
+    id: "tool_rule",
+    name: "Try a tool rule",
+    help: "Lists the recorded tool calls that a rule of a policy matches. Costs are not calculated.",
+    details: true,
+    fields: [
+      { name: "rule", label: "Rule", initial: "", hint: "Such as mcp:jira/delete_*, shell:git push*, read:**/.env or write:/etc/**" },
+      { name: "outcome", label: "Outcome", initial: "deny", options: { deny: "Deny", ask: "Ask" } },
+    ],
+  },
   { id: "compression", name: "Compress the context", help: "Not available yet.", unavailable: true, fields: [] },
 ];
+
+/** Whether a tool rule is about commands or files, which only captured content has. */
+export const readsContent = (rule) => /^\s*(shell|read|write)\s*:/i.test(rule);
+
+/** Whether a tool rule is about files. */
+export const aboutFiles = (rule) => /^\s*(read|write)\s*:/i.test(rule);
 
 export const leverOf = (id) => LEVERS.find((l) => l.id === id) || { id, name: id, fields: [] };
 
@@ -72,9 +89,35 @@ const REASONS = {
   too_many_tools: "There are too many tools to tell which were not used.",
   session_gone: "The breakdown of the session is gone.",
   currency: "The cost is in another currency.",
+  row_limit: "There are more calls than one calculation looks at. Choose a shorter period or fewer sessions.",
+  time_limit: "It took too long to look at all calls. Choose a shorter period or fewer sessions.",
 };
 export const reasonText = (reason, params) =>
   reason === "model_not_used" && params?.from ? `No calls of the model ${params.from} in this scope.` : REASONS[reason] || reason;
+
+/**
+ * Why a rule was not checked for a call: what is missing here, and what happens to
+ * such a call with a normal and with a fail-closed deny rule. known: the hook on the
+ * developer's machine has what is missing.
+ */
+const UNCHECKED = {
+  input_not_captured: { why: "What the call does was not captured.", known: true },
+  input_truncated: { why: "Only a part of what the call does was captured.", known: true },
+  input_redacted: { why: "Parts of what the call does were removed from the captured content.", known: true },
+  place_unknown: { why: "It depends on the folder or the operating system, which are not recorded.", known: true },
+  calls_inside: { why: "The call runs code that can use other tools. Which ones is not recorded.", known: true },
+  hook_undecided: { why: "The rule cannot be decided for what the call does, also not on the developer's machine." },
+  no_hook: { why: "The agent has no hook that checks this call.", unseen: true },
+  agent_unknown: { why: "The call does not say which agent made it.", someAgent: true },
+};
+export const uncheckedText = (reason) => {
+  const { why, known, unseen, someAgent } = UNCHECKED[reason] || { why: reason };
+  if (unseen) return { why, normal: "Not blocked", closed: "Not blocked" };
+  if (someAgent) return { why, normal: "Not known. Without a hook: not blocked", closed: "Not known. Without a hook: not blocked" };
+  return known
+    ? { why, normal: "Checked on the developer's machine. If that is not possible: not blocked", closed: "Checked on the developer's machine. If that is not possible: blocked" }
+    : { why, normal: "Not blocked", closed: "Blocked" };
+};
 
 /** The data a lever is calculated from, or would need. */
 const LEVELS = {

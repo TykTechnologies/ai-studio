@@ -83,7 +83,9 @@ const WhatIfRuns = () => {
             <Section title="New calculation">
               <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                 Estimates what recorded calls of coding agents would have cost with something changed. No model is called.
-                Each change is calculated on its own.
+                Each change is calculated on its own. Only calls that an Enterprise Microgateway recorded count, not those
+                through AI Studio&apos;s own gateway. Calls without a session ID are not recorded, and those of Grok Build usually have
+                none.
               </Typography>
               <WhatIfForm key={sessionIds.join()} sessionIds={sessionIds} retentionDays={list.retentionDays} onCreated={(run) => navigate(`/admin/what-if/${run.id}`)} />
             </Section>

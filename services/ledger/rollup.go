@@ -267,21 +267,26 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 		}
 	}
 	l.amounts = make([]models.LedgerAmounts, len(l.kinds))
-	l.match(rows.calls, records)
+	for r, row := range pairs(rows.calls, records) {
+		if c := l.covered[string(row.CallID)]; c != nil && c.LedgerCall == row {
+			l.of[r] = c
+		}
+	}
 	return l
 }
 
-// match pairs the records with their covered calls. Of several calls of one
+// pairs are the records with their calls. A request id counts only within
+// its App, as an edge reports it itself. Of several calls of one
 // request to the same LLM, some may have no row: a record goes with a call that
 // has its tokens, and what is left is paired in the order it was made.
-func (l *ledger) match(rows []models.LedgerCall, records []*models.LLMChatRecord) {
+func pairs(rows []models.LedgerCall, records []*models.LLMChatRecord) map[*models.LLMChatRecord]*models.LedgerCall {
 	type key struct {
-		request string
-		llm     uint
+		request  string
+		app, llm uint
 	}
 	calls := map[key][]*models.LedgerCall{}
 	for i := range rows {
-		k := key{rows[i].RequestID, rows[i].LLMID}
+		k := key{rows[i].RequestID, rows[i].AppID, rows[i].LLMID}
 		calls[k] = append(calls[k], &rows[i])
 	}
 	for _, same := range calls {
@@ -289,21 +294,18 @@ func (l *ledger) match(rows []models.LedgerCall, records []*models.LLMChatRecord
 			return cmp.Or(a.CalledAt.Compare(b.CalledAt), slices.Compare(a.CallID, b.CallID))
 		})
 	}
-	paired := map[*models.LLMChatRecord]bool{}
+	paired := map[*models.LLMChatRecord]*models.LedgerCall{}
 	pair := func(fits func(*models.LLMChatRecord, *models.LedgerCall) bool) {
 		for _, r := range records {
-			k := key{r.RequestID, r.LLMID}
-			if k.request == "" || paired[r] {
+			k := key{r.RequestID, r.AppID, r.LLMID}
+			if k.request == "" || paired[r] != nil {
 				continue
 			}
 			i := slices.IndexFunc(calls[k], func(c *models.LedgerCall) bool { return fits(r, c) })
 			if i < 0 {
 				continue
 			}
-			paired[r] = true
-			if c := l.covered[string(calls[k][i].CallID)]; c != nil && c.LedgerCall == calls[k][i] {
-				l.of[r] = c
-			}
+			paired[r] = calls[k][i]
 			calls[k] = slices.Delete(calls[k], i, i+1)
 		}
 	}
@@ -312,6 +314,7 @@ func (l *ledger) match(rows []models.LedgerCall, records []*models.LLMChatRecord
 			int64(r.CacheReadPromptTokens) == c.CacheReadTokens && int64(r.CacheWritePromptTokens) == c.CacheWriteTokens
 	})
 	pair(func(*models.LLMChatRecord, *models.LedgerCall) bool { return true })
+	return paired
 }
 
 // toolOf is the tool a block belongs to, or its MCP server, "" for none. called

@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
+	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -48,12 +49,16 @@ func AddWhatIf(db *gorm.DB, run *models.WhatIfResult) error {
 	})
 }
 
+// OpenToolInputs returns what reads captured content for a run, with the rights that
+// the run's user has now.
+type OpenToolInputs func(ctx context.Context, run *models.WhatIfResult) (ToolInputs, error)
+
 // StartWhatIf calculates the runs that AddWhatIf stored, oldest first and one at a
 // time, on the leading replica, until stop. A run that was interrupted starts
 // again. In Community Edition it does nothing.
 //
-// stop has to be called before the lease is released.
-func StartWhatIf(db *gorm.DB, leader partition.Leader) (stop func()) {
+// stop has to be called before the lease is released. open can be nil.
+func StartWhatIf(db *gorm.DB, leader partition.Leader, open OpenToolInputs) (stop func()) {
 	if !config.IsEnterprise() {
 		return func() {}
 	}
@@ -68,7 +73,7 @@ func StartWhatIf(db *gorm.DB, leader partition.Leader) (stop func()) {
 			defer ticker.Stop()
 			for {
 				if leader.IsLeader() {
-					if err := nextWhatIf(ctx, db, time.Now()); err != nil && ctx.Err() == nil {
+					if err := nextWhatIf(ctx, db, open, time.Now()); err != nil && ctx.Err() == nil {
 						logger.Errorf("Context ledger: what-if runs: %v", err)
 					}
 				}
@@ -92,7 +97,7 @@ func StartWhatIf(db *gorm.DB, leader partition.Leader) (stop func()) {
 }
 
 // nextWhatIf calculates the oldest run that waits.
-func nextWhatIf(ctx context.Context, db *gorm.DB, now time.Time) error {
+func nextWhatIf(ctx context.Context, db *gorm.DB, open OpenToolInputs, now time.Time) error {
 	var runs []models.WhatIfResult
 	if err := db.WithContext(ctx).Where("status = ?", models.WhatIfRunning).Order("id").Limit(1).Find(&runs).Error; err != nil || len(runs) == 0 {
 		return err
@@ -102,7 +107,15 @@ func nextWhatIf(ctx context.Context, db *gorm.DB, now time.Time) error {
 	defer cancel()
 	var err error
 	late := now.Sub(run.CreatedAt) > whatIfWait
-	if !late && safe.Call("what-if run", func() { err = RunWhatIf(limited, db, &run) }) {
+	if !late && safe.Call("what-if run", func() {
+		var inputs ToolInputs
+		if open != nil && ReadsContent(run.Levers) {
+			if inputs, err = open(limited, &run); err != nil {
+				return
+			}
+		}
+		err = RunWhatIf(limited, db, &run, inputs)
+	}) {
 		err = errors.New("panic")
 	}
 	if ctx.Err() != nil {
@@ -116,6 +129,12 @@ func nextWhatIf(ctx context.Context, db *gorm.DB, now time.Time) error {
 		run.Status = models.WhatIfDone
 	case limited.Err() != nil:
 		run.Error = "The calculation took longer than 15 minutes. Choose fewer sessions or a shorter period."
+	case errors.Is(err, agenttracing.ErrForbidden):
+		run.Error = "You may no longer read captured content, which a rule about commands or files needs."
+	case errors.Is(err, agenttracing.ErrAuditUnavailable):
+		run.Error = "The captured input of tool calls was not read, because the audit trail cannot record it."
+	case errors.Is(err, agenttracing.ErrDisabled), errors.Is(err, agenttracing.ErrEnterpriseFeature), errors.Is(err, ErrNoToolInputs):
+		run.Error = "Agent tracing is off, so the captured input of tool calls cannot be read."
 	default:
 		// The cause can name tables or hosts.
 		run.Error = "The calculation failed. The Studio log has the cause."
