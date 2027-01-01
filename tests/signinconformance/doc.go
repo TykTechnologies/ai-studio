@@ -26,6 +26,7 @@
 //
 // It runs the current releases of Claude Code and Codex in containers, on a
 // Docker network of their own, and always with the mock vendor.
+// TestPolicyToolRules (TAS-109) does so for tool rules, with the hook of tyk-ai.
 //
 // However a run ends, a timeout, Ctrl-C and kill -9 included, its processes are
 // stopped and its temporary files and Docker networks removed. For that it needs Linux's /proc.

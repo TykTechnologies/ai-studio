@@ -37,6 +37,10 @@ func Answer(agent string, r Result, stdout, stderr io.Writer) int {
 		return ExitFailed
 	case outcome == "":
 		return ExitOK // only a rule allows a call
+	case outcome == toolrule.Allow && agent == Codex:
+		// It takes this answer for a failed hook, and then blocks the call if the
+		// hook is set up to. Without an answer the call goes on.
+		return ExitOK
 	case outcome == toolrule.Ask && (agent == Codex || f == desktopTool):
 		// They would run the call.
 		outcome = toolrule.Deny

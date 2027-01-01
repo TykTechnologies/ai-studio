@@ -55,7 +55,7 @@ So a hook that has to fail closed must exit with a code other than 0 when it can
 |---|---|---|---|
 | `deny` | blocked | blocked | blocked |
 | `ask` | asks, also with permissions bypassed; `-p` refuses the call | **runs the call**; with `onFailure: "block"` refuses it | asks, also with `--always-approve`; `-p` refuses the call |
-| `allow` | runs without the prompt; native deny and ask rules still win | runs | native rules and the normal prompt still apply |
+| `allow` | runs without the prompt; native deny and ask rules still win | runs, but the hook counts as failed: with `onFailure: "block"` **the call is blocked** | native rules and the normal prompt still apply |
 
 A hook's `deny` wins over a native allow rule in Claude Code and grok. Codex's `allow` was recorded only with its approvals and sandbox bypassed (`--dangerously-bypass-approvals-and-sandbox`); `native-none-hook-allow`, which would show whether an `allow` also skips Codex's own prompt or sandbox, could not run because Codex's sandbox needs bubblewrap and the container has no unprivileged user namespaces, so that is unknown. `terminal-ask-*` records the tmux screen before and after the approving/refusing key; with `TERM=dumb` the captured `said` can be empty even though the prompt appeared.
 
