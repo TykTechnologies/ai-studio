@@ -104,6 +104,7 @@ export default defineConfig({
           { text: 'Workload Authorization Grants (Enterprise, preview)', link: '/docs/workload-authorization-grants' }, // A platform's signed grant instead of a stored key (TAS-154)
           { text: 'MCP OAuth', link: '/docs/mcp-oauth' }, // OAuth for MCP clients, ID-JAG, client metadata URLs
           { text: 'Coding Agents', link: '/docs/coding-agents' }, // Recognized agents and their sessions (TAS-99)
+          { text: 'Agent Traces and Coding Sessions', link: '/docs/agent-traces-and-coding-sessions' }, // When to use which, and the links between them (TAS-156)
           { text: 'Set Up a Coding Agent from the Portal', link: '/docs/coding-agent-setup' }, // TAS-101
           { text: 'Sign In from Coding Tools (Enterprise)', link: '/docs/coding-agent-sign-in' }, // TAS-122
           { text: 'Install tyk-ai', link: '/docs/tyk-ai-install' }, // Sign-in helper; the Portal links this page
