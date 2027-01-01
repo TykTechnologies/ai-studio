@@ -178,7 +178,7 @@ Two settings change on their own schedule rather than at once: team budget setti
 ### Database
 
 - **PostgreSQL in production**, 14 or later (`DATABASE_TYPE=postgres`, `DATABASE_URL`). Use a managed service or a replicated cluster with automatic failover and point-in-time recovery. SQLite is for development.
-- **Plan for analytics growth.** Every request handled by any edge becomes rows in Studio's analytics tables (`llm_chat_records`, `proxy_logs`, `tool_call_records`). In 2.2, Studio does not prune them. At 400 req/s, the planning figure of one streaming edge, that is about 35 million requests a day. Studio stored about 700 bytes per request across `llm_chat_records` and `proxy_logs` with bodies off, so about 25 GB a day at that rate. Size storage for your retention period and prune old rows with a scheduled job, or partition the tables by time.
+- **Plan for analytics growth.** Every request handled by any edge becomes rows in Studio's analytics tables (`llm_chat_records`, `proxy_logs`, `tool_call_records`). By default, Studio keeps them all. From 2.4 you can set how long it keeps `llm_chat_records` and `proxy_logs` (see [Data Retention](./data-retention.md)); it doesn't delete `tool_call_records`. At 400 req/s, the planning figure of one streaming edge, that is about 35 million requests a day. Studio stored about 700 bytes per request across `llm_chat_records` and `proxy_logs` with bodies off, so about 25 GB a day at that rate. Size storage for your retention period. Don't delete chat records with a job of your own: Studio adds them up into daily totals first, so that reports stay right.
 - **Table size does not slow Studio's periodic work.** The budget sync (every 30 s) and usage telemetry read only rows added since their last pass. They sum the current period once at start-up, so the first pass after a restart on a very large database takes longer.
 - **Bodies are opt-in.** Request and response bodies are stored only when `ANALYTICS_STORE_REQUESTS` / `ANALYTICS_STORE_RESPONSES` are set on the edges (up to `ANALYTICS_MAX_BODY_SIZE`, 4 KB each). Leave them off unless you need them: they multiply database size and they copy prompts into the control plane's region (see [Data residency](#data-residency)).
 
@@ -364,7 +364,7 @@ Watch at least:
 | Edge data volume usage, `microgateway_sqlite_db_bytes` | infrastructure and edge metrics | Local database growth (see [Node shape](#node-shape)) |
 | `microgateway_overload_shedding`, `microgateway_overload_rejected_memory_total` | edge metrics | The edge is refusing requests to protect its memory: add capacity |
 | `microgateway_analytics_writer_events_dropped_total` | edge metrics | Local analytics rows dropped because the writer's queue was full (0 throughout the benchmark) |
-| PostgreSQL storage and analytics table sizes | database metrics | Analytics growth; prune on schedule |
+| PostgreSQL storage and analytics table sizes | database metrics | Analytics growth; set a [retention period](./data-retention.md) |
 | `aistudio_policy_blocks_total` | edge metrics | Budget, filter and access blocks |
 
 ## Deployment checklist
@@ -379,7 +379,7 @@ Watch at least:
 - [ ] `TYK_AI_SECRET_KEY`, `MICROGATEWAY_ENCRYPTION_KEY` (32 characters), `GRPC_AUTH_TOKEN` and `TYK_AI_LICENSE` stored in a secret manager and backed up
 - [ ] gRPC `:50051` with TLS, reachable from edge networks only
 - [ ] UI/API ingress with TLS
-- [ ] Analytics retention plan for the database (scheduled pruning or partitioning)
+- [ ] Analytics retention plan for the database (see [Data Retention](./data-retention.md))
 - [ ] `AI_STUDIO_OCI_CACHE_DIR` set if you use the plugin marketplace or OCI plugins
 
 **Each edge pool (one per namespace)**

@@ -113,7 +113,7 @@ Performance data is kept as hourly summaries for 35 days by default (`PERFORMANC
 
 **Changing a setting:** each hour is summarised when it is rolled up. A change to `PERFORMANCE_MIN_OUTPUT_TOKENS` applies to hours rolled up after the change; hours already rolled up keep their values.
 
-**Retention of request records:** if you set a retention on the request records themselves (`llm_chat_records` and `proxy_logs`), keep it at least one day longer than `PERFORMANCE_ROLLUP_RETENTION_DAYS`. Studio may rebuild an hour's summary from those records as long as the hour is shown.
+**Retention of request records:** Studio may rebuild an hour's summary from the chat records and proxy logs as long as the hour is shown. If you have those records [deleted after some time](./data-retention.md), Studio therefore keeps them at least one day longer than `PERFORMANCE_ROLLUP_RETENTION_DAYS`.
 
 ## Who can see it
 

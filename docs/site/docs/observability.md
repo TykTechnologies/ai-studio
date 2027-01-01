@@ -207,6 +207,16 @@ These describe the [context ledger](./context-ledger.md) (Enterprise). The Micro
 | `aistudio_partitions_created_total`, `aistudio_partitions_dropped_total` | `table` | Partitions of the ledger's tables that AI Studio created and dropped (PostgreSQL) |
 | `aistudio_partition_failures_total` | `table`, `step` | Failed steps of that upkeep: `inspect`, `create`, `retention`, `pre_drop` or `drop`. Each is tried again after 10 minutes |
 
+### Retention metrics
+
+These describe how AI Studio [deletes old records](./data-retention.md). Only the leading replica reports them. `dataset` is `llm_chat_records`, `proxy_logs` or `compliance_events`.
+
+| Metric | Labels | Description |
+|---|---|---|
+| `aistudio_retention_rows_removed_total` | `dataset`, `method` | Deleted records. `method` is `batch`, or `late` for chat records that arrived after their day was added up |
+| `aistudio_retention_run_seconds` | `dataset`, `method`, `outcome` | Duration of the runs that had something to do (histogram). `outcome` is `done`, `stopped` or `failed` |
+| `aistudio_retention_failures_total` | `dataset` | Failed runs. Each is tried again within ten minutes. With the dataset `all`, nothing was deleted at all: the whole pass failed, or a clock may be wrong. A wait because of the clock counts once |
+
 ### Database metrics
 
 With PostgreSQL, each replica reports what its database can do, from the
