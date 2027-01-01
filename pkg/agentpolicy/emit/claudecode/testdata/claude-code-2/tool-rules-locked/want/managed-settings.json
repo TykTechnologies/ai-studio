@@ -1,0 +1,60 @@
+{
+  "allowManagedHooksOnly": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "/opt/tyk-ai/tyk-ai",
+            "onFailure": "block",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "/opt/tyk-ai/tyk-ai",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "pluginConfigs": {
+    "cc-plugin-sec-default@builtin": {
+      "options": {
+        "allowManagedModsOnly": true
+      }
+    }
+  },
+  "sandbox": {
+    "allowAppleEvents": false,
+    "allowNestedUserNamespaces": false,
+    "allowNewRepositories": false,
+    "allowUnsandboxedCommands": false,
+    "enableWeakerNestedSandbox": false,
+    "enableWeakerNetworkIsolation": false,
+    "enabled": true,
+    "failIfUnavailable": true,
+    "filesystem": {
+      "disabled": false
+    },
+    "network": {
+      "allowAllUnixSockets": false,
+      "allowLocalBinding": false
+    }
+  }
+}

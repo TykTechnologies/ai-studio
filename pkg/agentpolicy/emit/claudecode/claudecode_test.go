@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/emittest"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/vendorschema"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -81,6 +82,46 @@ func mustCompile(t *testing.T, d emit.Delivery, sections string, change ...func(
 	r, err := compile(t, d, sections, change...)
 	require.NoError(t, err)
 	return r
+}
+
+// Whatever the policy, nothing served may turn off the hooks of the machine file,
+// or make Claude Code ignore that file.
+func TestServed_LeavesTheMachinesHooks(t *testing.T) {
+	in := emit.Input{
+		AgentType: AgentType, Versions: Emitter{}.Versions(), Project: "ACME", AgentSlug: models.AgentTypeSlug(AgentType),
+		StudioURL: "https://studio.example.com", SignInURL: signIn, SignInAddrs: []netip.Addr{netip.MustParseAddr("10.1.2.3")},
+	}
+	emittest.EachServed(t, registry(t), in, []string{`x","disableAllHooks":true,"y":"`}, func(t *testing.T, policy string, res *emit.Result) {
+		served := false
+		for _, f := range res.Files {
+			if f.Name != ServedFile {
+				continue
+			}
+			served = true
+			var m map[string]any
+			require.NoError(t, json.Unmarshal([]byte(f.Content), &m), policy)
+			require.Equal(t, "merge", m["managedSourcesBehavior"], policy)
+			require.NotContains(t, m, "disableAllHooks", policy)
+			if only, ok := m["allowManagedHooksOnly"]; ok {
+				require.Equal(t, true, only, policy)
+			}
+		}
+		require.True(t, served, policy)
+	})
+}
+
+func TestMachineFiles(t *testing.T) {
+	in := emit.Input{
+		AgentType: AgentType, Versions: Emitter{}.Versions(), AgentSlug: models.AgentTypeSlug(AgentType),
+		StudioURL: "https://studio.example.com", SignInURL: signIn, SignInAddrs: []netip.Addr{netip.MustParseAddr("10.1.2.3")},
+	}
+	with, without := emittest.MachineFiles(t, registry(t), in, ManagedFile, PlistFile, RegistryFile)
+	for name, content := range with {
+		assert.Regexp(t, `/opt/tyk-ai/tyk-ai\b|tyk-ai\.exe`, content, name)
+	}
+	for name, content := range without {
+		assert.NotRegexp(t, `/opt/tyk-ai/tyk-ai\b|tyk-ai\.exe`, content, name)
+	}
 }
 
 func TestAgentType(t *testing.T) {
@@ -359,6 +400,7 @@ func TestMods(t *testing.T) {
 		`"permissions":{"ask":["shell:a"]}`:                                                                open,
 		`"permissions":{"deny":["shell:a"]},"hooks":{"commands":[{"event":"stop","command":"x"}]}`:         open,
 		`"permissions":{"deny":["shell:a"]},"hooks":{"enforcement":"lock","commands":[]}`:                  "", // blocks them too
+		`"permissions":{"deny":["shell:a"]},"tool_rules":{"enforcement":"lock","rules":[]}`:                "",
 		`"mcp":{"allow":[{"url":"https://a/*"}],"deny":[]},"permissions":{"allow":["shell:ls"]}`:           "",
 		`"mcp":{"enforcement":"lock"},"models":{"enforcement":"lock","allow":["m"]}`:                       "",
 	} {
@@ -862,6 +904,60 @@ func TestWritten(t *testing.T) {
 		// Served settings always need the gateway login.
 		Always: map[emit.Delivery][]emit.Field{emit.Served: {"credential.mode"}},
 	}, inputs()...)
+}
+
+// The hook for tool rules is in the machine's files only, for every tool, and
+// stops calls on a failure only if a rule says so.
+func TestToolHook(t *testing.T) {
+	const allow, deny = `{"id":"a","rule":"shell:rm *","outcome":"deny"}`, `{"id":"b","rule":"shell:rm *","outcome":"deny","on_unavailable":"deny"}`
+	rules := func(enforcement, rules string) string {
+		return `"tool_rules":{"enforcement":"` + enforcement + `","rules":[` + rules + `]}`
+	}
+	hook := func(program, onFailure string) []any {
+		h := map[string]any{"type": "command", "command": program, "args": []any{"hook", "claude-code"}, "timeout": 10.0}
+		if onFailure != "" {
+			h["onFailure"] = onFailure
+		}
+		return []any{map[string]any{"hooks": []any{h}}}
+	}
+	unix, windows := toolrule.ProgramPath("linux"), toolrule.ProgramPath("windows")
+	for sections, want := range map[string]string{
+		rules("lock", deny): "block", rules("default", allow+","+deny): "block", rules("lock", allow): "continue", rules("default", ""): "continue",
+		`"mcp":{"allow":[],"mode":"log_only"}`: "continue",
+		`"mcp":{"allow":[]}`:                   "", `"permissions":{"deny":["shell:a"]}`: "",
+	} {
+		for _, platform := range []string{"", "linux", "macos", "windows"} {
+			for _, d := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
+				r := mustCompile(t, d, sections, func(in *emit.Input) { in.Platform = platform })
+				assert.Equal(t, want == "block" && d != emit.User, strings.Contains(r.messages, emit.FailsClosedLater), sections, d)
+				assert.Equal(t, want != "" && d != emit.User, strings.Contains(r.messages, emit.NewPackForHook), sections, d)
+				for name, f := range r.files {
+					at := fmt.Sprint(sections, platform, d, name)
+					if want == "" || name == ServedFile || name == UserFile {
+						assert.NotContains(t, f, "hooks", at)
+						continue
+					}
+					program := unix
+					if name == RegistryFile || name == ManagedFile && platform == "windows" {
+						program = windows
+					}
+					assert.Equal(t, map[string]any{"PreToolUse": hook(program, want), "SessionStart": hook(program, "")}, f["hooks"], at)
+				}
+			}
+		}
+	}
+	for _, d := range []emit.Delivery{emit.Machine, emit.Served} {
+		r := mustCompile(t, d, rules("lock", allow))
+		assert.Equal(t, true, r.files[ManagedFile]["allowManagedHooksOnly"], "another hook could change an allowed call")
+		assert.NotContains(t, mustCompile(t, d, rules("default", allow)).files[ManagedFile], "allowManagedHooksOnly")
+	}
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, mustCompile(t, emit.User, rules("lock", allow)).warnings[emit.ToolRules])
+	// The policy's own commands run too.
+	r := mustCompile(t, emit.Machine, rules("default", allow)+`,"hooks":{"commands":[{"event":"pre_tool_use","command":"audit"}]}`)
+	for name, program := range map[string]string{ManagedFile: unix, RegistryFile: windows} {
+		assert.Equal(t, append([]any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "audit"}}}}, hook(program, "continue")...),
+			r.files[name]["hooks"].(map[string]any)["PreToolUse"], name)
+	}
 }
 
 func TestHookEvents(t *testing.T) { emittest.HookEvents(t, hookEvents) }

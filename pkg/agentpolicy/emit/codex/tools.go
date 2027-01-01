@@ -254,7 +254,6 @@ func (c *compiler) permissions() {
 		return
 	}
 	var prefixes []settings
-	var unreadable []string
 	glob := false
 	for _, l := range []struct {
 		field    emit.Field
@@ -303,7 +302,7 @@ func (c *compiler) permissions() {
 				if inWorkspace {
 					c.workspaceDeny[path] = "deny"
 				} else {
-					unreadable = append(unreadable, path)
+					c.unreadable = append(c.unreadable, path)
 				}
 			case r.Kind == permission.MCP:
 				none("for the tools of MCP servers, so")
@@ -324,13 +323,13 @@ func (c *compiler) permissions() {
 	if len(prefixes) > 0 {
 		c.main.requirements["rules"] = settings{"prefix_rules": prefixes}
 	}
-	if len(unreadable) > 0 {
-		c.main.requirements.table("permissions")["filesystem"] = settings{"deny_read": unreadable}
+	if len(c.unreadable) > 0 {
+		c.main.requirements.table("permissions")["filesystem"] = settings{"deny_read": c.unreadable}
 	}
 	if glob {
 		c.out.Warn(emit.WarnRequires, "permissions.deny", "Codex on Linux searches the folder before the * for files to block, and does not start if the user cannot read one of its subfolders.")
 	}
-	if s := c.policy.Sandbox; s != nil && s.Mode == agentpolicy.SandboxOff && len(unreadable)+len(c.workspaceDeny) > 0 {
+	if s := c.policy.Sandbox; s != nil && s.Mode == agentpolicy.SandboxOff && len(c.unreadable)+len(c.workspaceDeny) > 0 {
 		c.out.Warn(emit.WarnRequires, "permissions.deny", "Codex keeps its sandbox on to enforce the denied paths, although the policy turns it off.")
 	}
 }

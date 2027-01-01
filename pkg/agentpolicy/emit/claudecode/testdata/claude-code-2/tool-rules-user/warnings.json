@@ -1,0 +1,7 @@
+[
+  {
+    "code": "not_enforced",
+    "field": "tool_rules.rules",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. A hook applies the rules. Only an administrator can install it, because the user could remove it from their own settings."
+  }
+]

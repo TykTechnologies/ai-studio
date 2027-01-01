@@ -79,7 +79,7 @@ export const ruleHints = ({ rule, outcome }) => {
       : [];
   }
   if (kind === "read") {
-    return [{ text: "This covers the agent's file tools, not a shell command that reads the file, such as cat. Add a shell rule for those." }];
+    return [{ text: "This covers the agent's file tools, not a shell command that reads the file, such as cat. Add a shell rule for those. Codex reads almost all files with shell commands, so there this rule covers hardly anything: also deny reading them in the Permissions section." }];
   }
   // An option right after other words, at the end of the pattern.
   const [, before, option] = (kind === "shell" && /^([^*]*[^*\s]) (--?[A-Za-z][\w-]*)( ?\*)?$/.exec(pattern)) || [];

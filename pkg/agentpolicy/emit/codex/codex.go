@@ -9,6 +9,9 @@ package codex
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
@@ -46,6 +49,19 @@ const (
 // LockPath is a path that need not exist. A locked sandbox denies reading it
 // if the policy denies no other path. Don't remove it.
 const LockPath = "~/.tyk-ai-sandbox-lock"
+
+// startupFiles are the files in the home folder that the user's shell reads
+// when it starts. zsh also reads them in compiled form (.zwc).
+//
+// Don't add a file that changes the user's own shell when it is empty: Codex on
+// Linux makes an empty file of each missing one while a command runs, if the home
+// folder is in its workspace, and can leave it there. That is why .bash_profile
+// and .bash_login are missing: with one of them, bash does not read .profile.
+var startupFiles = []string{
+	".profile", ".bashrc",
+	".zshenv", ".zprofile", ".zshrc", ".zlogin",
+	".zshenv.zwc", ".zprofile.zwc", ".zshrc.zwc", ".zlogin.zwc",
+}
 
 // StaticKeyEnv is the environment variable for a key the user sets.
 const StaticKeyEnv = "TYK_API_KEY"
@@ -87,6 +103,10 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		}
 		return emit.Capability{Support: emit.LockOnly}
 	}
+	toolRules := machine(emit.Lockable)
+	if user {
+		toolRules = no(emit.NoToolHook)
+	}
 	const responses = "Codex only speaks the OpenAI Responses format."
 	const atGateway = "The gateway enforces its own model list."
 	const noVersion = "Codex has no limit on its version."
@@ -107,7 +127,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"permissions.allow":     no("Codex's own allow rules also take the command out of the sandbox, so none are written."),
 		"permissions.ask":       required(),
 		"permissions.deny":      required(),
-		"tool_rules.rules":      no(emit.NoToolRules),
+		"tool_rules.rules":      toolRules,
 		"hooks.commands":        managed(emit.LockOnly),
 		"client_version.min":    no(noVersion),
 		"client_version.max":    no(noVersion),
@@ -146,6 +166,7 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	c.mcp()
 	c.permissions()
 	c.hooks()
+	c.toolRules()
 	c.telemetry()
 	c.sandbox()
 	c.windows()
@@ -214,6 +235,8 @@ type compiler struct {
 	main, machine files
 	// workspaceDeny is the paths in the workspace that may not be read.
 	workspaceDeny settings
+	// unreadable is the other paths that may not be read.
+	unreadable []string
 	// locksOnly means that LockPath is the only path that may not be read.
 	locksOnly bool
 }
@@ -416,6 +439,58 @@ func (c *compiler) hooks() {
 	}
 }
 
+// HookCommand is the command of the hook for tool rules, as it is in the
+// settings. Codex ignores args and hands command to the account's shell, on
+// Windows to PowerShell. That ends with 1 for every other code than 0, so the
+// code is passed on, and with 0 if there is no such program, so it starts as 1.
+func HookCommand(program string, windows bool) string {
+	if windows {
+		return "$LASTEXITCODE = 1; & '" + program + "' hook codex; exit $LASTEXITCODE"
+	}
+	return program + " hook codex"
+}
+
+var toolHook = emit.ToolHook{Command: func(program string, windows bool) map[string]any {
+	return map[string]any{"command": HookCommand(program, windows)}
+}}
+
+// toolRules writes the hook to the machine, where the rules and tyk-ai are,
+// also if Studio serves the settings.
+func (c *compiler) toolRules() {
+	if !c.Managed() || !c.policy.NeedsHook() {
+		return
+	}
+	req, t := c.machine.requirements, c.policy.ToolRules
+	events, _ := req["hooks"].(map[string]any)
+	if events == nil {
+		events = map[string]any{}
+	}
+	toolHook.Add(events, c.policy, c.in.Platform == "windows")
+	req["hooks"] = events
+	req.table("features")["hooks"] = true
+	emit.ToolHookWarnings(c.in, c.out)
+	if t == nil {
+		return
+	}
+	if c.Locks(t.Section) {
+		req["allow_managed_hooks_only"] = true
+	} else {
+		c.out.Warn(emit.WarnAlwaysLocked, emit.ToolRules, emit.ToolRulesNotLocked)
+	}
+	c.Wrote(emit.ToolRules, t.Enforcement)
+	if len(t.Rules) == 0 {
+		return
+	}
+	req.table("features")["unified_exec_tty"] = false
+	c.out.Warn(emit.WarnRequires, emit.ToolRules, "Developers have no interactive terminal sessions in Codex with these settings.")
+	if ids := emit.AskIDs(c.policy); ids != "" {
+		c.out.Warn(emit.WarnMayFail, emit.ToolRules, "Codex cannot ask the user in a hook. It denies the calls for which these rules ask: "+ids+".")
+	}
+	if s := c.policy.Sandbox; s == nil || !c.Locks(s.Section) || s.Mode == agentpolicy.SandboxOff {
+		c.out.Warn(emit.WarnNotEnforced, emit.ToolRules, "For Codex, also lock the Sandbox section. Tool rules for Codex rely on it. Choose a mode other than off.")
+	}
+}
+
 func (c *compiler) telemetry() {
 	t := c.policy.Telemetry
 	if t == nil {
@@ -486,6 +561,7 @@ func (c *compiler) sandbox() {
 		if s.Mode == agentpolicy.SandboxWorkspaceWrite && s.Network == nil {
 			c.out.Partial(mode, "Sandboxed commands have no network, and the user cannot turn it on. To allow it, set network rules.")
 		}
+		c.startupFiles()
 	case profiles && s.Mode == agentpolicy.SandboxOff:
 		c.out.Partial(mode, "The sandbox stays on to enforce the denied paths.")
 		c.network(s, profiles)
@@ -500,6 +576,98 @@ func (c *compiler) sandbox() {
 	}
 	c.Wrote(mode, s.Enforcement)
 	c.network(s, profiles)
+}
+
+// startupFiles makes the start-up files of the user's shell read-only in the
+// workspace sandbox if the policy has tool rules. PowerShell reads none of them.
+func (c *compiler) startupFiles() {
+	t := c.policy.ToolRules
+	if t == nil || len(t.Rules) == 0 || c.policy.Sandbox.Mode != agentpolicy.SandboxWorkspaceWrite || c.in.Platform == "windows" {
+		return
+	}
+	readOnly, elsewhere, oneUser := settings{}, map[string]bool{}, map[string]bool{}
+	for _, name := range startupFiles {
+		// Codex does not start with a rule for a path that may not be read,
+		// and such a path cannot be written anyway.
+		denied, others := false, map[string]bool{}
+		for _, pattern := range c.unreadable {
+			everyone, one := c.homes(pattern)
+			under := func(home string) bool { return c.covers(pattern, home+"/"+name) }
+			switch {
+			case under("~"):
+				denied = true
+			case slices.ContainsFunc(everyone, under):
+				others[pattern] = true
+			case slices.ContainsFunc(one, under):
+				oneUser[pattern] = true
+			}
+		}
+		switch {
+		case denied:
+		case len(others) > 0:
+			maps.Copy(elsewhere, others)
+		default:
+			readOnly["~/"+name] = "read"
+		}
+	}
+	for _, pattern := range slices.Sorted(maps.Keys(elsewhere)) {
+		c.out.Partial("sandbox.mode", "The start-up files of the user's shell that "+pattern+" covers are not made read-only, also not for users whose home folder is somewhere else, because the policy denies reading that path.")
+	}
+	if len(readOnly) == 0 {
+		return
+	}
+	maps.Copy(c.main.requirements.table("permissions").table(WorkspaceProfile).table("filesystem"), readOnly)
+	c.out.Warn(emit.WarnMayFail, "sandbox.mode", "With tool rules, the sandbox makes the start-up files of the user's shell, such as ~/.profile, read-only. On Linux, Codex does not start if one of them is a link and the home folder is in its workspace.")
+	for _, pattern := range slices.Sorted(maps.Keys(oneUser)) {
+		c.out.Warn(emit.WarnMayFail, "permissions.deny", "Codex does not start for a user whose home folder, or a start-up file of the shell in it, is covered by "+pattern+".")
+	}
+}
+
+// homes returns the usual home folder of a user that no pattern names, and
+// those of root and of a user that pattern names, on the systems that the
+// settings are for.
+func (c *compiler) homes(pattern string) (everyone, one []string) {
+	for _, system := range []struct{ platform, users, root string }{{"linux", "home", "/root"}, {"macos", "Users", "/var/root"}} {
+		if c.in.Platform != "" && c.in.Platform != system.platform {
+			continue
+		}
+		everyone = append(everyone, "/"+system.users+"/\x00")
+		one = append(one, system.root)
+		if s := strings.Split(pattern, "/"); len(s) > 2 && s[0] == "" && c.covers(s[1], system.users) {
+			one = append(one, "/"+system.users+"/"+s[2])
+		}
+	}
+	return everyone, one
+}
+
+// covers reports whether pattern matches file or a folder that it is in. Case
+// only counts on Linux.
+func (c *compiler) covers(pattern, file string) bool {
+	if c.in.Platform != "linux" {
+		pattern, file = strings.ToLower(pattern), strings.ToLower(file)
+	}
+	return coversSegments(strings.Split(pattern, "/"), strings.Split(file, "/"))
+}
+
+func coversSegments(pattern, file []string) bool {
+	switch {
+	case len(pattern) == 0:
+		return true
+	case pattern[0] == "**":
+		for len(pattern) > 0 && pattern[0] == "**" {
+			pattern = pattern[1:]
+		}
+		for i := range len(file) + 1 {
+			if coversSegments(pattern, file[i:]) {
+				return true
+			}
+		}
+		return false
+	case len(file) == 0:
+		return false
+	}
+	ok, _ := path.Match(pattern[0], file[0])
+	return ok && coversSegments(pattern[1:], file[1:])
 }
 
 // windows rules out the sandbox of native Windows that cannot enforce denied
