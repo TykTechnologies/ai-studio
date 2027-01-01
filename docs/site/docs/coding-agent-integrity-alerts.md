@@ -117,7 +117,7 @@ Instruction files are changed often, so an edit between two sessions opens no al
 
 Both name the tool or file, the agent type, the namespace and the App. Neither contains the text.
 
-**Names can hide text, too.** In notifications and in the message texts of webhooks, line breaks and invisible characters in names are replaced. In a file name, notifications write them out, such as `{U+202E}`. The list and the alert's page write `<U+202E>` for the same character. In the fields of the event, `name`, `server` and `session_id` are as the agent sent them. Clean them before your own receiver shows or logs them.
+**Names can hide text, too.** In notifications and in the message texts of webhooks, line breaks and invisible characters in names are replaced. In a file name, notifications write them out, such as `{U+202E}`. The list and the alert's page write `<U+202E>` for the same character. In the fields of the event, `server`, `session_id` and the `name` of a tool are as the agent sent them. The `name` of a file is written as on the alert's page. Clean all of them before your own receiver shows or logs them.
 
 ## When one App has too many changes
 
