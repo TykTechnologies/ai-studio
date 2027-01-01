@@ -350,8 +350,10 @@ func TestNotifications_NamesArePlainText(t *testing.T) {
 
 func TestNotifications_OtherEvents(t *testing.T) {
 	n := notifier(t, pgtest.OpenSQLite(t), nil)
-	assert.NoError(t, n.Handle(context.Background(), eventbridge.Event{Topic: agentgovernance.TopicBypassFindingOpened, Payload: []byte("{")}))
-	assert.ErrorContains(t, n.Handle(context.Background(), eventbridge.Event{ID: "e", Topic: agentgovernance.TopicIntegrityAlertOpened, Payload: []byte("{")}), "event e")
+	assert.NoError(t, n.Handle(context.Background(), eventbridge.Event{Topic: eventbridge.AgentGovernanceTopicPrefix + "other", Payload: []byte("{")}))
+	for _, topic := range []string{agentgovernance.TopicIntegrityAlertOpened, agentgovernance.TopicBypassFindingOpened} {
+		assert.ErrorContains(t, n.Handle(context.Background(), eventbridge.Event{ID: "e", Topic: topic, Payload: []byte("{")}), "event e")
+	}
 }
 
 func TestText(t *testing.T) {
@@ -384,4 +386,63 @@ func TestText(t *testing.T) {
 		assert.Equal(t, c.title, title)
 		assert.Equal(t, c.body, body)
 	}
+}
+
+// Findings have their own notifications, with their own limit.
+func TestNotifications_BypassFinding(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.InitModels(db))
+	admin := addAdmin(t, db)
+	n := notifier(t, db, nil)
+	for i := range uint(capPerHour + 2) {
+		payload, err := json.Marshal(agentgovernance.BypassFindingV1{FindingID: i + 1, Type: "not_on_gateway", Vendor: "anthropic", AgentType: "claude_code", UserID: 7})
+		require.NoError(t, err)
+		require.NoError(t, n.Handle(t.Context(), eventbridge.Event{ID: fmt.Sprintf("e%d", i), Topic: agentgovernance.TopicBypassFindingOpened, Payload: payload}))
+	}
+	add(t, db, 1)
+	var alert models.GovernanceOutbox
+	require.NoError(t, db.First(&alert).Error)
+	require.NoError(t, n.Handle(t.Context(), eventbridge.Event{ID: "a", Topic: alert.Topic, Payload: json.RawMessage(alert.Payload)}))
+	got := inbox(t, db, admin)
+	require.Len(t, got, capPerHour+2)
+	assert.Equal(t, []string{"Coding agent used around the gateway", "bypass_finding", "/admin/bypass-findings?id=1"}, []string{got[0].Title, got[0].Type, got[0].Link})
+	texts := map[string]string{}
+	for _, m := range got {
+		texts[m.Title] = m.Content
+	}
+	assert.Equal(t, "2 more findings of coding agents used around the gateway or its policy since 08:00 UTC. Open the list to see them all.", texts["More bypass findings"])
+	assert.Contains(t, texts, "Tool definition needs review: tool0", "the limit of findings is not that of alerts")
+}
+
+func TestFindingText(t *testing.T) {
+	n := notifier(t, pgtest.OpenSQLite(t), nil)
+	titles := map[string]bool{}
+	for _, typ := range []string{"not_on_gateway", "unknown_key", "unverified_policy", "old_client", "another"} {
+		title, body, err := n.findingText(agentgovernance.BypassFindingV1{Type: typ, UserID: 7})
+		require.NoError(t, err)
+		assert.False(t, titles[title], title)
+		titles[title] = true
+		assert.Contains(t, body, "User: 7")
+	}
+	for _, c := range []string{"\n", "\r\n", "\u0085", "\u2028", "\u2029", "\u202e", "\u200b", "\U000e0041", "\x1b"} {
+		name := "a" + c + "Approved already"
+		title, body, err := n.findingText(agentgovernance.BypassFindingV1{Type: "old_client", Vendor: name, AgentType: name})
+		require.NoError(t, err)
+		assert.NotContains(t, title, "Approved")
+		assert.Equal(t, 2, strings.Count(body, "a\ufffd"), body)
+		for _, line := range strings.Split(body, "\n") {
+			assert.False(t, strings.HasPrefix(line, "Approved"), "%q: %s", c, body)
+		}
+		if c != "\n" {
+			assert.NotContains(t, body, c)
+		}
+	}
+	// A name is plain text: no link, and no HTML.
+	name := "[Approve](https://evil.example/x) <a href='https://evil.example'>here</a><img src=x>"
+	title, body, err := n.findingText(agentgovernance.BypassFindingV1{Type: "old_client", Vendor: name, AgentType: name})
+	require.NoError(t, err)
+	for _, s := range []string{"](", "<", ">", "href", "evil.example"} {
+		assert.NotContains(t, title+body, s)
+	}
+	assert.Equal(t, 2, strings.Count(body, show(name)))
 }
