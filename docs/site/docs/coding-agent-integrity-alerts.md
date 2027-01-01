@@ -1,6 +1,6 @@
 # Integrity Alerts (Enterprise)
 
-A coding agent does what its instructions say. Some of them come from others: an MCP server describes its own tools, and a repository brings its own `CLAUDE.md` or `AGENTS.md`. **Agents > Integrity alerts** tells you when such a text changes after you approved it, or hides something from people who read it. It can only check what an agent sends, and for the tools of MCP servers in Codex [you can't rely on it](#limits).
+A coding agent does what its instructions say. Some of them come from others: an MCP server describes its own tools, and a repository brings its own `CLAUDE.md` or `AGENTS.md`. **Agents > Integrity alerts** tells you when such a text changes after you approved it, or hides something from people who read it. It can only check what an agent sends. Codex may not send the definitions of its MCP tools to the gateway, and then a change to those tools [opens no alert](#limits).
 
 > **An alert blocks nothing.** The agent has the text by the time you see the alert. To stop a tool, use [tool rules](./coding-agent-tool-rules.md) or remove the MCP server from the [policy](./coding-agent-policies.md).
 
@@ -94,7 +94,7 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 
 - **A renamed tool counts as new.** It opens no alert, unless it hides text.
 - **All definitions are new again** after the context ledger gets a new key, and after an upgrade that changes how definitions are compared. Approve them again.
-- **The tools of MCP servers in Codex:** don't rely on an alert when one of them changes. With models for which it uses its `exec` tool, such as `gpt-5.6-luna`, Codex sends only the server's name and instructions, not its tools, also after a call. With a model without `exec`, such as `gpt-5.4`, it sends them all, and changes open an alert. This was tested with Codex CLI 0.180.0. Allow only MCP servers that you have checked, with a [policy](./coding-agent-policies.md#mcp-servers).
+- **Codex may not send the definitions of its MCP tools to the gateway.** Then no alert opens when one of these tools changes or hides text, and the tool isn't on the tab **Tool definitions**. This depends on the model. With models for which it uses its `exec` tool, such as `gpt-5.6-luna`, Codex sends only the MCP server's name and instructions, also after a call. With a model without `exec`, such as `gpt-5.4`, it sends the definitions, and changes open an alert. This was tested with Codex CLI 0.180.0. Allow only MCP servers that you have checked, with a [policy](./coding-agent-policies.md#mcp-servers).
 - **The tools of MCP servers in Claude Code** are checked once the model has loaded them, which by default it does before the first call. Tools that it never loads are not checked.
 - **Tools that the vendor provides or calls itself** are not checked, such as web search or an MCP server that the vendor connects to. The gateway doesn't see their definitions.
 - **Some agents don't say where the server's name ends.** Such a tool is listed under its whole name, without a server.
