@@ -288,9 +288,13 @@ func TestRequiredServers(t *testing.T) {
 
 func TestPermissions(t *testing.T) {
 	r := mustCompile(t, emit.Machine, `"permissions":{"deny":["shell:rm *","read:.env","mcp:a/b"]}`)
-	assert.Equal(t, object{"permissions": object{"deny": []any{"Shell(rm *)", "PowerShell(rm *)", "Read(/.env)"}}}, r.files[ManagedFile])
+	assert.Equal(t, object{
+		"permissions":                   object{"deny": []any{"Shell(rm *)", "PowerShell(rm *)", "Read(/.env)"}},
+		"strictPluginOnlyCustomization": []any{"extensions"},
+	}, r.files[ManagedFile])
+	assert.Contains(t, r.messages, "can no longer use extensions of their own")
 	assert.ElementsMatch(t, []emit.WarningCode{
-		emit.WarnAlwaysLocked, emit.WarnNotEnforced, emit.WarnMayFail, emit.WarnRequires, emit.WarnRequires, emit.WarnRequires, emit.WarnRequires,
+		emit.WarnAlwaysLocked, emit.WarnNotEnforced, emit.WarnMayFail, emit.WarnMayFail, emit.WarnRequires, emit.WarnRequires, emit.WarnRequires,
 	}, r.warnings["permissions.deny"])
 
 	r = mustCompile(t, emit.Machine, `"permissions":{"allow":["read:**"]}`)

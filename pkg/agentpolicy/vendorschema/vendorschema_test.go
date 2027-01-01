@@ -113,6 +113,7 @@ func TestValidate(t *testing.T) {
 		{"opencode model of another schema, wrong type", OpenCode, `{"small_model":3}`, nil, "small_model: Invalid type"},
 		{"copilot", Copilot, `{"permissions":{"deny":["Shell(rm *)"]},"allowedMcpServers":[{"serverName":"a/b"}],"deniedMcpServers":[{"serverName":"a b"}]}`, nil, ""},
 		{"copilot parentheses in a rule", Copilot, `{"permissions":{"deny":["Shell(echo (a))"]}}`, nil, "permissions.deny.0"},
+		{"copilot unknown customization", Copilot, `{"strictPluginOnlyCustomization":["nope"]}`, nil, "strictPluginOnlyCustomization.0"},
 		{"copilot unknown kind of rule", Copilot, `{"permissions":{"deny":["Mcp(a)"]}}`, nil, "permissions.deny.0"},
 		{"copilot two matchers", Copilot, `{"allowedMcpServers":[{"serverName":"a","serverUrl":"https://a"}]}`, nil, "allowedMcpServers.0"},
 		{"copilot space in an allowed name", Copilot, `{"allowedMcpServers":[{"serverName":"a b"}]}`, nil, "allowedMcpServers.0"},

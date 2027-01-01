@@ -55,13 +55,14 @@ func TestPolicyPreview(t *testing.T) {
 	assert.Len(t, p.Checksum, 64)
 	if config.IsEnterprise() {
 		// Studio does not serve Copilot its settings, and on a machine it has
-		// no gateway, and refuses in CI what no rule allows.
+		// no gateway, refuses in CI what no rule allows, and runs no extensions of
+		// the user's own.
 		a := p.Agents[2]
 		assert.Equal(t, emit.Machine, a.Delivery)
 		require.Len(t, a.Files, 1)
 		assert.Equal(t, "managed-settings.json", a.Files[0].Name)
 		assert.Contains(t, a.Files[0].Unchecked, "GitHub publishes no schema")
-		assert.Len(t, a.MayFail, 2)
+		assert.Len(t, a.MayFail, 3)
 		assert.True(t, a.NeedsConfirmation)
 	}
 	grok := p.Agents[3]
@@ -358,7 +359,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			"claude_code": {},
 			"codex":       {"permissions.deny": {notEnforced, partial, mayFail}},
 			"opencode":    {"permissions.ask": {requires}, "permissions.deny": {notEnforced, partial, requires}},
-			"copilot":     {"permissions.ask": {mayFail}, "permissions.deny": {notEnforced, requires, requires, requires}},
+			"copilot":     {"permissions.ask": {mayFail}, "permissions.deny": {notEnforced, requires, requires, mayFail}},
 		},
 	} {
 		for agentType, want := range want {

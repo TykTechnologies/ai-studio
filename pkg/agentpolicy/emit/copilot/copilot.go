@@ -199,6 +199,7 @@ var lists = map[string]emit.ListMerge{
 	"permissions.allow":                       emit.Union,
 	"allowedMcpServers":                       emit.Union,
 	"deniedMcpServers":                        emit.Union,
+	"strictPluginOnlyCustomization":           emit.Union,
 	"sandbox.userPolicy.network.allowedHosts": emit.Union,
 	"sandbox.userPolicy.network.blockedHosts": emit.Union,
 	"providers":                               emit.Union,

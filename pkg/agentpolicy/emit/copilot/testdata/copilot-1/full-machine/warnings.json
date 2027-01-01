@@ -93,9 +93,9 @@
     "message": "Copilot applies file rules to its file tools, and to shell commands whose files it recognizes, such as cat or >. Before other commands it asks the user."
   },
   {
-    "code": "requires",
+    "code": "may_fail",
     "field": "permissions.deny",
-    "message": "The rules do not cover the code of Copilot's dynamic workflows and extensions."
+    "message": "With any permission rule, Copilot only runs extensions that come from plugins, because the rules do not cover the code of extensions. Developers can no longer use extensions of their own or of a repository, nor dynamic workflows that Copilot writes. Extensions from the VS Code Marketplace are something else and stay. The code of extensions from plugins is still not covered."
   },
   {
     "code": "requires",

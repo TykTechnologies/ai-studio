@@ -241,6 +241,19 @@
           "type": "boolean"
         }
       }
+    },
+    "strictPluginOnlyCustomization": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "skills",
+          "agents",
+          "hooks",
+          "mcp",
+          "extensions"
+        ]
+      },
+      "description": "Kinds of customization that only plugins and managed settings may bring."
     }
   }
 }

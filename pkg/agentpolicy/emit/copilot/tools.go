@@ -227,7 +227,9 @@ func (c *compiler) permissions() error {
 	}
 	if first != "" {
 		c.out.Warn(emit.WarnMayFail, first, "With any permission rule, Copilot asks the user before every command, file access and call of an MCP server's tool that no rule allows, whatever they allowed before. For MCP servers there is no such rule, so it always asks. Where nobody can answer, such as with copilot -p in CI, it refuses these.")
-		c.out.Warn(emit.WarnRequires, last, "The rules do not cover the code of Copilot's dynamic workflows and extensions.")
+		// The rules do not cover what an extension's own code does.
+		c.main["strictPluginOnlyCustomization"] = []string{"extensions"}
+		c.out.Warn(emit.WarnMayFail, last, "With any permission rule, Copilot only runs extensions that come from plugins, because the rules do not cover the code of extensions. Developers can no longer use extensions of their own or of a repository, nor dynamic workflows that Copilot writes. Extensions from the VS Code Marketplace are something else and stay. The code of extensions from plugins is still not covered.")
 	}
 	if c.Locks(p.Section) {
 		// Without rules, these keep the client's own questions.

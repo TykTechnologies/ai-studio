@@ -42,6 +42,9 @@
       }
     }
   },
+  "strictPluginOnlyCustomization": [
+    "extensions"
+  ],
   "telemetry": {
     "capture": {
       "prompts": true
