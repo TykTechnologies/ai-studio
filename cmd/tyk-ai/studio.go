@@ -57,8 +57,8 @@ type errBusy struct{ after time.Duration }
 
 func (e errBusy) Error() string { return "AI Studio is busy" }
 
-// errRefused is Studio's own 400 or 413 to a post: the same body gets the same
-// answer.
+// errRefused is Studio's own 400 or 413 to a post, which has the error
+// invalid_request: the same body gets the same answer.
 var errRefused = errors.New("AI Studio refuses the request")
 
 // errTooLarge is a 413 to a post that is not from Studio, which a smaller body

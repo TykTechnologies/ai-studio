@@ -72,7 +72,7 @@ func TestHook_NotStudio(t *testing.T) {
 			f.answer = always(false, other.status, other.body)
 			message, tries := "check the address of AI Studio", 1
 			if other.status == http.StatusRequestEntityTooLarge {
-				message, tries = "something in front of AI Studio does not take a request of this size", 4 // of 10, 5, 2 and 1
+				message, tries = "something in front of AI Studio does not take a request of this size", 5 // of 10, 5, 2, 1 and another 1
 			}
 			for i := range 3 {
 				err := f.sync()
@@ -113,6 +113,35 @@ func TestHook_SmallerUploads(t *testing.T) {
 	}
 	require.NoError(t, f.sync())
 	assert.Len(t, f.stored, 20)
+	uploads := f.uploads
+	require.NoError(t, f.sync())
+	assert.Equal(t, uploads, f.uploads, "nothing is left")
+}
+
+// TestHook_OneTooLarge: a decision that does not get through even alone is given
+// up once others do. Studio gets its number in the same sync, which says so.
+func TestHook_OneTooLarge(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	for range 6 {
+		f.calls("make")
+	}
+	queue := filepath.Join(f.queueDir(), "queue.jsonl")
+	raw, err := os.ReadFile(queue)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(queue, append([]byte(fmt.Sprintf(`{"id":"%016d","decided_at":"2026-01-02T03:04:05Z","session_id":"%s","tool_kind":"shell"}`+"\n", 1, strings.Repeat("s", 4000))), raw...), 0o600))
+	f.answer = func(n int, w http.ResponseWriter) bool {
+		if f.size > 3000 {
+			return always(false, http.StatusRequestEntityTooLarge, webPage)(n, w)
+		}
+		return true
+	}
+	f.waited = nil
+	require.ErrorContains(t, f.sync(), "decisions are given up: 1, which are too large for something in front of AI Studio")
+	assert.Len(t, f.stored, 6)
+	assert.Equal(t, map[string][]int{"ann": {1}}, f.dropped)
+	assert.Less(t, len(f.waited), len(f.sent), "no pause after what Studio did not get")
 	uploads := f.uploads
 	require.NoError(t, f.sync())
 	assert.Equal(t, uploads, f.uploads, "nothing is left")
@@ -177,7 +206,7 @@ func TestHook_NotStudioForDays(t *testing.T) {
 	f := newHookFixture(t)
 	f.seed()
 	f.signIn()
-	f.calls("make")
+	f.calls("make") // for the file, which fill replaces
 	dir, made := f.queueDir(), 0
 	long := strings.Repeat("s", 4000) // a few large ones are as full, and faster
 	fill := func() {                  // replaces the queue

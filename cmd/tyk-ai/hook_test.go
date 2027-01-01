@@ -60,8 +60,10 @@ type hookFixture struct {
 	waited  []time.Duration
 	// waiting is called for each wait, if it is there.
 	waiting func(time.Duration) error
-	// sent are the sizes of the uploads.
+	// sent are the numbers of decisions in the uploads, and size is the length of
+	// the last one.
 	sent []int
+	size int64
 	// http and store replace the network and the keychain.
 	http  *http.Client
 	store secret.Store
@@ -99,7 +101,7 @@ func newHookFixture(t *testing.T) *hookFixture {
 			}
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&in))
 			f.uploads++
-			f.sent = append(f.sent, len(in.Decisions))
+			f.sent, f.size = append(f.sent, len(in.Decisions)), r.ContentLength
 			answer := httptest.NewRecorder()
 			stored := f.answer == nil || f.answer(f.uploads, answer)
 			if stored && answer.Code == http.StatusOK && answer.Body.Len() == 0 {
@@ -239,7 +241,7 @@ func TestHook_SyncAndUpload(t *testing.T) {
 		assert.Equal(t, "s", d.SessionID)
 	}
 	assert.ElementsMatch(t, []string{"", "deny", "deny", "", "deny"}, outcomes)
-	require.Len(t, f.waited, 5) // before each sync, the 429, and after two uploads
+	require.Len(t, f.waited, 4) // before each sync, the 429, and after the upload
 	assert.Less(t, f.waited[0], syncSpread)
 	assert.GreaterOrEqual(t, f.waited[2], 40*time.Second, "at least what Studio says")
 	assert.Less(t, f.waited[2], 62*time.Second)
