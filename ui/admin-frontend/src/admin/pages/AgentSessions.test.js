@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -296,6 +296,44 @@ describe("AgentSessions", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Contains weak links" }));
     await waitFor(() => expect(lastBody()).toMatchObject({ weak_links: true, on_behalf_of: "bob@example.com" }));
     expect(lastLocation.search).toBe("?weak=1");
+  });
+
+  it.each(["User", "Acting agent"])("searches nothing with a too long %s, and says so by its label", async (label) => {
+    const noMatch = "No agent traces match these filters";
+    const message = `${label} must be at most 255 characters`;
+    // The list has an active session, which would be read again every 5 s.
+    agentTracingService.listSessions.mockResolvedValue({ data: [session({ status: "active" })], next_cursor: null });
+    renderPage();
+    await screen.findByText("refund flow");
+    const calls = agentTracingService.listSessions.mock.calls.length;
+    fireEvent.click(screen.getByText("More filters"));
+    const field = screen.getByLabelText(label);
+    fireEvent.change(field, { target: { value: "x".repeat(256) } });
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText("refund flow")).not.toBeInTheDocument();
+    expect(screen.queryByText(noMatch)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
+    expect(agentTracingService.listSessions).toHaveBeenCalledTimes(calls);
+
+    agentTracingService.listSessions.mockResolvedValue({ data: [], next_cursor: null });
+    fireEvent.change(field, { target: { value: "x".repeat(255) } });
+    expect(await screen.findByText(noMatch)).toBeInTheDocument();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
+  it("leaves out an answer that comes after the filter got too long", async () => {
+    let answer;
+    agentTracingService.listSessions.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    renderPage();
+    fireEvent.click(screen.getByText("More filters"));
+    fireEvent.change(screen.getByLabelText("User"), { target: { value: "x".repeat(256) } });
+    await screen.findByText("User must be at most 255 characters");
+    await act(async () => answer({ data: [session()], next_cursor: null }));
+    expect(screen.queryByText("refund flow")).not.toBeInTheDocument();
+    agentTracingService.listSessions.mockReturnValue(new Promise(() => {}));
+    fireEvent.change(screen.getByLabelText("User"), { target: { value: "bob" } });
+    await waitFor(() => expect(lastBody()).toMatchObject({ on_behalf_of: "bob" }));
+    expect(screen.queryByText("refund flow")).not.toBeInTheDocument();
   });
 
   it("pages forward and back with the cursor", async () => {

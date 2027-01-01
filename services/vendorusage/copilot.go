@@ -193,7 +193,7 @@ func copilotRows(out []models.VendorUsageDay, seen map[int64]bool, file []byte, 
 		if login == "" || strings.Contains(login, accountMark) {
 			s.fail("user_login is not a user name")
 		}
-		row := models.VendorUsageDay{ActorType: models.VendorActorUser, Actor: fit(accountActor(login, id)), Currency: creditsCurrency}
+		row := models.VendorUsageDay{ActorType: models.VendorActorUser, Actor: fit(accountActor(login, id)), Currency: Credits}
 		count := func(f value[int64], name string) int64 {
 			n := must(s, f, name)
 			if n < 0 || n > 1e15 {

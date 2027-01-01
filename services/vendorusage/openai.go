@@ -23,9 +23,10 @@ import (
 const (
 	openAIProduct  = "openai_api"
 	chatGPTProduct = "codex"
-	// creditsCurrency is what ChatGPT counts instead of money.
-	creditsCurrency = "credits"
-	workspaceField  = "workspace_id"
+	// Credits is the VendorUsageDay.Currency of what ChatGPT and GitHub count
+	// instead of money.
+	Credits        = "credits"
+	workspaceField = "workspace_id"
 	// codexClient is what the ids of all of Codex's clients start with.
 	codexClient = "CODEX_"
 	// openAICorrected is how many days are read again. OpenAI does not say for how
@@ -34,7 +35,7 @@ const (
 )
 
 var openAIPlatform = Vendor{
-	ID: "openai", Name: "OpenAI API",
+	ID: "openai", Name: "OpenAI API", APICost: true,
 	KeyHelp: "An Admin key (sk-admin-…) of the OpenAI API Platform that may read usage, costs and the list of users. A key of a project, which is for models, does not work.",
 	Notes: []string{
 		"OpenAI does not say which use is Codex. This is all use of the API, by any program.",
@@ -67,7 +68,7 @@ var openAIPlatform = Vendor{
 }
 
 var chatGPT = Vendor{
-	ID: "chatgpt", Name: "OpenAI ChatGPT workspace (Codex)",
+	ID: "chatgpt", Name: "OpenAI ChatGPT workspace (Codex)", SeatPrice: true,
 	Config: []Field{{
 		Key: workspaceField, Label: "Workspace ID", Help: "The ID of the ChatGPT workspace, from its admin settings.",
 		Pattern: regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{2,63}\z`),
@@ -419,7 +420,7 @@ func fetchChatGPT(ctx context.Context, a *Account, day time.Time) ([]models.Vend
 		}
 		first := len(out)
 		if credits != nil || usd == nil {
-			row(creditsCurrency, credits)
+			row(Credits, credits)
 		}
 		if usd != nil {
 			row("USD", usd)

@@ -253,7 +253,7 @@ func TestShare(t *testing.T) {
 		{9e18, []int64{9e18, 9e18, 0}, map[string]int64{"a": 4.5e18, "b": 4.5e18, "c": 0}},
 	} {
 		got := map[string]int64{}
-		share(got, c.amount, names[:len(c.weights)], c.weights)
+		Share(got, c.amount, names[:len(c.weights)], c.weights)
 		assert.Equal(t, c.want, got)
 	}
 }

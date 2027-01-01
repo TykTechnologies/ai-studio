@@ -50,6 +50,7 @@ import { P } from "../../rbac/permissions";
 import { requestLogPath } from "../../utils/requestLogLink";
 import { RequestIdText, spanRequestId } from "./ComplianceEventLink";
 import StepContextCost from "./StepContextCost";
+import { StepDecisions } from "./ToolDecisions";
 
 // The span detail drawer (spec §6.2): right-anchored and resizable, with
 // Overview, Input, Output, Attributes and Links tabs. The span's links and
@@ -308,6 +309,7 @@ const Overview = ({ span, events, resources }) => {
           <Row label="Request log">{requestId ? <RequestLog id={requestId} span={span} /> : undefined}</Row>
         </TableBody>
       </Table>
+      <StepDecisions span={span} />
       <StepContextCost span={span} appId={appId} />
       {candidates.length > 0 && (
         <Box sx={{ mt: 2 }}>

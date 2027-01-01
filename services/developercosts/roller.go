@@ -218,7 +218,8 @@ func (r *roller) countNew(ctx context.Context, db *gorm.DB, st *models.AgentSpen
 		}
 		var days []string
 		if err := db.Model(&models.LLMChatRecord{}).Distinct(text).Where("id > ? AND id <= ?", st.CursorID, last).
-			Where(agentCallSQL).Pluck(text, &days).Error; err != nil {
+			Where(agentCallSQL).Where(day+" IS NOT NULL"). // a time can be missing, or not readable on SQLite
+			Pluck(text, &days).Error; err != nil {
 			return fmt.Errorf("finding the days with new calls: %w", err)
 		}
 		for _, d := range days {

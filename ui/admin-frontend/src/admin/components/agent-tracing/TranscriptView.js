@@ -24,6 +24,7 @@ import { attrNames, attributionOf, attrsOf, catalogueMatchText, formatBytes, ms,
 import { formatCost, formatDuration, formatTokens } from "./sessionFilters";
 import { RedactedText } from "./SpanDrawer";
 import CapturedMarkdown from "./CapturedMarkdown";
+import { DecisionList } from "./ToolDecisions";
 import ComplianceEventLink from "./ComplianceEventLink";
 
 // The Transcript ("Trajectory") view, the default (spec §6.2 View 1): the
@@ -102,15 +103,21 @@ const EventChip = ({ span }) => {
   );
 };
 
-const TurnDivider = ({ row }) => (
-  <Stack direction="row" alignItems="center" spacing={1} sx={{ pt: 2, pb: 1 }} data-testid="turn-divider">
-    <Divider sx={{ flexGrow: 1 }} />
-    <Typography variant="caption" color="text.secondary">
-      Turn {row.index} · {formatDuration(row.durationMs)} · {formatCost(row.costMicros)}
-    </Typography>
-    <Divider sx={{ flexGrow: 1 }} />
-  </Stack>
-);
+const TurnDivider = ({ row }) => {
+  const decisions = useSessionDetail().decisions.byTurn.get(row.traceId);
+  return (
+    <Box sx={{ pt: 2, pb: 1 }}>
+      <Stack direction="row" alignItems="center" spacing={1} data-testid="turn-divider">
+        <Divider sx={{ flexGrow: 1 }} />
+        <Typography variant="caption" color="text.secondary">
+          Turn {row.index} · {formatDuration(row.durationMs)} · {formatCost(row.costMicros)}
+        </Typography>
+        <Divider sx={{ flexGrow: 1 }} />
+      </Stack>
+      {decisions && <DecisionList decisions={decisions} label="Tool rule decisions in this turn" />}
+    </Box>
+  );
+};
 
 const UserMessage = ({ span }) => {
   const [open, setOpen] = useState(false);
@@ -185,8 +192,9 @@ const NextConnector = ({ tool, next }) => {
 const VIA_LABELS = { studio_mcp: "via Studio MCP", studio_rest: "via Studio REST tool" };
 
 const ToolCard = ({ item }) => {
-  const { resources, index } = useSessionDetail();
+  const { resources, index, decisions } = useSessionDetail();
   const { span, events, next } = item;
+  const decided = decisions.byStep.get(span.span_id);
   const attr = attributionOf(span);
   // The model called a tool its request did not offer (the requesting LLM
   // span lists such calls): a governance signal.
@@ -273,6 +281,7 @@ const ToolCard = ({ item }) => {
         )}
         {events.length > 0 && <Box sx={{ mt: 0.5 }}>{events.map((e) => <EventChip key={e.span_id} span={e} />)}</Box>}
       </SelectableBox>
+      {decided && <DecisionList decisions={decided} label="Tool rule decisions about this step" />}
       <NextConnector tool={span} next={next} />
     </Box>
   );

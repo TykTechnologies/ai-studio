@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -54,6 +55,16 @@ func DiscoveredAgentTypeID(name string) string {
 	}
 	id = bytes.Trim(id, "_")
 	return string(bytes.TrimRight(id[:min(len(id), 64)], "_"))
+}
+
+// DeclaredAgentTypeID is the catalog id of an agent type id that a client
+// declared. It may have '-' or '.', which catalog ids do not have: it belongs
+// to the type it would be discovered as. It is "" for an id that names no type.
+func DeclaredAgentTypeID(id string) string {
+	if t, ok := authidentity.ParseAgentType(id); !ok || t.ID != id {
+		return ""
+	}
+	return DiscoveredAgentTypeID(id)
 }
 
 // Add adds a later or earlier sighting of the same type to s.

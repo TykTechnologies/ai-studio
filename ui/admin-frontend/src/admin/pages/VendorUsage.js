@@ -25,6 +25,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import Section from "../components/common/Section";
+import SeatPrices from "../components/vendorusage/SeatPrices";
 import VendorIdentities from "../components/vendorusage/VendorIdentities";
 import { usePermissions } from "../context/PermissionsContext";
 import { P } from "../rbac/permissions";
@@ -338,6 +339,7 @@ const VendorUsage = () => {
             .map((v) => (
               <VendorIdentities key={v.id} vendor={v} canWrite={canWrite} />
             ))}
+          {connectors && <SeatPrices canWrite={canWrite} canDelete={canDelete} />}
           {vendors.length > 0 && (
             <Section title="What the vendors report">
               <Stack spacing={2}>

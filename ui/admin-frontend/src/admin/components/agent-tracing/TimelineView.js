@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { VariableSizeList } from "react-window";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
+import GavelIcon from "@mui/icons-material/Gavel";
 import AgentVerification, { useAgentVerifications } from "./AgentVerification";
 import { useSessionDetail } from "./SessionDetailContext";
 import { KIND_LABELS, durationMs, isProblem, sessionBounds, spanTimes } from "./spanModel";
 import { laneVerification } from "./agentVerificationModel";
 import { ZOOM_OPEN_TURNS, buildLanes, buildTimelineRows, currentTurn, findGaps, openingView, overviewRows, panView, timelineRowOf, turnRules, turnWindows, viewForSpan, viewForTurn, viewShowing, visibleTimelineRows, zoomView } from "./timelineModel";
 import { formatDuration, formatTokens } from "./sessionFilters";
+import { decisionSegments, decisionsText } from "./toolDecisionModel";
 import useWindowDrag from "./useWindowDrag";
 
 // The Timeline (waterfall) view (spec §6.2 View 2): agent lanes, spans as
@@ -42,17 +44,18 @@ export const spanLabel = (s) => {
   return `${SHORT_KIND[s.kind] || s.kind} · ${what}`;
 };
 
-const spanTooltip = (s) => {
+const spanTooltip = (s, decided) => {
   const parts = [`${KIND_LABELS[s.kind] || s.kind}: ${s.name}`, s.end_time ? formatDuration(durationMs(s)) : "in progress"];
   const u = s.usage || {};
   if (u.input_tokens || u.output_tokens) parts.push(`${formatTokens(u.input_tokens)} in · ${formatTokens(u.output_tokens)} out`);
   if (s.status === "error") parts.push(s.error_type || "error");
+  if (decided) parts.push(`tool rules: ${decisionsText(decided)}`);
   return parts.join(" · ");
 };
 
 const TimelineView = ({ height = 520 }) => {
   const theme = useTheme();
-  const { index, spans: allSpans, detail, selectedId, range, dispatch } = useSessionDetail();
+  const { index, spans: allSpans, detail, selectedId, range, decisions, dispatch } = useSessionDetail();
   const verifications = useAgentVerifications();
   // By all loaded steps, not only those of the selected range.
   const laneMarks = useMemo(
@@ -128,10 +131,14 @@ const TimelineView = ({ height = 520 }) => {
   // lane's turns as segments (click one to open it) instead of span rows.
   const turnsInView = windows.filter((w) => w.to >= view.from && w.from <= view.to).length;
   const overview = turnsInView > ZOOM_OPEN_TURNS;
-  const shown = useMemo(
-    () => (overview ? overviewRows(rows, view, windows, isProblem) : fit ? rows : visibleTimelineRows(rows, view)),
-    [overview, fit, rows, view, windows],
-  );
+  // The decisions that belong to a turn but to no known step have a row of
+  // their own: nothing says when in the turn they were made.
+  const turnDecisions = useMemo(() => decisionSegments(windows, decisions.byTurn, detail.traces), [windows, decisions, detail.traces]);
+  const shown = useMemo(() => {
+    const list = overview ? overviewRows(rows, view, windows, isProblem) : fit ? rows : visibleTimelineRows(rows, view);
+    const segments = turnDecisions.filter((g) => g.to >= view.from && g.from <= view.to);
+    return segments.length ? [{ type: "decisions", key: "decisions", segments }, ...list] : list;
+  }, [overview, fit, rows, view, windows, turnDecisions]);
 
   useEffect(() => {
     list.current?.resetAfterIndex(0);
@@ -211,7 +218,7 @@ const TimelineView = ({ height = 520 }) => {
     const colour = isProblem(s) ? theme.palette.error.main : kindColour[s.kind] || theme.palette.grey[500];
     const selected = s.span_id === selectedId;
     return (
-      <Tooltip title={spanTooltip(s)} disableInteractive>
+      <Tooltip title={spanTooltip(s, decisions.byStep.get(s.span_id))} disableInteractive>
         <Box
           role="button"
           tabIndex={-1}
@@ -267,6 +274,40 @@ const TimelineView = ({ height = 520 }) => {
 
   const Row = ({ index: i, style }) => {
     const r = shown[i];
+    if (r.type === "decisions") {
+      return (
+        <Box style={style} role="group" aria-label="Tool rule decisions by turn" sx={{ display: "flex" }}>
+          <Box sx={{ width: LABEL_WIDTH, flexShrink: 0, pl: 1, pr: 1, display: "flex", alignItems: "center", borderRight: 1, borderColor: "divider" }}>
+            <Typography variant="caption" noWrap title="Decisions of tool rules in a turn whose step is not known">
+              Rule decisions, by turn
+            </Typography>
+          </Box>
+          <Box sx={{ position: "relative", width: trackWidth, overflow: "hidden" }}>
+            {r.segments.map((g) => {
+              const left = x(g.from);
+              const label = `Turn ${g.index + 1}, step not known: ${decisionsText(g.decisions)}`;
+              return (
+                <Tooltip key={g.traceId} title={label} disableInteractive>
+                  <Box
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={label}
+                    data-testid="turn-decisions"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={() => setView(viewForTurn(g, bounds))}
+                    sx={{ position: "absolute", top: 3, bottom: 3, left, width: Math.max(3, x(g.to) - left), border: 1, borderColor: "warning.main", borderRadius: 0.5, overflow: "hidden", cursor: "pointer" }}
+                  >
+                    <Typography variant="caption" noWrap sx={{ px: 0.5, lineHeight: "14px", display: "block" }}>
+                      {decisionsText(g.decisions)}
+                    </Typography>
+                  </Box>
+                </Tooltip>
+              );
+            })}
+          </Box>
+        </Box>
+      );
+    }
     if (r.type === "turns") {
       return (
         <Box style={style} role="group" aria-label={`${r.lane.name} turns`} sx={{ display: "flex" }}>
@@ -348,6 +389,9 @@ const TimelineView = ({ height = 520 }) => {
           <Typography variant="caption" noWrap title={r.events ? "Gateway events" : spanLabel(r.spans[0])}>
             {r.events ? "Gateway events" : spanLabel(r.spans[0])}
           </Typography>
+          {!r.events && decisions.byStep.has(r.spans[0].span_id) && (
+            <GavelIcon titleAccess={`Tool rules: ${decisionsText(decisions.byStep.get(r.spans[0].span_id))}`} sx={{ fontSize: 14, flexShrink: 0, color: "text.secondary" }} />
+          )}
         </Box>
         <Box sx={{ position: "relative", width: trackWidth, overflow: "hidden" }}>
           {r.spans.map((s) =>
@@ -428,6 +472,12 @@ const TimelineView = ({ height = 520 }) => {
           <Box sx={{ width: 2, height: 12, bgcolor: "text.primary" }} />
           <Typography variant="caption">Gateway event</Typography>
         </Stack>
+        {decisions.byStep.size > 0 && (
+          <Stack direction="row" spacing={0.5} alignItems="center">
+            <GavelIcon aria-hidden sx={{ fontSize: 14, color: "text.secondary" }} />
+            <Typography variant="caption">Tool rule decision about the step</Typography>
+          </Stack>
+        )}
         {gaps.length > 0 && (
           <Stack direction="row" spacing={0.5} alignItems="center">
             <Box sx={{ width: 12, height: 8, bgcolor: "action.hover", border: 1, borderColor: "divider" }} />

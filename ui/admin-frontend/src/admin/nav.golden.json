@@ -161,6 +161,12 @@
           "permission": "analytics:read"
         },
         {
+          "id": "developer-costs",
+          "text": "Developer costs",
+          "path": "/admin/developer-costs",
+          "permission": "vendor-usage:read"
+        },
+        {
           "id": "vendor-usage",
           "text": "Vendor usage",
           "path": "/admin/vendor-usage",

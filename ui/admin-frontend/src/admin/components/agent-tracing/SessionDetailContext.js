@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useReducer } from "react";
 import { indexSpans } from "./spanModel";
+import { NO_DECISIONS } from "./toolDecisionModel";
 
 // One selection model and one time-range filter shared by every view of a
 // session (spec §6.2): selecting a span in one view selects it in all, and
@@ -48,6 +49,7 @@ export const SessionDetailProvider = ({
   spansComplete = true, // spans are all of the session's
   resources,
   previews = null,
+  decisions = NO_DECISIONS, // of tool rules (useToolDecisions)
   children,
   initialState,
   windowed = false,
@@ -69,6 +71,7 @@ export const SessionDetailProvider = ({
       spansComplete,
       resources,
       previews,
+      decisions,
       index,
       appId: detail?.session?.app_id,
       viewer: detail?.viewer || {},
@@ -76,7 +79,7 @@ export const SessionDetailProvider = ({
       turns,
       truncated,
     }),
-    [state, detail, spans, spansComplete, resources, previews, index, windowed, turns, truncated],
+    [state, detail, spans, spansComplete, resources, previews, decisions, index, windowed, turns, truncated],
   );
   return <SessionDetailContext.Provider value={value}>{children}</SessionDetailContext.Provider>;
 };

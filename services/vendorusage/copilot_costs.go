@@ -65,7 +65,7 @@ func copilotCostRows(ctx context.Context, a *Account, day time.Time, use []model
 		for i := range even {
 			even[i] = 1
 		}
-		share(seats, billed[plan], holders, even)
+		Share(seats, billed[plan], holders, even)
 	}
 	credits, err := copilotCreditCost(ctx, a, day)
 	if err != nil {
@@ -79,7 +79,7 @@ func copilotCostRows(ctx context.Context, a *Account, day time.Time, use []model
 		}
 	}
 	byUse := map[string]int64{}
-	share(byUse, credits, users, used)
+	Share(byUse, credits, users, used)
 	return append(costRows(models.VendorProductCopilotSeats, seats), costRows(models.VendorProductCopilotCredits, byUse)...), nil
 }
 
@@ -100,9 +100,9 @@ func costRows(product string, costs map[string]int64) []models.VendorUsageDay {
 	return out
 }
 
-// share adds an amount to those in who, by weight, so that the parts are the
+// Share adds an amount to those in who, by weight, so that the parts are the
 // amount exactly. Without anyone it is that of "".
-func share(to map[string]int64, amount int64, who []string, weights []int64) {
+func Share(to map[string]int64, amount int64, who []string, weights []int64) {
 	total := new(big.Int)
 	for _, w := range weights {
 		total.Add(total, big.NewInt(w))

@@ -168,6 +168,12 @@ func TestVendorConnectorRoutes_Annotated(t *testing.T) {
 		"POST /api/v1/vendor-connectors/:id/test":   authz.Execute("vendor-usage"),
 		"POST /api/v1/vendor-connectors/:id/run":    authz.Execute("vendor-usage"),
 
+		"GET /api/v1/vendor-seat-prices":                authz.Read("vendor-usage"),
+		"PUT /api/v1/vendor-seat-prices":                authz.Write("vendor-usage"),
+		"DELETE /api/v1/vendor-seat-prices/:id":         authz.Delete("vendor-usage"),
+		"GET /api/v1/analytics/developer-costs":         authz.Read("vendor-usage"),
+		"GET /api/v1/analytics/developer-costs/entries": authz.Read("vendor-usage"),
+
 		"GET /api/v1/vendor-identities/:vendor":         authz.Read("vendor-usage"),
 		"PUT /api/v1/vendor-identities/:vendor/:id":     authz.Write("vendor-usage"),
 		"DELETE /api/v1/vendor-identities/:vendor/:id":  authz.Write("vendor-usage"),
