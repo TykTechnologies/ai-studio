@@ -342,6 +342,12 @@
           "permission": "*"
         },
         {
+          "id": "retention",
+          "text": "Data retention",
+          "path": "/admin/retention",
+          "permission": "*"
+        },
+        {
           "id": "tyk-connections",
           "text": "Tyk Connections",
           "path": "/admin/tyk-connections",

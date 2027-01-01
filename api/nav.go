@@ -224,6 +224,9 @@ func adminNav(in navInputs) []NavItem {
 				// Built-in rate limiting's counter storage (TAS-50); its API
 				// is for full administrators.
 				page("rate-limiting", "Rate limiting", "/admin/rate-limiting", authz.FullAdmin),
+				// How long records are kept (TAS-108); its API is for full
+				// administrators.
+				page("retention", "Data retention", "/admin/retention", authz.FullAdmin),
 			},
 			when(f("feature_tyk_mcp"), page("tyk-connections", "Tyk Connections", "/admin/tyk-connections", r("tyk-connections"))),
 			// Token issuers, validation and auto-provisioning (TAS-51,
