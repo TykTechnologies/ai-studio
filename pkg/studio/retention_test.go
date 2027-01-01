@@ -34,10 +34,17 @@ func storeAll(t *testing.T, db *gorm.DB, at time.Time) {
 	require.NoError(t, db.Create(&models.ComplianceEvent{Model: m, TimeStamp: at, AppID: 1}).Error)
 }
 
-// purging says whether a goroutine is in the retention's loop.
+// purging says whether a goroutine is in the retention's loop. It looks for
+// safe.Loop, as the goroutine around it can outlive Stop for a moment: it tells
+// Stop that the loop has ended, and ends itself after that.
 func purging() bool {
 	stacks := make([]byte, 16<<20)
-	return strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), "services/retention.(*Service).Start.")
+	for _, g := range strings.Split(string(stacks[:runtime.Stack(stacks, true)]), "\n\n") {
+		if strings.Contains(g, "pkg/safe.Loop(") && strings.Contains(g, "services/retention.(*Service).Start.") {
+			return true
+		}
+	}
+	return false
 }
 
 // before counts the rows of each table from before a time.
