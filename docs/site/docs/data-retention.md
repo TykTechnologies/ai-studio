@@ -43,6 +43,7 @@ Some details:
 - **A report counts a deleted day as a whole.** If its range starts or ends within such a day, the report has all of that day or none of it. Ranges of whole UTC days are exact.
 - **A new model price doesn't change deleted days.** Their cost stays as it was added up.
 - **The page of a coding session** shows no notice when only calls of a sub-agent session that began earlier were deleted.
+- **In agent traces** that are kept longer than the chat records, what [tool rules](./coding-agent-tool-rules.md) decided can be missing, or is shown for the session only and not at its step. The list of tool decisions still has it.
 - **The budget alerts trend on the Compliance overview** can miss a few days of spend when chat records are kept for a short time, without a notice.
 
 ## Before you set a period
@@ -164,7 +165,7 @@ One replica, the leader, looks for expired records every ten minutes. It deletes
 
 ### See what it does
 
-**Settings > Data retention** shows what the deletion does now under **Status**, the last deletion in the section of each kind of record, and the last 20 runs under **Last runs**. All times are in UTC. Select **Refresh** to update the page, as it doesn't do so by itself.
+**Settings > Data retention** shows what the deletion does now under **Status**, the last deletion in the section of each kind of record (for **Chat records** also the last time that late ones were added to the daily totals), and the last 20 runs under **Last runs**. All times are in UTC. Select **Refresh** to update the page, as it doesn't do so by itself.
 
 In the API, `GET /api/v1/retention-settings` has the same in `purge`, where `state` is one of these:
 
