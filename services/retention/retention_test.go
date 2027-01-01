@@ -3,6 +3,8 @@ package retention
 import (
 	"context"
 	"math"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -239,8 +241,10 @@ func TestSettings_ComplianceNeedsConfirmation_Postgres(t *testing.T) {
 		assert.NotNil(t, events().ConfirmedAt)
 
 		// An earlier confirmation is not one for another period.
-		_, err = s.Save(ctx, Change{Dataset: models.RetentionComplianceEvents, Days: days(1)})
-		require.ErrorIs(t, err, ErrNotConfirmed)
+		for _, n := range []int{1, 30, 31} {
+			_, err = s.Save(ctx, Change{Dataset: models.RetentionComplianceEvents, Days: days(n)})
+			require.ErrorIs(t, err, ErrNotConfirmed, "%d", n)
+		}
 		assert.Equal(t, days(30), events().RetentionDays)
 
 		// To keep everything needs none, and ends the earlier one.
@@ -338,6 +342,48 @@ func TestSettings_ChangedSince_Postgres(t *testing.T) {
 			assert.Equal(t, 1, won, dataset)
 		}
 	})
+}
+
+// A save locks the setting before it compares: one that starts after another has
+// compared, and before that one has stored, waits for it.
+func TestSettings_ChangedMeanwhile_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	ctx := context.Background()
+	s := New(db, performance(35))
+	before, err := s.Save(ctx, Change{Dataset: models.RetentionProxyLogs, Days: days(90), Confirm: true})
+	require.NoError(t, err)
+
+	compared, store := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(store) })
+	defer release()
+	var writes atomic.Int32
+	require.NoError(t, db.Callback().Create().Before("*").Register("test:pause", func(tx *gorm.DB) {
+		if row, ok := tx.Statement.Dest.(*models.RetentionSetting); ok && row.RetentionDays != nil && writes.Add(1) == 1 {
+			close(compared)
+			<-store
+		}
+	}))
+	save := func(n int) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := s.Save(ctx, Change{Dataset: models.RetentionProxyLogs, Days: days(n), Confirm: true, Seen: &before.After.UpdatedAt})
+			done <- err
+		}()
+		return done
+	}
+	first := save(60)
+	<-compared
+	second := save(50)
+	require.Eventually(t, func() bool {
+		var waiting int64
+		err := db.Raw(`SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()
+			AND query LIKE '%"retention_settings"%'`).Scan(&waiting).Error
+		return err == nil && waiting == 1
+	}, 20*time.Second, 5*time.Millisecond, "the second waits for the first")
+	release()
+	require.NoError(t, <-first)
+	require.ErrorIs(t, <-second, ErrChanged)
+	assert.Equal(t, days(60), periods(t, s)[models.RetentionProxyLogs])
 }
 
 func TestLimits_Warnings(t *testing.T) {
