@@ -342,7 +342,7 @@ AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps 
 **Before you go back, while 2.4 is still running:**
 
 1. Back up the database of 2.4 too, and keep `TYK_AI_SECRET_KEY`. That makes it easier to [upgrade again](#upgrade-to-2-4-again).
-2. If a policy has tool rules, let the machines send the decisions that wait there. Each user closes the agent and runs `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`, which can take a few minutes. Everything is sent when there is no `queue.jsonl` and no `sending.jsonl` left in the folder below and its subfolders. If there is, run it again. On an account that several users share, each of them has to sign in and do this, and the files only go once all of them have.
+2. If a policy has tool rules, let the machines send the decisions that wait there. Each user closes the agent and runs `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`, which can take a few minutes. Everything is sent when there is no `queue.jsonl` and no `sending.jsonl` left in the folder below and its subfolders. If there is, run it again. The message `decisions are given up` means that those could not be sent, and the rest was. On an account that several users share, each of them has to sign in and do this, and the files only go once all of them have.
    - Linux: `~/.config/tyk-ai/rules`, or `tyk-ai/rules` in `$XDG_CONFIG_HOME` if that is set
    - macOS: `~/Library/Application Support/tyk-ai/rules`
    - Windows: `%LocalAppData%\tyk-ai\rules`
@@ -381,7 +381,7 @@ Your policies and sign-ins aren't in the database of 2.3, and the fallback pack 
 2. Make new [files for managed machines](#files-for-managed-machines) and install them over the fallback pack. Don't use files you made before you went back.
 3. **If several users share one account of a machine,** close the agents there and delete the `tyk-ai/rules` folder of that account (the one you looked into [before you went back](#if-you-go-back-to-ai-studio-2-3)), before anyone signs in. Otherwise, decisions that still wait there can be shown under another user's name, because users can get a new internal number with the other database. The folder has only these decisions and the rules that `tyk-ai` fetched, which it fetches again.
 4. Users remove the variable with the key of their App, and sign in again: with the agent's own sign-in, and with `tyk-ai login` if the policy uses `tyk-ai` or has tool rules.
-5. If the policy has tool rules, check one machine: as the user, run `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`. This can take a few minutes. If it ends without a message, the machine has the new rules.
+5. If the policy has tool rules, check one machine: as the user, run `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`. This can take a few minutes. If it ends without a message, the machine has the new rules. It has them too if the only message is `decisions are given up`, which is about decisions that could not be sent.
 
 **With tool rules, the files have to be new.** AI Studio signs the rules, and the files tell the machine which key to trust. The database of 2.3 has no such key, so 2.4 makes a new one. A machine with older files doesn't know it and refuses the new rules: the check in step 5 says `the signature of the tool rules is not valid`. Until you install the new files, the tool rules of the fallback pack still apply there, but new and changed rules don't arrive.
 

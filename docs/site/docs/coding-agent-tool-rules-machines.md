@@ -81,7 +81,7 @@ If the policy has tool rules, the hook also checks its lists of MCP servers. In 
 - **An allow rule in Claude Code** lets the call run without a question. We could not confirm whether Codex then still asks.
 - **An ask rule in Claude Code** makes it ask, as it does for its own rules.
 - **A denied call** shows the rule's reason and its ID. If it was blocked because it couldn't be checked, it shows only a general reason.
-- **An ask rule in Codex denies the call.** A Codex hook can't ask the user. Say in the rule's reason what to do instead.
+- **An ask rule in Codex denies the call.** A Codex hook can't ask the user. Say in the rule's reason what to do instead. **Tool decisions** and the agent trace show such a decision as **Ask**, although the call didn't run.
 - **Without a sign-in,** the start of each session shows a message with the login command.
 
 **Unattended jobs** (`claude -p`, pipelines): nobody can answer a question, so a call that needs an answer doesn't run. Give such jobs a policy of their own, through their project, with allow rules for the commands they need.
@@ -97,6 +97,7 @@ Decisions are kept on the machine first and sent when a session starts, then abo
 - **Signing out and in again** as the same person loses nothing.
 - **Decisions older than the [retention time](./coding-agent-tool-rules.md#how-long-decisions-are-kept)** are dropped when they arrive.
 - **If the queue is full,** at 4 MB, which is several thousand decisions, the least important are dropped first: calls that no rule decided, then allowed ones. The compliance event `tool_rule.decisions_lost` says how many. The number comes from the machine.
+- **If an upload is refused,** for example because a proxy in front of AI Studio allows only small ones, `tyk-ai` tries smaller ones. It gives up a decision only if that one is refused on its own and AI Studio stores another one after that. Decisions that are given up count in `tool_rule.decisions_lost` too. If AI Studio stores nothing, they all wait for the next time.
 - **If a user sends too much,** for example from several machines with a backlog, `tyk-ai` waits and sends the rest later. Nothing is lost by that.
 
 ### Why a call wasn't fully checked
