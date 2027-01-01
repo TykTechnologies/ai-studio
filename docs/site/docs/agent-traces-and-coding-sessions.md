@@ -90,7 +90,7 @@ The overview of a coding session shows which rules applied to it. The header of 
 
 ### The session cap
 
-A [session cap](./coding-agent-session-caps.md) limits what one coding session can spend. It is set on a project or on an agent type, and the lower one applies. There can be a stricter cap for autonomous sessions, which run without a person. If that one applies, the page says **For autonomous sessions**.
+A [session cap](./coding-agent-session-caps.md) limits what one coding session can spend. It is set on a project or on an agent type, and there can be a stricter one for autonomous sessions, which run without a person. The page shows the lowest cap that applies to the session, with **For autonomous sessions** if it is that one. [Each cap acts on its own](./coding-agent-session-caps.md#if-several-caps-apply), so a higher one can matter too.
 
 To see the cap, you need to be allowed to read the settings it can come from:
 
