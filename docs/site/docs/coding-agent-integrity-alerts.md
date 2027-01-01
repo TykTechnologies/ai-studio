@@ -47,12 +47,12 @@ Select an alert to see the reason, the agent, the namespace and the sessions tha
 
 - **Show what changed** compares the new text of a tool definition with the approved one. Without an approved version, **Show the text** shows it as it is. Hidden characters are written out, such as `<U+202E>`.
 - **For a changed instruction file, Show what changed** compares the new text with an earlier one of the same path from the same session. It takes the last earlier text that is approved. If none is, it takes the last one that was the file for sure, and says that nobody approved it. If there is none of those either, it takes the last one that the user may have pasted, and says so. It never compares with a file in another folder or from another session.
-- **The page says if the earlier text may be one that the user pasted.** After you resume a Claude Code session more than once, it can say this about an approved text too.
+- **The page says if the earlier text may be one that the user pasted.** If a Claude Code session was resumed more than once, the page can say so even if the earlier text is approved.
 - **Codex sends all project files as one text,** so the comparison covers the whole set. It marks the changed line, but doesn't name the file. If a session first had only the global `AGENTS.md` and later project files too, the comparison can be between those two.
 - **Approve** closes the alert. This version then opens no more, whoever uses it in that namespace. For an instruction file, there is one exception: a path that hides text opens it again. If the version turns out to hide text in a way that the page didn't show you yet, AI Studio doesn't approve it and names the new reason. Look at it, then approve.
 - **If you are not sure,** leave the alert open and ask the owner of the MCP server or repository.
 
-**Wait about half a minute after an alert opens.** The trace arrives later than the alert. Until then, the text and the link to the trace are missing.
+**Wait about a minute after an alert opens,** then reload the page. The trace arrives later than the alert. Until then, the text and the link to the trace are missing.
 
 **There is no text to see if** agent tracing didn't capture the call, the captured content has expired (after 7 days by default), or it was redacted or shortened. AI Studio keeps no copy for the alerts. So look at an alert within that time. The approved version of a tool definition is usually older, so for a tool you often see only the new text and nothing to compare it with.
 
@@ -62,7 +62,7 @@ Select an alert to see the reason, the agent, the namespace and the sessions tha
 - the request has no earlier text, for example after a compaction or in a new session
 - the captured request was redacted or shortened
 - the request in which the file changed wasn't captured, or has expired
-- the two texts differ too much: in more than 2,000 characters
+- the two texts differ too much: in more than 2,000 characters, counting both the removed and the added ones
 
 The page shows the text and the reason.
 
@@ -103,7 +103,7 @@ An alert opens when a session gets another version of an instruction file than b
 **Limits:**
 
 - **A Microgateway compares with what it remembers of a session.** It forgets after a restart, on another replica, or when its memory for sessions is full. A change that comes with a compaction after that isn't noticed. When you resume a session, the agent sends the old and the new text together, so the change is still noticed.
-- **It remembers up to 512 versions of instruction files for each session,** and as many for each sub-agent, which counts separately. After that, a new version of a file replaces the oldest one of the same file. For a file that is new to the session, it forgets the file that was not seen for the longest time, with all its versions. If the forgotten file comes again with another text, no alert says that it changed.
+- **It remembers up to 512 versions of instruction files for each session,** and as many for each sub-agent, which counts separately. After that, a new version of a file replaces the oldest one of the same file. For a file that is new to the session, it forgets another file with all its versions: first one that it knows only from text that may be pasted, otherwise the one that was not seen for the longest time. A text that may be pasted never takes the place of a file. If the forgotten file comes again with another text, no alert says that it changed.
 - **Automatic compaction of Claude Code has not been tested,** only one that a user starts.
 
 ### Alert for every file that is not approved
@@ -117,7 +117,7 @@ Instruction files are changed often, so an edit between two sessions opens no al
 
 Both name the tool or file, the agent type, the namespace and the App. Neither contains the text.
 
-**Names can hide text, too.** In notifications and in the message texts of webhooks, line breaks and invisible characters in names are replaced. In the fields of the event, `name`, `server` and `session_id` are as the agent sent them. Clean them before your own receiver shows or logs them.
+**Names can hide text, too.** In notifications and in the message texts of webhooks, line breaks and invisible characters in names are replaced. In a file name, notifications write them out, such as `{U+202E}`. The list and the alert's page write `<U+202E>` for the same character. In the fields of the event, `name`, `server` and `session_id` are as the agent sent them. Clean them before your own receiver shows or logs them.
 
 ## When one App has too many changes
 
@@ -148,7 +148,7 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 - **Codex's global `AGENTS.md`,** from Codex's own folder, is checked by itself if the project has files too. It has its own row and its own approval, also under the name `AGENTS.md`. If there is only one of the two, the request doesn't say which, and AI Studio treats the text as project files.
 - **Files that an agent reads with a tool** are not checked, unless they are instruction files that Claude Code adds by itself.
 - **At most 512 files in a call.** Those that hide text go first. The Microgateway's log says how many were left out.
-- **A file name over 255 bytes** is shown cut to 255 bytes, ending in `~` and a hash of the whole name, so that different long names stay different.
+- **A file name over 255 bytes** is shown cut to at most 255 bytes, ending in `~` and a hash of the whole name.
 
 ## What is stored
 

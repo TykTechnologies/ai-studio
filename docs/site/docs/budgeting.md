@@ -197,7 +197,7 @@ PATCH /api/v1/apps/42/budget-settings
 
 **Not every installation can use `log_only` and `downgrade`.** If AI Studio can't, `PATCH` answers 409. To check first, look at `mode_available` and `downgrade_available` in the answer to `GET`.
 
-**Enterprise Microgateways from before 2.4** don't know `log_only`. For the budget of an App, a model provider or a project member, they go on refusing requests until they get their configuration again, so [push it](./edge-gateways.md#pushing-configuration) after the change. The same goes for the way back: after you switch to `enforce`, they let requests over the budget go on until then. They don't count the requests that were over the budget. `some_edges_without_log_only_budgets` says whether one is connected. For `downgrade`, see [Before you turn it on](./budget-cheaper-model.md#before-you-turn-it-on).
+**Enterprise Microgateways from before 2.4** don't know `log_only`. For the budget of an App, a model provider or a project member, they go on refusing requests until they get their configuration again, so [push it](./edge-gateways.md#pushing-configuration) after the change. The same goes for the way back: after you switch to `enforce`, they let requests over the budget go on until then. They don't count the requests that were over the budget. `some_edges_without_log_only_budgets` says whether one is connected. It is left out if `mode_available` is `false` or AI Studio could not check it, so a missing value doesn't mean `false`. For `downgrade`, see [Before you turn it on](./budget-cheaper-model.md#before-you-turn-it-on).
 
 `PATCH` keeps the settings that you don't send, but replaces `on_exhaustion` as a whole. `applied: false` in an answer means that AI Studio stores the settings but doesn't use them.
 

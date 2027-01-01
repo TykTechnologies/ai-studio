@@ -39,7 +39,7 @@ Recording happens after the handler completes, off the request path: records are
 | `status` | HTTP response status. |
 | `resource_type`, `resource_id`, `resource_name` | The object touched, e.g. `llm` / `12` / `gpt-4-prod`. The name is resolved from the row (name, email, variable name, ...) so a deleted object is still identifiable. |
 | `diff` | Field-level changes. See below. |
-| `error` | The error message from the response body when the request failed. If that body is not a JSON object or array, or is too large, its size. |
+| `error` | The error message from the response body when the request failed. If that body is not a JSON object or array, or is too large, its size. For some requests only a general text, see [Redaction](#redaction). |
 | `duration_ms` | Handler time. |
 | `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. A body over `AUDIT_MAX_BODY_BYTES`, or one that is not a JSON object or array, is recorded by its size only (`body_bytes`); one over the limit also has `truncated`. Of a request body over 1 MiB, or of a file upload, not even the size is recorded. |
 
@@ -124,6 +124,8 @@ For any resource backed by a database row, the middleware snapshots the row befo
 
 Secrets never reach the trail. Any column or JSON key whose name contains `password`, `secret`, `api_key`, `token`, `auth_key`, `conn_string`, `private_key`, `credentials`, `authorization` or `cookie` is replaced with `[REDACTED]`, but a *changed* secret is still reported as changed. Extend the list for your own field names with `AUDIT_REDACT_KEYS` (and `AUDIT_REDACT_HEADERS` for headers); the built-ins always stay in force. JSON-valued columns (plugin configuration, SSO provider settings) are parsed and walked, so nested secrets are redacted too. The `value` column of the secrets table and the `request_headers` setting of a token issuer are always redacted, in changes and in recorded bodies. In recorded URLs, the values of sensitive query parameters are redacted too: names that match the list above, and those that sign-in and signed links use, such as `code`, `state`, `key` and `signature`. In detailed recording, `Authorization`, `Cookie`, `Set-Cookie` and `X-CSRF-Token` headers are masked.
 
+**Requests for coding agent policies are recorded without their text,** because a policy can contain a key in an address or a command. This covers [policy packs](./coding-agent-policies.md), their versions, previews, rollouts and assignments. Their records have no `request_dump` or `response_dump`, also with detailed recording, and `error` has only a general text, such as `Bad Request` or `permission denied`. They still show who did what, to which policy pack, and when.
+
 ---
 
 ## Configuration
@@ -136,7 +138,7 @@ All settings are environment variables on the AI Studio server.
 | `AUDIT_STORE_TYPE` | `db` | `db` (queryable from the API and dashboard), `file` (append-only log file, not queryable), or `both`. |
 | `AUDIT_FILE_PATH` | `./data/audit/audit.log` | Log file for the `file` and `both` store types. Mount it on a volume in containers. |
 | `AUDIT_FILE_FORMAT` | `json` | `json` (one object per line) or `text` (one line per record). |
-| `AUDIT_DETAILED_RECORDING` | `false` | Also store redacted request and response headers and bodies. Increases storage significantly. |
+| `AUDIT_DETAILED_RECORDING` | `false` | Also store redacted request and response headers and bodies, except for some requests, such as those for [coding agent policies](#redaction). Increases storage significantly. |
 | `AUDIT_RECORD_READS` | `false` | Also record `GET` requests. The admin UI polls several read endpoints, so expect volume. |
 | `AUDIT_RETENTION_DAYS` | `90` | Delete database records older than this, checked hourly. `0` keeps records forever. |
 | `AUDIT_MAX_BODY_BYTES` | `65536` | Cap on each stored diff, request dump and response dump. |
