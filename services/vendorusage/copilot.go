@@ -35,13 +35,15 @@ var copilot = Vendor{
 	Config: []Field{{
 		Key: organizationField, Label: "Organization", Help: "The name of the GitHub organization, as in its address github.com/name.",
 		Pattern: regexp.MustCompile(`^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}\z`),
-	}},
+	}, copilotCosts},
 	KeyHelp: "A personal access token of GitHub that may read the organization's Copilot metrics: a fine-grained one (github_pat_…) with that permission, or a classic one (ghp_…). " +
 		"The organization has to allow Copilot usage metrics in its policies.",
 	Notes: []string{
 		"This connector has not been checked with a live organization. It was made from GitHub's documentation and recorded answers.",
 		"GitHub reports user names, not email addresses. Say below which Studio user each of them is.",
-		"The cost is in GitHub's AI credits, not in money, and is not what GitHub invoices. Seats are not in it.",
+		"The cost of a user's day is in GitHub's AI credits, not in money, and is not what GitHub invoices. Seats are not in it.",
+		"What GitHub bills is read only if you turn that on. GitHub bills the organization, not its users: Studio divides each day's seat costs equally among the seat holders, and the cost of AI credits by the credits each user used. Amounts are after discounts. GitHub names no currency; they are stored as US dollars.",
+		"GitHub lists only today's seat holders. The seat of someone who has given it up since is divided among the others.",
 		"Requests and tokens are those that GitHub counted for models, from all clients. GitHub can need two days after a day ends.",
 	},
 	CheckKey: func(key string) error {
@@ -60,7 +62,10 @@ var copilot = Vendor{
 	Corrected: func(today time.Time) time.Time { return today.AddDate(0, 0, -copilotCorrected) },
 	Fetch:     fetchCopilot,
 	Test: func(ctx context.Context, a *Account, day time.Time) error {
-		_, err := copilotLinks(ctx, a, day)
+		if _, err := copilotLinks(ctx, a, day); err != nil || a.Config[costsField] == "" {
+			return err
+		}
+		_, err := copilotCostRows(ctx, a, day, nil)
 		return err
 	},
 }
@@ -80,9 +85,22 @@ type copilotUser struct {
 	}] `json:"totals_by_client"`
 }
 
-// fetchCopilot reads the files of a day's report. Their links are valid for an
-// hour, so it asks for new ones once if one is refused.
+// fetchCopilot reads a day's report and, if the connector may, its costs.
 func fetchCopilot(ctx context.Context, a *Account, day time.Time) ([]models.VendorUsageDay, error) {
+	rows, err := copilotUse(ctx, a, day)
+	if err != nil || a.Config[costsField] == "" {
+		return rows, err
+	}
+	costs, err := copilotCostRows(ctx, a, day, rows)
+	if err != nil {
+		return nil, err
+	}
+	return append(rows, costs...), nil
+}
+
+// copilotUse reads the files of a day's report. Their links are valid for an
+// hour, so it asks for new ones once if one is refused.
+func copilotUse(ctx context.Context, a *Account, day time.Time) ([]models.VendorUsageDay, error) {
 	for again := true; ; again = false {
 		links, err := copilotLinks(ctx, a, day)
 		if err == nil && len(links) == 0 && !again {
@@ -175,27 +193,10 @@ func copilotRows(out []models.VendorUsageDay, seen map[int64]bool, file []byte, 
 // copilotLinks are the files of a day's report, none for a day without use.
 func copilotLinks(ctx context.Context, a *Account, day time.Time) ([]string, error) {
 	date := day.Format(time.DateOnly)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		a.URL+"/orgs/"+url.PathEscape(a.Config[organizationField])+"/copilot/metrics/reports/users-1-day?day="+date, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.Key)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", copilotAPIVersion)
-	body, _, err := a.Do(req)
-	var status *StatusError
-	switch {
-	case errors.As(err, &status) && status.Status == http.StatusUnauthorized:
-		return nil, fmt.Errorf("GitHub does not accept the token (%w)", err)
-	case errors.As(err, &status) && (status.Status == http.StatusNotFound || status.Status == http.StatusForbidden):
-		return nil, fmt.Errorf("there is no such organization, or the token may not read its Copilot metrics, or the organization does not allow them (%w)", err)
-	case status != nil:
-		return nil, fmt.Errorf("GitHub answered with an error (%w)", err)
-	case err != nil:
-		return nil, err
-	case len(body) == 0:
-		return nil, nil // 204
+	body, err := gitHubGet(ctx, a, "/orgs/%s/copilot/metrics/reports/users-1-day", url.Values{"day": {date}},
+		"there is no such organization, or the token may not read its Copilot metrics, or the organization does not allow them")
+	if err != nil || len(body) == 0 {
+		return nil, err // 204 has no body
 	}
 	var answer struct {
 		Links value[[]string] `json:"download_links"`
@@ -213,6 +214,30 @@ func copilotLinks(ctx context.Context, a *Account, day time.Time) ([]string, err
 		s.fail("download_links has none or too many")
 	}
 	return links, s.err
+}
+
+// gitHubGet asks the API about the connector's organization, whose name is put into
+// path. denied is what a 403 and a 404 mean: GitHub answers 404 for what a token
+// may not see.
+func gitHubGet(ctx context.Context, a *Account, path string, q url.Values, denied string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.URL+fmt.Sprintf(path, url.PathEscape(a.Config[organizationField]))+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.Key)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", copilotAPIVersion)
+	body, _, err := a.Do(req)
+	var status *StatusError
+	switch {
+	case errors.As(err, &status) && status.Status == http.StatusUnauthorized:
+		return nil, fmt.Errorf("GitHub does not accept the token (%w)", err)
+	case errors.As(err, &status) && (status.Status == http.StatusNotFound || status.Status == http.StatusForbidden):
+		return nil, fmt.Errorf("%s (%w)", denied, err)
+	case status != nil:
+		return nil, fmt.Errorf("GitHub answered with an error (%w)", err)
+	}
+	return body, err
 }
 
 // copilotFile downloads a file, without the token: the link itself is what

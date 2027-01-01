@@ -75,6 +75,22 @@ TABLE agent_policy_group_assignments
   index CREATE INDEX `idx_agent_policy_group_assignments_pack_id` ON `agent_policy_group_assignments`(`pack_id`)
   index CREATE UNIQUE INDEX `idx_agent_policy_group_priority` ON `agent_policy_group_assignments`(`agent_type`,`priority`)
   index CREATE UNIQUE INDEX `idx_agent_policy_group_team` ON `agent_policy_group_assignments`(`group_id`,`agent_type`)
+TABLE agent_spend_days
+  column `day` date
+  column `user_id` integer
+  column `currency` text
+  column `requests` integer NOT NULL DEFAULT 0
+  column `cost` real NOT NULL DEFAULT 0
+  constraint PRIMARY KEY (`day`,`user_id`,`currency`)
+  autoindex origin=pk unique=1 (day, user_id, currency)
+TABLE agent_spend_state
+  column `id` integer
+  column `cursor_id` integer NOT NULL DEFAULT 0
+  column `counted_from` date
+  column `filled_at` datetime
+  column `counted_at` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
 TABLE agent_trace_agents
   column `id` text
   column `session_id` text NOT NULL

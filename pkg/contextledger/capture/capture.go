@@ -411,10 +411,9 @@ func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([
 		} else if i := slices.Index(known, v); i >= 0 {
 			known = append(slices.Delete(known, i, i+1), v) // seen last
 		} else if !had {
-			var ok bool
-			if known, ok = remember(known, v); !ok {
-				had = true // else it would be a change in every call
-			}
+			// A pasted text that finds no room is a change in every call. The hub has
+			// one alert for the version all the same.
+			known, _ = remember(known, v)
 		}
 		if hadPath && !had {
 			f.Flags = append(f.Flags, contextledger.FlagChanged)

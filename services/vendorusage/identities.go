@@ -64,7 +64,7 @@ func Accounts(db *gorm.DB, vendor string) ([]VendorAccount, error) {
 		return nil, err
 	}
 	var used []struct{ Actor, Last string }
-	if err := db.Model(&models.VendorUsageDay{}).Select("actor, CAST(MAX(day) AS TEXT) AS last").
+	if err := db.Model(&models.VendorUsageDay{}).Select("actor, COALESCE(CAST(MAX(CASE WHEN product IN ? THEN NULL ELSE day END) AS TEXT), '') AS last", models.VendorCostProducts).
 		Where("vendor = ? AND actor_type = ?", vendor, models.VendorActorUser).Group("actor").Scan(&used).Error; err != nil {
 		return nil, err
 	}

@@ -168,6 +168,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"analytics/project_export.go", sealedDays, "WriteChargeback", ""},
 	{"analytics/stats.go", sealedDays, "GetTotalCostPerVendorAndModel GetAppsForModel GetBudgetUsage", ""},
 	{"models/token_totals.go", sealedDays, "Read", ""},
+	{"services/developercosts/roller.go", sealedDays, "count", ""},
 
 	{"analytics/app_activity.go", recordsOnly, "GetAppSpending", "the current budget period, which the guard keeps (Budgets)"},
 	{"analytics/app_activity.go", recordsOnly, "GetAppsLastSeen", "proxy logs; the guard warns (AgentLastSeen)"},
@@ -187,6 +188,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"models/session_governance.go", recordsOnly, "SessionAutonomy", "how one coding session runs, for the cap its page shows; the guard warns (CodingSessions)"},
 	{"models/session_usage.go", recordsOnly, "var SessionTurns", "the calls of coding sessions; the guard warns (CodingSessions)"},
 	{"services/compliance/event_record.go", recordsOnly, "EventRecord EventsByRequest", "single events; the guard warns (ComplianceOverview)"},
+	{"services/developercosts/roller.go", recordsOnly, "countNew lastRecord", "finds the days with new calls, which count then reads"},
 	{"services/guardrail_exceptions.go", recordsOnly, "checkExceptionSourceEvent", "one event; the guard warns (GuardrailReports)"},
 	{"services/identity_budgets.go", recordsOnly, "identityBudgetSpend", "budget enforcement (Budgets)"},
 	{"services/ledger/classifier.go", recordsOnly, "ReportClassifier", "the context ledger (ContextLedger)"},
@@ -226,6 +228,7 @@ var queries = []struct{ file, class, functions, why string }{
 	{"pkg/testinfra/pgtest/pgtest.go", noReport, "HoldIndexBuild WaitIndexBuildHeld", "a test database"},
 	{"proxy/budget_log_only.go", noReport, "record", "writes"},
 	{"scripting/compliance_recorder.go", noReport, "RecordComplianceEvents", "writes"},
+	{"services/developercosts/roller.go", noReport, "var", "the condition that count and countNew share"},
 	{"services/retention/clock.go", noReport, "newestRecord", "when the last record was stored"},
 	{"services/retention/ids.go", noReport, "var readIDs", "how ids are given out"},
 	{"services/retention/pass.go", noReport, "sealedDays leftBehind", "what is left to delete"},
