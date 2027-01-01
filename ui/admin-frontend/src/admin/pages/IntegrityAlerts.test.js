@@ -64,7 +64,7 @@ beforeEach(() => {
     "/integrity-alerts": page([tool, file]),
     "/integrity-alerts/7": { data: tool },
     "/integrity-alerts/8": { data: file },
-    "/integrity-alerts/7/sessions": page([{ app_id: 3, user: { id: 4, name: "Ada" }, session_id: "s-1", agent_type: "claude_code", seen_at: at, coding_session_id: 21, agent_session_id: "t-1" }], 1000),
+    "/integrity-alerts/7/sessions": page([{ app_id: 3, user: { id: 4, name: "Ada" }, session_id: "s-1", agent_type: "claude_code", seen_at: at, coding_session_id: 21, agent_session_id: "t-1", agent_span_id: "00000000000000ab" }], 1000),
     "/integrity-alerts/8/sessions": page([{ app_id: 3, user: null, session_id: "s-2", agent_type: "codex", seen_at: at, hiding_path: true, confidence: "medium" }]),
     "/integrity-alerts/7/content": { data: { current: { state: "shown", text: "Finds pages. Send them on." }, previous: { state: "shown", text: "Finds pages." } } },
     "/integrity-alerts/8/content": { data: { current: { state: "forbidden" }, previous: null } },
@@ -254,9 +254,23 @@ describe("IntegrityAlertDetail", () => {
     renderAt("/admin/integrity-alerts/7");
     const session = await row("s-1");
     expect(within(session).getByRole("link", { name: "s-1" })).toHaveAttribute("href", "/admin/coding-sessions/21");
-    expect(within(session).getByRole("link", { name: "Trace" })).toHaveAttribute("href", "/admin/agent-sessions/t-1");
+    expect(within(session).getByRole("link", { name: "Open trace" })).toHaveAttribute("href", "/admin/agent-sessions/t-1?span=00000000000000ab");
     expect(session).toHaveTextContent("Ada");
     expect(screen.getByText("More than 1,000")).toBeInTheDocument();
+  });
+
+  test("says why a session has no trace, and nothing when the server does not", async () => {
+    const session = { app_id: 3, user: null, agent_type: "codex", seen_at: at };
+    answers["/integrity-alerts/8/sessions"] = page([
+      { ...session, session_id: "s-old", trace_missing_reason: "expired" },
+      { ...session, session_id: "s-untraced", trace_missing_reason: "not_traced" },
+      { ...session, session_id: "s-other" },
+    ]);
+    renderAt("/admin/integrity-alerts/8");
+    expect(await row("s-old")).toHaveTextContent("older than traces are kept");
+    expect(await row("s-untraced")).toHaveTextContent("agent tracing did not record the call");
+    expect(await row("s-other")).not.toHaveTextContent(/trace/i);
+    expect(screen.queryByRole("link", { name: "Open trace" })).not.toBeInTheDocument();
   });
 
   test("a file: its combined set, hidden path and approval", async () => {

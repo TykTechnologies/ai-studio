@@ -51,6 +51,7 @@ import { requestLogPath } from "../../utils/requestLogLink";
 import { RequestIdText, spanRequestId } from "./ComplianceEventLink";
 import StepContextCost from "./StepContextCost";
 import { StepDecisions } from "./ToolDecisions";
+import StepIntegrityAlerts from "./StepIntegrityAlerts";
 
 // The span detail drawer (spec §6.2): right-anchored and resizable, with
 // Overview, Input, Output, Attributes and Links tabs. The span's links and
@@ -272,6 +273,7 @@ const Overview = ({ span, events, resources }) => {
   const candidates = (span.links || []).filter((l) => l.type === "candidate");
   return (
     <Box>
+      <StepIntegrityAlerts span={span} appId={appId} />
       <Table size="small">
         <TableBody>
           <Row label="Kind">{KIND_LABELS[span.kind] || span.kind}</Row>

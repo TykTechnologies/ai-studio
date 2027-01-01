@@ -5,6 +5,7 @@ import DataTable from "../components/common/DataTable";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { agentTypeName, apiError, formatTime } from "../components/coding-agents/format";
+import { callReason, tracePath } from "../components/coding-agents/traceLinks";
 import { Details, Reasons, useIntegrityActions } from "../components/integrity/integrityParts";
 import { COMBINED, KINDS, hides, notWatchedText, sessionCount, subjectName, userName } from "../components/integrity/integrityText";
 import VersionContent from "../components/integrity/VersionContent";
@@ -53,11 +54,12 @@ const Sessions = ({ alert, catalog }) => {
           )}
           {s.agent_session_id && (
             <div>
-              <Link component={RouterLink} variant="caption" to={`/admin/agent-sessions/${s.agent_session_id}`}>
-                Trace
+              <Link component={RouterLink} variant="caption" to={tracePath(s.agent_session_id, s.agent_span_id)}>
+                Open trace
               </Link>
             </div>
           )}
+          {s.trace_missing_reason && <Details>{callReason(s.trace_missing_reason).text}</Details>}
         </>
       ),
     },
@@ -82,7 +84,7 @@ const Sessions = ({ alert, catalog }) => {
       columns={columns}
       data={(data?.rows || []).map((s) => ({ ...s, id: `${s.app_id} ${s.user?.id} ${s.session_id}` }))}
       loading={!data}
-      emptyMessage="No sessions are kept"
+      emptyMessage="No sessions are kept. They are deleted when they are older than agent traces are kept, or when their traces are erased."
       pagination={{
         page,
         pageSize: size,
