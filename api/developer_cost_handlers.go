@@ -135,7 +135,7 @@ type DeveloperCostEntries struct {
 func costAmounts(a developercosts.Amounts) []DeveloperCostAmount {
 	out := []DeveloperCostAmount{}
 	for _, currency := range a.Currencies() {
-		out = append(out, DeveloperCostAmount{Currency: currency, Amount: float64(a[currency]) / nanosPerUnit})
+		out = append(out, DeveloperCostAmount{Currency: currency, Amount: a[currency] / nanosPerUnit})
 	}
 	return out
 }
@@ -150,7 +150,7 @@ func vendorUsageName(id string) string {
 func developerCosts(c *developercosts.Costs) DeveloperCosts {
 	out := DeveloperCosts{Gateway: costAmounts(c.Gateway), Billed: costAmounts(c.Billed), Total: costAmounts(c.Total()), API: costAmounts(c.API), Credits: []DeveloperCostCredits{}}
 	for _, vendor := range c.Credits.Currencies() {
-		out.Credits = append(out.Credits, DeveloperCostCredits{Vendor: vendor, VendorName: vendorUsageName(vendor), Amount: float64(c.Credits[vendor]) / nanosPerUnit})
+		out.Credits = append(out.Credits, DeveloperCostCredits{Vendor: vendor, VendorName: vendorUsageName(vendor), Amount: c.Credits[vendor] / nanosPerUnit})
 	}
 	return out
 }

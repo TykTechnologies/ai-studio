@@ -3,6 +3,7 @@ package developercosts
 import (
 	"context"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -122,6 +123,32 @@ func TestRead_Postgres(t *testing.T) {
 	})
 }
 
+// In some currencies, ordinary costs are large numbers.
+func TestRead_LargeAmounts_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		r := reportDB(t, db)
+		in := func(currency string) func(*models.LLMChatRecord) {
+			return func(c *models.LLMChatRecord) { c.Currency = currency }
+		}
+		ana, ben := addUser(t, db, "ana@example.com"), addUser(t, db, "ben@example.com")
+		require.NoError(t, db.Create([]models.LLMChatRecord{
+			call(day(3), ana, 9_300_000*10000, in("JPY")),
+			call(day(3), ana, 6_000_000_000*10000, in("IDR")),
+			call(day(3), ben, 6_000_000_000*10000, in("IDR")),
+		}).Error)
+		require.NoError(t, r.cycle(context.Background(), 0))
+		got, err := Read(db, day(1), day(8), testNow)
+		require.NoError(t, err)
+		assert.Equal(t, Amounts{"JPY": 9_300_000 * unit, "IDR": 12_000_000_000 * unit}, got.Total.Total())
+		rows, err := UserRows(db, &models.User{ID: ana, Email: "ana@example.com"}, day(1), day(8), testNow)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"2026-12-03  JPY 9.3e+06", "2026-12-03  IDR 6e+09"}, lines(rows))
+	})
+	for _, impossible := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		assert.Zero(t, gatewayNanos(impossible))
+	}
+}
+
 // An address can pass from a deleted account to a new one.
 func TestRead_AddressOfADeletedAccount_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
@@ -150,7 +177,7 @@ func TestSeats_Postgres(t *testing.T) {
 		price := &models.VendorSeatPrice{Vendor: "chatgpt", ValidFrom: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), PriceNanos: 100 * unit, Currency: "USD", Seats: 5}
 		require.NoError(t, db.Create(price).Error)
 		november, december := day(1).AddDate(0, -1, 0), day(1)
-		sums := func(from, to time.Time) (user, actors, unused int64) {
+		sums := func(from, to time.Time) (user, actors, unused float64) {
 			t.Helper()
 			got, err := Read(db, from, to, testNow)
 			require.NoError(t, err)
@@ -168,10 +195,10 @@ func TestSeats_Postgres(t *testing.T) {
 			assert.Equal(t, user+actors+unused, got.Total.Billed["USD"])
 			return
 		}
-		check := func(from, to time.Time, wantUser, wantActors, wantUnused int64) {
+		check := func(from, to time.Time, wantUser, wantActors, wantUnused float64) {
 			t.Helper()
 			user, actors, unused := sums(from, to)
-			assert.Equal(t, [3]int64{wantUser, wantActors, wantUnused}, [3]int64{user, actors, unused})
+			assert.Equal(t, [3]float64{wantUser, wantActors, wantUnused}, [3]float64{user, actors, unused})
 		}
 		check(november, december, 0, 0, 500*unit) // nobody is known
 

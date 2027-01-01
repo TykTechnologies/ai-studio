@@ -13,10 +13,12 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// Amounts are nano units by currency. They are never added across currencies.
-type Amounts map[string]int64
+// Amounts are nano units by currency. They are never added across currencies. An
+// int64 would end at 9.2 billion units, which a company can reach in currencies such
+// as IDR or VND. Below 9 million units, they are exact.
+type Amounts map[string]float64
 
-func (a *Amounts) add(currency string, nanos int64) {
+func (a *Amounts) add(currency string, nanos float64) {
 	if *a == nil {
 		*a = Amounts{}
 	}
@@ -59,7 +61,7 @@ func (c *Costs) add(o *Costs) {
 }
 
 // addVendor adds what a vendor reports in one currency.
-func (c *Costs) addVendor(vendor, currency string, nanos int64) {
+func (c *Costs) addVendor(vendor, currency string, nanos float64) {
 	v, _ := vendorusage.ByID(vendor)
 	switch {
 	case currency == vendorusage.Credits:
@@ -158,7 +160,7 @@ func Read(db *gorm.DB, from, to, today time.Time) (*Report, error) {
 		return nil, err
 	}
 	for _, s := range seats {
-		b.of(s.user, s.nobody).Billed.add(s.Currency, s.Nanos)
+		b.of(s.user, s.nobody).Billed.add(s.Currency, float64(s.Nanos))
 	}
 	r, err := b.report()
 	if err != nil {
@@ -189,8 +191,14 @@ func (b *builder) of(user uint, who Nobody) *Costs {
 	return b.nobody[who]
 }
 
-// gatewayNanos converts a cost of the chat records.
-func gatewayNanos(cost float64) int64 { return int64(math.Round(cost * 1e5)) }
+// gatewayNanos converts a cost of the chat records, or a sum of them. An edge's can
+// be anything.
+func gatewayNanos(cost float64) float64 {
+	if math.IsNaN(cost) || math.IsInf(cost, 0) {
+		return 0
+	}
+	return math.Round(cost * 1e5)
+}
 
 func (b *builder) gateway() error {
 	var rows []models.AgentSpendDay
@@ -272,7 +280,7 @@ func (b *builder) vendors() error {
 			}
 			user = people[r.Vendor].UserID(r.Actor, day)
 		}
-		b.of(user, r.who()).addVendor(r.Vendor, r.Currency, r.Nanos)
+		b.of(user, r.who()).addVendor(r.Vendor, r.Currency, float64(r.Nanos))
 	}
 	return nil
 }
@@ -568,7 +576,7 @@ func UserRows(db *gorm.DB, user *models.User, from, to, today time.Time) ([]Row,
 	}
 	var out []Row
 	for _, s := range spent {
-		nanos := gatewayNanos(s.Cost)
+		nanos := int64(gatewayNanos(s.Cost)) // of one person and day
 		out = append(out, Row{Day: models.UTCDay(s.Day), Currency: s.Currency, Requests: &s.Requests, Nanos: &nanos})
 	}
 	mine, err := vendorusage.OfUser(db, user)
