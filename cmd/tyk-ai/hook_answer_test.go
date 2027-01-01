@@ -1,0 +1,217 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// queueDir is where the decisions wait. There have to be some.
+func (f *hookFixture) queueDir() string {
+	f.t.Helper()
+	queues, err := filepath.Glob(filepath.Join(f.dir, "user", "rules", "*", "queue.jsonl"))
+	require.NoError(f.t, err)
+	require.Len(f.t, queues, 1)
+	return filepath.Dir(queues[0])
+}
+
+// always answers each upload with status and body, and stores it or not.
+func always(stored bool, status int, body string) func(int, http.ResponseWriter) bool {
+	return func(_ int, w http.ResponseWriter) bool {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+		return stored
+	}
+}
+
+const webPage = "<!doctype html><html><body>AI Studio</body></html>"
+
+// TestHook_NotStudio: something else answers in the place of AI Studio, such as
+// an older release that serves its web page for any address, or the sign-in of a
+// proxy. Decisions, and the number of lost ones, are only gone from here once AI
+// Studio itself says what became of them.
+func TestHook_NotStudio(t *testing.T) {
+	for name, other := range map[string]struct {
+		status int
+		body   string
+	}{
+		"web page":        {http.StatusOK, webPage},
+		"empty":           {http.StatusOK, ""},
+		"no content":      {http.StatusNoContent, ""},
+		"another object":  {http.StatusOK, `{"status":"ok"}`},
+		"some numbers":    {http.StatusOK, `{"stored":1}`},
+		"no numbers":      {http.StatusOK, `{"stored":null,"not_kept":null,"refused":null}`},
+		"negative":        {http.StatusOK, `{"stored":-1,"not_kept":0,"refused":0}`},
+		"texts":           {http.StatusOK, `{"stored":"1","not_kept":"0","refused":"0"}`},
+		"list":            {http.StatusOK, `[{"stored":1,"not_kept":0,"refused":0}]`},
+		"null":            {http.StatusOK, `null`},
+		"broken off":      {http.StatusOK, `{"stored":1,"not_kept":0,`},
+		"more after that": {http.StatusOK, `{"stored":1,"not_kept":0,"refused":0}<html>`},
+
+		"400, web page":       {http.StatusBadRequest, webPage},
+		"400, empty":          {http.StatusBadRequest, ""},
+		"400, another object": {http.StatusBadRequest, `{"error":"bad_request"}`},
+		"413, web page":       {http.StatusRequestEntityTooLarge, webPage},
+		"413, empty":          {http.StatusRequestEntityTooLarge, ""},
+		"413, another object": {http.StatusRequestEntityTooLarge, `{"message":"too large"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHookFixture(t)
+			f.seed()
+			f.signIn()
+			for range 10 {
+				f.calls("make")
+			}
+			lost := filepath.Join(f.queueDir(), "dropped.json")
+			f.answer = always(false, other.status, other.body)
+			message, tries := "check the address of AI Studio", 1
+			if other.status == http.StatusRequestEntityTooLarge {
+				message, tries = "something in front of AI Studio does not take a request of this size", 4 // of 10, 5, 2 and 1
+			}
+			for i := range 3 {
+				err := f.sync()
+				require.ErrorContains(t, err, message)
+				assert.NotContains(t, err.Error(), "html", "nothing of the answer is shown")
+				assert.Equal(t, (i+1)*tries, f.uploads, "a sync does not go on")
+			}
+			f.answer = nil
+			require.NoError(t, f.sync())
+			assert.Len(t, f.stored, 10)
+
+			require.NoError(t, os.WriteFile(lost, []byte(`{"":{"id":"0123456789abcdef","count":7}}`), 0o600))
+			f.answer = always(false, other.status, other.body)
+			require.Error(t, f.sync())
+			f.answer = nil
+			for range 2 {
+				require.NoError(t, f.sync())
+			}
+			assert.Equal(t, map[string][]int{"ann": {7}}, f.dropped, "once")
+		})
+	}
+}
+
+// TestHook_SmallerUploads: what is in front of Studio takes only small requests.
+// All decisions arrive, in parts.
+func TestHook_SmallerUploads(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	for range 20 {
+		f.calls("make")
+	}
+	f.answer = func(n int, w http.ResponseWriter) bool {
+		if f.sent[n-1] > 3 {
+			return always(false, http.StatusRequestEntityTooLarge, webPage)(n, w)
+		}
+		return true
+	}
+	require.NoError(t, f.sync())
+	assert.Len(t, f.stored, 20)
+	uploads := f.uploads
+	require.NoError(t, f.sync())
+	assert.Equal(t, uploads, f.uploads, "nothing is left")
+}
+
+// TestHook_Refused: of a batch that Studio itself refuses, only the decision
+// that it does not take is given up.
+func TestHook_Refused(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		f := newHookFixture(t)
+		f.seed()
+		f.signIn()
+		for range 5 {
+			f.calls("make")
+		}
+		single := 0
+		f.answer = func(n int, w http.ResponseWriter) bool {
+			if f.sent[n-1] == 1 {
+				single++
+			}
+			if f.sent[n-1] > 1 || single == 1 {
+				return always(false, status, `{"error":"invalid_request","error_description":"No."}`)(n, w)
+			}
+			return true
+		}
+		require.NoError(t, f.sync())
+		assert.Len(t, f.stored, 4, status)
+		uploads := f.uploads
+		require.NoError(t, f.sync())
+		assert.Equal(t, uploads, f.uploads, "nothing is left")
+	}
+}
+
+// TestHook_StudioResult: every result that AI Studio gives counts, so that no
+// decision is sent for ever.
+func TestHook_StudioResult(t *testing.T) {
+	for name, body := range map[string]string{
+		"stored":            `{"stored":1,"not_kept":0,"refused":0}`,
+		"had it already":    `{"stored":0,"not_kept":0,"refused":0}`,
+		"too old":           `{"stored":0,"not_kept":1,"refused":0}`,
+		"refused":           `{"stored":0,"not_kept":0,"refused":1}`,
+		"of a later Studio": `{"stored":1,"not_kept":0,"refused":0,"more":{"a":1}}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newHookFixture(t)
+			f.seed()
+			f.signIn()
+			f.calls("make")
+			f.answer = always(true, http.StatusOK, body)
+			for range 2 {
+				require.NoError(t, f.sync())
+			}
+			assert.Equal(t, 1, f.uploads)
+		})
+	}
+}
+
+// TestHook_NotStudioForDays: the queue keeps its limit when nothing is stored
+// for long. What does not fit is counted, and Studio gets the rest and the count.
+func TestHook_NotStudioForDays(t *testing.T) {
+	const limit = 4 << 20 // of the queue, and of what is on its way
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	f.calls("make")
+	dir, made := f.queueDir(), 0
+	long := strings.Repeat("s", 4000) // a few large ones are as full, and faster
+	fill := func() {                  // replaces the queue
+		var lines strings.Builder
+		for lines.Len() < limit-4200 {
+			fmt.Fprintf(&lines, `{"id":"%016d","decided_at":"2026-01-02T03:04:05Z","session_id":"%s","tool_kind":"shell"}`+"\n", made, long)
+			made++
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "queue.jsonl"), []byte(lines.String()), 0o600))
+	}
+	size := func(file string) int64 {
+		info, err := os.Stat(filepath.Join(dir, file))
+		require.NoError(t, err)
+		return info.Size()
+	}
+	f.answer = always(false, http.StatusOK, webPage)
+	fill()
+	require.Error(t, f.sync())
+	fill() // while those are on their way
+	sending := size("sending.jsonl")
+	for range 5 {
+		for range 10 {
+			f.calls("make")
+			made++
+		}
+		require.Error(t, f.sync())
+		assert.LessOrEqual(t, size("queue.jsonl"), int64(limit))
+		assert.Equal(t, sending, size("sending.jsonl"))
+	}
+	assert.Equal(t, 6, f.uploads, "one try for each sync")
+
+	f.answer = nil
+	require.NoError(t, f.sync())
+	require.Len(t, f.dropped["ann"], 1)
+	assert.Positive(t, f.dropped["ann"][0])
+	assert.Equal(t, made, len(f.stored)+f.dropped["ann"][0], "stored, or counted as lost")
+}

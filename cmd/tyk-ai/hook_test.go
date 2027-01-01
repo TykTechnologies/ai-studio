@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 )
 
 // hookFixture is a machine with a seed file, and a Studio.
@@ -39,7 +40,8 @@ type hookFixture struct {
 	public map[string]ed25519.PublicKey
 
 	rules []toolrule.Rule // what Studio serves
-	// answer replaces Studio's answer to an upload, by its number.
+	// answer replaces Studio's answer to an upload, by its number. What was
+	// stored gets Studio's own result, unless it writes a status or a body.
 	answer  func(n int, w http.ResponseWriter) (stored bool)
 	uploads int
 	// stored are the decisions that Studio has, by id, and how often it got each.
@@ -99,7 +101,11 @@ func newHookFixture(t *testing.T) *hookFixture {
 			f.uploads++
 			f.sent = append(f.sent, len(in.Decisions))
 			answer := httptest.NewRecorder()
-			if f.answer == nil || f.answer(f.uploads, answer) {
+			stored := f.answer == nil || f.answer(f.uploads, answer)
+			if stored && answer.Code == http.StatusOK && answer.Body.Len() == 0 {
+				assert.NoError(t, json.NewEncoder(answer).Encode(toolrules.Result{Stored: len(in.Decisions)}))
+			}
+			if stored {
 				for _, d := range in.Decisions {
 					f.stored[d.ID] = d
 					f.got[d.ID]++
@@ -114,6 +120,9 @@ func newHookFixture(t *testing.T) *hookFixture {
 				w.Header()[k] = v
 			}
 			w.WriteHeader(answer.Code)
+			if answer.Code != http.StatusNoContent {
+				_, _ = w.Write(answer.Body.Bytes())
+			}
 		default:
 			id := "id of " + f.user
 			if f.older {
@@ -717,6 +726,7 @@ func TestHook_Dropped(t *testing.T) {
 		f.answer = func(_ int, w http.ResponseWriter) bool {
 			if refused {
 				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"invalid_request"}`))
 			}
 			return !refused
 		}

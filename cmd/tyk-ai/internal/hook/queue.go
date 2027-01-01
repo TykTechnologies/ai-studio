@@ -382,11 +382,15 @@ const MaxBatch = 500
 // ErrRefused: Studio will never take this batch.
 var ErrRefused = errors.New("AI Studio refuses the decisions")
 
+// ErrTooLarge: the batch does not get to Studio, but a smaller one may.
+var ErrTooLarge = errors.New("the decisions did not get to AI Studio")
+
 // Send gives all decisions to send, in batches. A batch stays here until send
 // returns nil, and is then sent again with the same ids, which Studio stores
 // once. Of a batch that Studio refuses, only the decisions that it refuses on
-// their own are given up. Only one process sends at a time: for another one,
-// Send does nothing.
+// their own are given up. One that is too large is sent in parts, and stays if
+// that does not help. Only one process sends at a time: for another one, Send
+// does nothing.
 func (q Queue) Send(ctx context.Context, send func(context.Context, []Decision) error) error {
 	unlock, err := q.onlySender(ctx)
 	if unlock == nil {
@@ -449,11 +453,15 @@ func (q Queue) try(ctx context.Context, batch []queued, send func(context.Contex
 		out[i] = d.Decision
 	}
 	err := send(ctx, out)
-	if !errors.Is(err, ErrRefused) {
+	refused := errors.Is(err, ErrRefused)
+	if !refused && !errors.Is(err, ErrTooLarge) {
 		return err
 	}
 	if len(batch) == 1 {
-		return nil
+		if refused {
+			return nil
+		}
+		return err
 	}
 	half := len(batch) / 2
 	if err := q.try(ctx, batch[:half], send); err != nil {
