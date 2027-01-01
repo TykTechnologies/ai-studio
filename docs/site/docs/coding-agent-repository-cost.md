@@ -8,11 +8,76 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 
 ## What you need
 
-- Clients that send the repository with their calls (below). No coding agent does this by itself. Calls without a repository are not in these figures.
-- AI Studio and Microgateways of version 2.4.0 or later. **Upgrade them before clients send the headers:** older ones don't know them and can pass them on to the model provider.
+- Clients that say which repository they work on (below). Coding agents don't do this by themselves, but `tyk-ai` can do it for them. Calls without a repository are not in these figures.
+- AI Studio and Microgateways of version 2.4.0 or later. **Upgrade them before clients send the headers below:** older ones don't know them and can pass them on to the model provider.
 - The `analytics` read permission, to see the figures.
 
 ## Send the repository
+
+| Way | Edition | The repository is |
+|---|---|---|
+| [`tyk-ai` reports it](#report-it-with-tyk-ai-enterprise) at the start of each session | Enterprise | That of the folder the session starts in |
+| [`tyk-ai vcs` prints the headers](#print-the-headers-with-tyk-ai), and the agent sends them | Both | That of the folder you run it in |
+| [You set the headers](#set-the-headers-yourself) | Both | What you set |
+
+If a call has a header with a repository address that AI Studio can use, the headers count, and not the report.
+
+`tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`. Without an `origin`, it takes the branch's remote (git only), or else the only remote that there is. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed, outside the project.
+
+**`tyk-ai` takes the address as it is in the repository's own settings.** It doesn't resolve short names from your git or SSH settings (`insteadOf`, a `Host` alias), so `work:acme/shop.git` counts as another repository than `github.com/acme/shop`.
+
+**These count as calls without a repository:** a folder that isn't a working copy, a repository without an address on a server, and on Windows a folder on a network path.
+
+### Report it with tyk-ai (Enterprise)
+
+If a policy installs the [hook for tool rules](./coding-agent-tool-rules-machines.md), there is nothing to set up. At the start of each session, the hook also reports the repository and revision to AI Studio, in the background. The session doesn't wait for it.
+
+Without tool rules, add a command to the `hooks` section of the [policy](./coding-agent-policies.md). This works for Claude Code and Codex. Grok Build reports only with the hook for tool rules.
+
+```json
+"hooks": {
+  "commands": [
+    {"event": "session_start", "command": "tyk-ai vcs --report --agent codex --studio https://studio.example.com"}
+  ]
+}
+```
+
+`--agent` is `claude-code` or `codex`. The command names one agent, so use a policy of its own for each. If `tyk-ai` isn't on the `PATH`, write its [full path](./tyk-ai-install.md#install).
+
+**For Claude Code, install [new files](./coding-agent-policies.md#files-for-managed-machines) on each machine.** The settings that it gets from AI Studio after sign-in don't contain hooks. Codex gets the command with those settings.
+
+**The developer must be signed in with `tyk-ai login` for that agent,** with the same App or project as the agent itself. Otherwise the report doesn't match the calls of the session.
+
+**Limits:**
+
+- **The revision is that of the start.** It doesn't change when the agent commits. It is read again when the session is resumed.
+- **A session that moves to another repository** still counts for the first one until it is resumed. Only headers can say it for each call.
+- **Calls that AI Studio stores before the report arrives have no repository.** These can be the first calls of a session, or all of a very short one.
+- **The report is not in [traces](#in-traces).**
+- **A report that doesn't arrive is lost.** `tyk-ai` tries for up to 3 minutes. The session then has no repository, and the developer sees no error.
+- **A report counts for 24 hours,** and for longer while the session has calls. Without a call, a report lasts between 12 and 24 hours, depending on when the session's last calls were. After that, the session's calls have no repository until it is resumed. Only the newest 1,000 reports of a user count in each App.
+
+### Print the headers with tyk-ai
+
+`tyk-ai vcs` needs no sign-in, so it also works in the Community Edition. [Install `tyk-ai`](./tyk-ai-install.md), go to the repository, and run it in the shell before you start the agent:
+
+```bash
+eval "$(tyk-ai vcs)"
+claude
+```
+
+In PowerShell:
+
+```powershell
+tyk-ai vcs | Out-String | Invoke-Expression
+claude
+```
+
+It sets the variables for Claude Code and for Codex. Other headers in `ANTHROPIC_CUSTOM_HEADERS` stay. **The output contains them too:** if one of them is a key, don't show the output in a CI log or paste it anywhere. Codex also needs the section in `config.toml` [shown below](#codex).
+
+Run it again for each repository. In a folder without a repository, it removes the variables of the one before. Use `--shell posix` or `--shell powershell` if it prints the lines for the wrong shell.
+
+### Set the headers yourself
 
 A client says what it works on with three request headers:
 
@@ -24,9 +89,9 @@ A client says what it works on with three request headers:
 
 The gateway reads the headers of any client, not only of coding agents. It never passes them on to the model provider, also not with `AGENT_TRACING_FORWARD_TYK_HEADERS`.
 
-> **Check the address for a token first.** `git remote get-url origin`, as in the examples below, can return an address like `https://<token>@github.com/acme/shop.git`, above all in CI. AI Studio removes the token before it stores the address, but it is still in the header: a proxy in front of AI Studio can log it, and an agent that isn't pointed at AI Studio sends it to the model provider. If yours has one, write the address by hand instead.
+> **Check the address for a token first.** `tyk-ai` removes a user name and password for you, but not a [token inside the path](#how-addresses-are-stored). `git remote get-url` removes neither. `git remote get-url origin`, as in the examples below, can return an address like `https://<token>@github.com/acme/shop.git`, above all in CI. AI Studio removes the token before it stores the address, but it is still in the header: a proxy in front of AI Studio can log it, and an agent that isn't pointed at AI Studio sends it to the model provider. If yours has one, write the address by hand instead.
 
-### Claude Code
+#### Claude Code
 
 Set `ANTHROPIC_CUSTOM_HEADERS` in the shell before you start Claude Code, with one header on each line. This replaces what the variable already has, so add your other headers to it. In a git repository:
 
@@ -37,9 +102,9 @@ X-Tyk-Vcs-Revision: $(git rev-parse HEAD)"
 claude
 ```
 
-**A settings file wins over the shell.** If the `env` block of a Claude Code settings file sets `ANTHROPIC_CUSTOM_HEADERS`, the value from the shell isn't used, and the repository is not sent. A [policy pack](./coding-agent-policies.md) sets this variable when it sends the project or the agent type. Claude Code can't send the repository then.
+**A settings file wins over the shell.** If the `env` block of a Claude Code settings file sets `ANTHROPIC_CUSTOM_HEADERS`, the value from the shell isn't used, and the headers are not sent. This also goes for the variables that `tyk-ai vcs` sets. A [policy pack](./coding-agent-policies.md) sets this variable when it sends the project or the agent type. Use the [report](#report-it-with-tyk-ai-enterprise) then.
 
-### Codex
+#### Codex
 
 Name three variables in the section of your model provider in `config.toml`. This example is for a provider called `tyk`:
 
@@ -59,9 +124,13 @@ export TYK_VCS_REVISION="$(git rev-parse HEAD)"
 codex
 ```
 
-We checked both ways on Linux, with Claude Code 2.1.358 and Codex 0.180.0.
+We checked these settings on Linux, with Claude Code 2.1.358 and Codex 0.180.0.
 
 **The values are those from when you set them.** They don't change when the agent commits, or when you start it in another folder. Set them again for each repository.
+
+### What is stored
+
+AI Studio stores the address of the repository, its type and the revision: with each call, and for each session the first and the last revision. **For this, it stores no file paths, diffs, commit messages or anything about pull requests,** and `tyk-ai` doesn't send them. This is about the cost by repository only: [agent tracing](./agent-tracing.md) can capture the content of requests, if you switch that on.
 
 ### How addresses are stored
 
@@ -164,7 +233,7 @@ The example leaves out some token fields.
 
 AI Studio doesn't know which commits belong to a pull request. Get them from your version control system, look up each revision, and add up the usage. A call names one revision, so none counts twice.
 
-This only finds calls whose client named one of these commits. A client usually names the commit it started from, and the commits that the agent makes come later. Include the commit that the branch started from, but keep in mind that others may have worked from it too. Don't add up the sessions in `coding_session_ids` instead: one of them can include another.
+This only finds calls whose client named one of these commits. For Jujutsu, `tyk-ai` normally names the change ID instead of a commit. A client usually names the commit it started from, and the commits that the agent makes come later. Include the commit that the branch started from, but keep in mind that others may have worked from it too. Don't add up the sessions in `coding_session_ids` instead: one of them can include another.
 
 ## After calls are deleted
 
@@ -181,7 +250,7 @@ Some details of these daily sums:
 
 ## In traces
 
-The gateway's request span has the repository and the revision as [`vcs.repository.url.full` and `vcs.ref.head.revision`](./observability.md#coding-agents-on-spans). They are never metric labels. A token inside the path would be in the span too ([Limits](#how-addresses-are-stored)).
+The gateway's request span has the repository and the revision as [`vcs.repository.url.full` and `vcs.ref.head.revision`](./observability.md#coding-agents-on-spans). They come only from the headers of the call: a repository that `tyk-ai` [reported](#report-it-with-tyk-ai-enterprise) is not in traces. They are never metric labels. A token inside the path would be in the span too ([Limits](#how-addresses-are-stored)).
 
 ## See also
 

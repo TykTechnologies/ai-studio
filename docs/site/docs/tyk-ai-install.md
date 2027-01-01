@@ -1,8 +1,8 @@
 # Install tyk-ai
 
-`tyk-ai` signs a coding agent in to AI Studio and gives it valid tokens. You need it on every machine where an agent uses [the `tyk-ai` helper](./coding-agent-sign-in.md#the-tyk-ai-helper) or where [tool rules](./coding-agent-tool-rules-machines.md) apply.
+`tyk-ai` signs a coding agent in to AI Studio and gives it valid tokens. You need it on every machine where an agent uses [the `tyk-ai` helper](./coding-agent-sign-in.md#the-tyk-ai-helper) or where [tool rules](./coding-agent-tool-rules-machines.md) apply. It can also tell AI Studio [which repository an agent works on](./coding-agent-repository-cost.md#send-the-repository).
 
-It is a single file for Linux, macOS and Windows. The Community and Enterprise Editions use the same one, but signing in needs the Enterprise Edition.
+It is a single file for Linux, macOS and Windows. The Community and Enterprise Editions use the same one, but signing in needs the Enterprise Edition. In the Community Edition, only [`tyk-ai vcs`](./coding-agent-repository-cost.md#print-the-headers-with-tyk-ai) is of use.
 
 > **`tyk-ai` comes with AI Studio 2.4.0.** Earlier releases do not contain the files below.
 

@@ -205,6 +205,7 @@ This is also true with a [policy](./coding-agent-policies.md#opencode) on the ma
 | `tyk-ai login --agent <tool> --studio <url>` | Signs in with a code. Add `--browser` to use a browser on this machine |
 | `tyk-ai setup claude-code` or `tyk-ai setup codex`, with `--studio <url>` | Signs in if needed, and [writes the settings](./coding-agent-setup.md#what-the-setup-command-does) for a project |
 | `tyk-ai token --agent <tool> --studio <url>` | Prints a valid token, and renews it when needed |
+| `tyk-ai vcs` | Prints variables that tell AI Studio [which repository the agent works on](./coding-agent-repository-cost.md#print-the-headers-with-tyk-ai). Needs no sign-in |
 | `tyk-ai logout --agent <tool> --studio <url>` | Ends the sign-in in AI Studio and deletes it here, with the [tool rules](./coding-agent-tool-rules-machines.md#which-rules-apply) it fetched |
 
 `<tool>` is `claude-code`, `codex`, `opencode`, `grok-build`, `copilot`, `gemini-cli` or `generic`. **Each tool needs its own `tyk-ai login`, on each machine and for each AI Studio.**
