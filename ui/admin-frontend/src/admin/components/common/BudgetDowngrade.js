@@ -42,7 +42,7 @@ const BudgetDowngrade = ({ draft, onChange, disabled, testId, of = "budget", som
       value={draft.model}
       onChange={(e) => onChange({ ...draft, model: e.target.value })}
       disabled={disabled}
-      helperText="The model of the same LLM provider that requests go on with. It must be allowed there and have prices for output and input tokens; otherwise requests are refused. A request keeps its own model if that is cheaper: its output price is lower, or the same with a lower input price. A model without both prices is always switched. Requests that do not generate text are refused. Choose a model of the same generation: with an older one, coding sessions may stop as if the budget were blocked. Plugins that run before or at sign-in see the requested model, not this one."
+      helperText="The model of the same LLM provider that requests go on with. It must be allowed there and have prices above 0 for output and input tokens; otherwise requests are refused. For a free model, set a very small price, for example 0.01 per million tokens. A request keeps its own model if that is cheaper: its output price is lower, or the same with a lower input price. A model without both prices is always switched. Requests that do not generate text are refused. Choose a model of the same generation: with an older one, coding sessions may stop as if the budget were blocked. Plugins that run before or at sign-in see the requested model, not this one."
       inputProps={{ "data-testid": `${testId}-model` }}
     />
     <TextField
