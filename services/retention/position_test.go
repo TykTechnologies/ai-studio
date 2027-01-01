@@ -387,6 +387,10 @@ func TestPurge_FinishedForCutoff_Postgres(t *testing.T) {
 func TestPurge_FinishedAfterSlowSearch_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, c := purger(t, db, nil)
+		if !isPostgres(db) { // at noon, so the day doesn't end during the pass; Postgres goes by its own clock
+			c.ahead = time.Until(ago(0).Add(12 * time.Hour))
+			s.watch.last = s.clock()
+		}
 		n := searches(t, db)
 		keep(db, chats, nil)
 		keep(db, logs, ptr(40))
