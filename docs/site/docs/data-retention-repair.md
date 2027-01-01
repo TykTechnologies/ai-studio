@@ -459,7 +459,7 @@ AI Studio waits for a minute before it deletes the records. Without a period, it
 
 Wait for the next pass, which comes within ten minutes. After B, a large day can take several. Then:
 
-1. The newest run for `llm_chat_records` doesn't name the day any more.
+1. The newest run for `llm_chat_records` doesn't name the day any more. If `left_now` was 0 and nothing else was due, there is no new run, and the old error stays. Then point 2 is what counts.
 2. In the [numbers](#numbers), `left_now` is 0 and `records` equals `purged`. After B, there is no row for the day if later days were added up already. That is right.
 3. The [total](#total) and the [repositories](#repositories) are the same as before after A and C. After B, `requests` of the total is what `left_now` was. Only a record that arrives late from now on can still add to them.
 4. The day looks the same in [Analytics](./analytics.md) as before, except after B.

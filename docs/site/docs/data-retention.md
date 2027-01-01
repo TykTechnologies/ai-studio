@@ -55,7 +55,73 @@ Some details:
 
 ## Set a period
 
-> **TO DO before 2.4.0 (TAS-108):** the settings page isn't final yet. To be written here: where to set, change and remove a period, and the preview. Also that a period for compliance events has to be confirmed separately, and why: nothing is added up before they are deleted, so nothing of them stays. Without the confirmation, the period isn't saved. The request to save a period over the API belongs here too.
+Full administrators set the periods on **Settings > Data retention**. The page has a section for each kind of record: **Chat records**, **Proxy logs** and **Compliance events**.
+
+1. Select **Delete after a number of days** and enter the **Days to keep**. Below the field is the shortest period and what needs it. **With this period** lists what shows less from then on.
+2. Select **Save**. If the new period needs a confirmation, nothing is saved yet. AI Studio first shows how many records the period deletes now, from before which day, and what holds the deletion up, if that is known already.
+3. Select **Save and delete** to confirm, or **Cancel**.
+
+The first check follows within about ten minutes, and can already delete records.
+
+### When a confirmation is needed
+
+| Change | Chat records, proxy logs | Compliance events |
+|---|---|---|
+| First period, or one after **Keep everything** | Yes | Yes |
+| Shorter period | Yes | Yes |
+| Longer period | No | Yes |
+| **Keep everything** | No | No |
+
+**For compliance events you also have to tick a box:** that they may be deleted after this period, and that they are then missing as evidence. Chat records leave daily totals behind, but nothing is added up before compliance events are deleted. Nothing of them stays.
+
+### If someone else changed the period
+
+If another administrator saved the same period after you opened the page, yours isn't saved. The page says so and shows the stored period. Check it, then enter yours again if it's still needed.
+
+If the page says that there was no answer and the period may have been saved, look at the period it shows before you try again. A period that was saved is already in effect.
+
+### Set a period with the API
+
+Read the setting first, as the request needs its `updated_at`:
+
+```bash
+curl https://studio.example.com/api/v1/retention-settings \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+See what the new period would delete:
+
+```bash
+curl "https://studio.example.com/api/v1/retention-settings/preview?dataset=proxy_logs&days=90" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Then save it. **This request asks nothing more: with `confirm`, the deletion starts at the next check.**
+
+```bash
+curl -X PUT https://studio.example.com/api/v1/retention-settings/proxy_logs \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"retention_days": 90, "updated_at": null, "confirm": true}'
+```
+
+This example is for a period that was never saved. Otherwise, put in the `updated_at` you read.
+
+The path ends in `llm_chat_records`, `proxy_logs` or `compliance_events`.
+
+| Field | Value |
+|---|---|
+| `retention_days` | Required. A whole number of days, or `null` to keep everything |
+| `updated_at` | Required. Exactly the `updated_at` of this setting as you read it, or `null` if it was never saved |
+| `confirm` | `true` to agree to the deletion. Needed in the [same cases as on the page](#when-a-confirmation-is-needed) |
+
+| Answer | Meaning |
+|---|---|
+| `200` | Saved. The answer has the new setting |
+| `400` | Not saved: a field is missing or wrong, the period is too short or too long, or `confirm` is missing. The message says which |
+| `403` | Not saved: only full administrators can do this |
+| `409` | Not saved: the setting was changed since you read it. Read it again |
+| `500` | If the message says `The setting was saved and is in effect`, it was saved. Otherwise read the setting before you try again |
 
 ### The shortest period
 
@@ -73,7 +139,7 @@ The 36 days for LLM performance are `PERFORMANCE_ROLLUP_RETENTION_DAYS` plus one
 Retention: llm_chat_records are kept for 61 days instead of the 40 that are set (needed by: performance rollups)
 ```
 
-The longest period is 36,500 days.
+On the page, the section then says for how many days the records are kept. The longest period is 36,500 days.
 
 ### What a period means
 
@@ -85,8 +151,10 @@ The longest period is 36,500 days.
 ### Change or remove a period
 
 - **A longer period** keeps from then on what is still there. It doesn't bring anything back.
-- **A shorter period** deletes more at the next pass, within ten minutes.
-- **Without a period** nothing more expires, but days that already have a daily total stay that way. Chat records that arrive late for such a day are still added to it and deleted.
+- **A shorter period** deletes more at the next check, within about ten minutes.
+- **Keep everything** removes the period. Nothing more expires, but days that already have a daily total stay that way. Chat records that arrive late for such a day are still added to it and deleted.
+
+Each section shows when its period was last changed, and by whom. In Enterprise Edition, the [audit trail](./audit-trail.md) also has each change with the period before and after it, and attempts that were refused.
 
 ## How the deletion works
 
@@ -96,55 +164,58 @@ One replica, the leader, looks for expired records every ten minutes. It deletes
 
 ### See what it does
 
-Full administrators can ask the API:
+**Settings > Data retention** shows what the deletion does now under **Status**, the last deletion in the section of each kind of record, and the last 20 runs under **Last runs**. All times are in UTC. Select **Refresh** to update the page, as it doesn't do so by itself.
 
-```bash
-curl https://studio.example.com/api/v1/retention-settings \
-  -H "Authorization: Bearer $TOKEN"
-```
+In the API, `GET /api/v1/retention-settings` has the same in `purge`, where `state` is one of these:
 
-`purge` in the answer says what the deletion is doing. `state` is one of these:
+| **Status** on the page | `state` | Meaning | What to do |
+|---|---|---|---|
+| No data set has a period, so nothing is deleted. | `off` | Everything is kept | |
+| No data set has a period, so nothing expires. Adding late chat records to their daily totals is held up: … | `off`, with a `reason` | Chat records that [arrived late](#what-a-period-means) can't be added to their daily totals now | Read the reason |
+| The next check is within about 10 minutes. | `pending` | A period was just set, and no pass has run yet | Wait ten minutes |
+| Running: preparing daily totals of chat records. … | `running`, `step` is `summarising` | It adds up chat records, and deletes them after that | |
+| Running: deleting proxy logs. | `running`, `step` is `deleting` | It deletes records. `dataset` says which | |
+| Running. | `running`, `step` is empty | It is between two kinds of record, or has just started | |
+| The last check is finished. … | `idle` | The last pass is over. **One kind of record can still have failed** | See [When a run fails](#when-a-run-fails) |
+| Nothing is deleted for now: … | `waiting` | The reason follows, and when it goes on by itself (`waiting_until`), if that is known | [The clock](#the-clock) or [older replicas](#replicas-and-upgrades) |
+| The last check failed: … | `failed` | The whole pass failed, for example because the database didn't answer. The next one tries again | Read the reason |
+| No replica has reported a check for more than 30 minutes, … | `overdue` | Nothing may be deleted | Check that a replica [leads](./deployment-active-active.md#monitoring), and look for "Retention" in its log |
 
-| `state` | Meaning | What to do |
-|---|---|---|
-| `off` | No period is set, everything is kept | |
-| `pending` | A period was just set, and no pass has run yet | Wait ten minutes |
-| `running` | It is working. `step` is `summarising` while it adds up chat records, and `deleting` after that | |
-| `idle` | The last pass is over. **One kind of record can still have failed,** so look at the last runs too | Check `/retention-runs` |
-| `waiting` | Nothing is deleted for now. `reason` says why, and `waiting_until` when it goes on by itself | [The clock](#the-clock) or [older replicas](#replicas-and-upgrades) |
-| `failed` | The whole pass failed, for example because the database didn't answer. The next one tries again | Read `reason` |
-| `overdue` | No pass has reported for 30 minutes | Check that a replica [leads](./deployment-active-active.md#monitoring), and read its log |
-
-`daily_totals` has how many days of chat records are added up (`days_done`), and how many are left at most (`days_left`).
+Below that, the page shows how many days of chat records have a daily total, and how many are left at most. In the API, these are `days_done` and `days_left` in `daily_totals`.
 
 | Request | Who | Answer |
 |---|---|---|
-| `GET /api/v1/retention-settings` | Full administrators | Periods, shortest periods, what the deletion does now |
+| `GET /api/v1/retention-settings` | Full administrators | Periods, shortest periods, what the deletion does now, and the last runs of each kind of record (`last_runs`) |
+| `PUT /api/v1/retention-settings/{dataset}` | Full administrators | [Saves a period](#set-a-period-with-the-api), and answers with the new setting |
 | `GET /api/v1/retention-settings/preview?dataset=proxy_logs&days=90` | Full administrators | How many records a period would delete now, and from when. Changes nothing |
-| `GET /api/v1/retention-runs` | Full administrators | The last runs with what they deleted, and their errors |
+| `GET /api/v1/retention-runs` | Full administrators | The last runs with what they deleted, and their errors: 20, or up to 100 with `limit`. `dataset` shows only one kind |
 | `GET /api/v1/retention-removed` | Any administrator | From before which day records were deleted |
 
 The preview counts up to 1,000,000 records and stops after 2 seconds. `records` is `null` if that wasn't enough.
 
-A run ends in one of these ways:
+A run has one of these results:
 
-| `outcome` | Meaning |
-|---|---|
-| `running` | It is still working |
-| `done` | It got through everything that had expired. Records [without a usable time](#messages-in-the-log) stay |
-| `stopped` | The time was up, AI Studio was shut down, another replica took over, or an older replica appeared. A later pass goes on |
-| `interrupted` | AI Studio crashed or lost the database during the run. The number of deleted records is right |
-| `failed` | See [When a run fails](#when-a-run-fails) |
+| **Result** on the page | `outcome` | Meaning |
+|---|---|---|
+| Running | `running` | It is still working |
+| Done | `done` | It got through everything that had expired. Records [without a usable time](#messages-in-the-log) stay |
+| Not finished, a later check goes on | `stopped` | The time was up, AI Studio was shut down, another replica took over, or an older replica appeared. A later pass goes on |
+| Interrupted, as AI Studio stopped | `interrupted` | AI Studio crashed or lost the database during the run. The number of deleted records is right |
+| Failed | `failed` | See [When a run fails](#when-a-run-fails) |
 
-A pass that finds nothing to do leaves no run.
+A pass that finds nothing to do leaves no run. Runs listed as **Adding late records to daily totals** (`late`) are about chat records that arrived after their day had its total.
 
 In Enterprise Edition, each run that deleted something or failed is also in the [audit trail](./audit-trail.md), by the user "Retention". A failure that repeats is recorded once.
 
-**To be warned,** set an alert on `aistudio_retention_failures_total`. See [Retention metrics](./observability.md#retention-metrics). It doesn't count a wait for an older replica, or passes that don't run at all. So check from time to time that `state` isn't `waiting` or `overdue`.
+**To be warned,** set an alert on `aistudio_retention_failures_total`. See [Retention metrics](./observability.md#retention-metrics). It doesn't count a wait for an older replica, or passes that don't run at all. So look at **Status** from time to time, or check in the API that `state` isn't `waiting` or `overdue`.
 
 ## When a run fails
 
+On **Settings > Data retention**, **Status** then says "The last run failed for:" with the kinds of record, and their sections show the error. In the API it is in `last_runs`.
+
 The next pass tries again within ten minutes, so first check whether the failure is still there. The other kinds of record go on as usual.
+
+**The error stays on the page until a later run has something to do,** also when the cause is gone. Look at **Started** under **Last runs** to see how old it is.
 
 ### A day needs a repair
 
@@ -234,7 +305,9 @@ Measured with 25 million chat records of 31 days on PostgreSQL 16 (4 CPUs, 8 GB)
 
 While it deleted, a cost report over 7 days took about 20% longer.
 
-> **TO DO before 2.4.0 (TAS-108):** the final load test, with the effect on gateway latency, and the figures for SQLite.
+**The gateway itself** hardly gets slower. In a test with PostgreSQL, 99% of requests spent at most 1.99 ms in the gateway itself while old records were deleted, and 1.90 ms without that (+5%). These are the results of five pairs of measurements, each with 1 million proxy logs and 3 million chat records to delete. No request failed, and no record was lost.
+
+> **TO DO before 2.4.0 (TAS-108):** how much longer it takes until a new record is stored while old ones are deleted, and the figures for SQLite.
 
 **Avoid long queries on PostgreSQL during a big clean-up.** While one is open, PostgreSQL can't clean up deleted rows. The first search after a restart or on a new day can then take minutes on a large table, and go past the five minutes of a run.
 
