@@ -648,7 +648,7 @@ func (c *ruleScan) asked(calls []models.LedgerCall) (map[callRow][]*askedTool, e
 	return out, nil
 }
 
-// records are the chat records of calls, newest first.
+// records are the chat records of calls, oldest first, as pairs needs them.
 func (c *ruleScan) records(calls []models.LedgerCall) (out []*models.LLMChatRecord, err error) {
 	for some := range slices.Chunk(requestIDs(calls), 500) {
 		var rows []*models.LLMChatRecord
@@ -660,7 +660,7 @@ func (c *ruleScan) records(calls []models.LedgerCall) (out []*models.LLMChatReco
 		out = append(out, rows...)
 	}
 	slices.SortFunc(out, func(a, b *models.LLMChatRecord) int {
-		return cmp.Or(b.TimeStamp.Compare(a.TimeStamp), cmp.Compare(b.ID, a.ID))
+		return cmp.Or(a.TimeStamp.Compare(b.TimeStamp), cmp.Compare(a.ID, b.ID))
 	})
 	return out, nil
 }

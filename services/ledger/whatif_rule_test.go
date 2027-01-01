@@ -420,35 +420,40 @@ func TestWhatIfRule_RepeatedID_Postgres(t *testing.T) {
 	})
 }
 
-// The calls of one request keep their own records when they are on different pages, also
-// without the tokens of the records.
-func TestWhatIfRule_PagesOfARequest(t *testing.T) {
+// The calls of one request have their own records, in the order they were made, also when
+// the tokens don't tell them apart or are not those of the records, and on other pages.
+func TestWhatIfRule_CallsOfARequest(t *testing.T) {
 	old := rulePage
 	t.Cleanup(func() { rulePage = old })
-	h := newHub(t, pgtest.OpenSQLite(t))
-	g := h.session("a")
-	g.at = today().Add(time.Hour)
-	for i := range 5 {
-		g.at = g.at.Add(5 * time.Minute)
-		g.call(user("go"), asksFor(fmt.Sprint("mcp__jira__", i)))
-	}
-	rows := named(g)
-	for i := range rows.calls {
-		rows.calls[i].RequestID, rows.records[i].RequestID = "one", "one"
-		rows.records[i].ResponseTokens += 1000
-	}
-	h.put(rows)
-	h.work()
-	rollup, _ := h.stored("a")
-	for name, scope := range map[string]models.WhatIfScope{"period": theDay(), "session": {SessionRollupIDs: []uint{rollup.ID}}} {
-		rulePage = 5000
-		want := matched(whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches)
-		require.Len(t, want[rollup.ID], 5)
-		for _, rulePage = range []int{1, 2, 3} {
-			m := whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
-			require.NotNil(t, m)
-			assert.Equal(t, []int64{5, 5, 5}, []int64{m.Calls, m.CheckedCalls, m.Matched}, "%s, pages of %d", name, rulePage)
-			assert.ElementsMatch(t, want[rollup.ID], matched(m)[rollup.ID], "%s, pages of %d", name, rulePage)
+	for tokens, more := range map[string]int{"equal tokens": 0, "other tokens": 1000} {
+		h := newHub(t, pgtest.OpenSQLite(t))
+		g := h.session("a")
+		g.at = today().Add(time.Hour)
+		for i := range 5 {
+			g.at = g.at.Add(5 * time.Minute)
+			g.call(user("go"), asksFor(fmt.Sprint("mcp__jira__", i)))
+		}
+		rows := named(g)
+		for i := range rows.calls {
+			c, r := &rows.calls[i], &rows.records[i]
+			c.RequestID, r.RequestID = "one", "one"
+			c.UncachedTokens, c.CacheReadTokens, c.CacheWriteTokens, c.OutputTokens = 10, 0, 0, 5
+			r.PromptTokens, r.CacheReadPromptTokens, r.CacheWritePromptTokens, r.ResponseTokens = 10, 0, 0, 5+more
+		}
+		h.put(rows)
+		h.work()
+		rollup, _ := h.stored("a")
+		var want []string
+		for i := range rows.records {
+			want = append(want, fmt.Sprint(rows.records[i].ID, " mcp__jira__", i))
+		}
+		for name, scope := range map[string]models.WhatIfScope{"period": theDay(), "session": {SessionRollupIDs: []uint{rollup.ID}}} {
+			for _, rulePage = range []int{1, 2, 3, 5000} {
+				m := whatIf(t, h.db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+				require.NotNil(t, m)
+				assert.Equal(t, []int64{5, 5, 5}, []int64{m.Calls, m.CheckedCalls, m.Matched}, "%s, %s, pages of %d", tokens, name, rulePage)
+				assert.ElementsMatch(t, want, matched(m)[rollup.ID], "%s, %s, pages of %d", tokens, name, rulePage)
+			}
 		}
 	}
 }
