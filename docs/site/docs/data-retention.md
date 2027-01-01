@@ -113,7 +113,7 @@ The path ends in `llm_chat_records`, `proxy_logs` or `compliance_events`.
 |---|---|
 | `retention_days` | Required. A whole number of days, or `null` to keep everything |
 | `updated_at` | Required. Exactly the `updated_at` of this setting as you read it, or `null` if it was never saved |
-| `confirm` | `true` to agree to the deletion. Needed in the [same cases as on the page](#when-a-confirmation-is-needed) |
+| `confirm` | `true` to agree to the deletion. Needed in the [same cases as on the page](#when-a-confirmation-is-needed). `confirm_below_days` of the setting says it: a shorter period than that needs `confirm`, and with `null` every period does |
 
 | Answer | Meaning |
 |---|---|
