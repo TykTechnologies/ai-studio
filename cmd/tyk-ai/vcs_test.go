@@ -148,7 +148,7 @@ func TestVCS_Report(t *testing.T) {
 			assert.JSONEq(t, `{"session_id":"-s 1","type":"git","repository":"https://git.example.com/org/repo","revision":"`+testHash+`"}`, f.reports[2])
 			assert.Equal(t, []time.Duration{5 * time.Second, 40 * time.Second}, f.waited[len(f.waited)-2:], "as long as Studio says")
 
-			for status, tries := range map[int]int{400: 1, 402: 1, 404: 1, 503: 3} {
+			for status, tries := range map[int]int{200: 1, 400: 1, 402: 1, 404: 1, 503: 3} {
 				f.reports, f.reportStatus = nil, []int{status}
 				code, _, errOut = f.run("", send...)
 				assert.Equal(t, 1, code)

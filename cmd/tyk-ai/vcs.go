@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"runtime"
 	"slices"
@@ -217,7 +218,10 @@ func (a *app) sendReport(ctx context.Context, t cliflags.Target, id, session, di
 		return err
 	}
 	for i := 0; ; i++ {
-		_, err := a.post(ctx, t, "/vcs-report", raw, httpx.Timeout, httpx.Timeout)
+		res, err := a.post(ctx, t, "/vcs-report", raw, httpx.Timeout, httpx.Timeout)
+		if err == nil && res.status != http.StatusNoContent { // a page of something else, or of an older Studio
+			return fmt.Errorf("%w: the report was not stored; check the address of AI Studio", login.ErrUnexpected)
+		}
 		if err == nil || !errors.Is(err, login.ErrUnavailable) || i == len(reportPauses) {
 			return err
 		}
