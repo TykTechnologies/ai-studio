@@ -339,6 +339,8 @@ AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps 
 2. Publish it, and download its [files for managed machines](#files-for-managed-machines) with **All on the machine**, for each agent and platform.
 3. Save the pack and the JSON of your policies outside AI Studio. For the JSON, open **Edit policy** and copy it, or use `GET /policy-packs/{id}/versions/{version}`. You need the JSON when you upgrade again.
 
+**Before you go back, back up the database of 2.4 too,** and keep `TYK_AI_SECRET_KEY`. That makes it easier to [upgrade again](#upgrade-to-2-4-again).
+
 **After you go back, agents that sign in through AI Studio stop working.** They don't run without a policy:
 
 - **Claude Code:** a new session doesn't start (`Couldn't load settings from Cloud gateway`).
@@ -351,7 +353,7 @@ This is also so if all settings are on the machine. AI Studio doesn't remove tho
 
 **To get the agents working on 2.3,** let them use the key of an [App](./apps.md) instead of a sign-in. There are two ways.
 
-**1. With the policy's rules still on the machine,** if you have the fallback pack. 2.3 has no **Policy status** and no decision log, so AI Studio shows nothing about them, and it takes no decisions from the machines:
+**1. With the policy's rules still on the machine,** if you have the fallback pack. 2.3 has no **Policy status** and no decision log, so AI Studio shows nothing about them, and it takes no decisions from the machines. Decisions wait on the machines until you [upgrade again](#upgrade-to-2-4-again):
 
 1. Install it over the files that are there. Users don't have to sign out of the agent.
 2. If the policy has [tool rules](./coding-agent-tool-rules.md), each user who signed in with `tyk-ai` runs `tyk-ai logout` for the agent. If it says that the sign-in was not revoked in AI Studio, ignore that. From then on, the tool rules of the fallback pack apply, and they don't expire. Each session then starts with a message to run `tyk-ai login`. Users can ignore it, because that doesn't work with 2.3. **Without this step, most tool rules stop applying after up to 7 days:** the rules that `tyk-ai` fetched run out, 2.3 can't renew them, and only rules with **Block when a check fails** stay in force.
@@ -365,14 +367,31 @@ This is also so if all settings are on the machine. AI Studio doesn't remove tho
 2. Users who signed in with Claude Code's own `/login` run `claude auth logout`. Until then, Claude Code keeps asking AI Studio for its settings and doesn't start. Codex and `tyk-ai` don't need this step.
 3. Users then set up the agent with [the gateway's address and the key of their App](./proxy.md#claude-code-and-the-anthropic-sdks), or sign in to the vendor directly, if your company allows that.
 
-**Protect the App keys.** Unlike a sign-in, such a key doesn't expire by itself.
+#### Upgrade to 2.4 again
+
+Your policies and sign-ins aren't in the database of 2.3, and the fallback pack is still on the machines.
+
+1. Upgrade. Add your policies again from the JSON you saved, and assign them.
+2. Make new [files for managed machines](#files-for-managed-machines) and install them over the fallback pack. Don't use files you made before you went back.
+3. Users remove the variable with the key of their App, and sign in again: with the agent's own sign-in, and with `tyk-ai login` if the policy uses `tyk-ai` or has tool rules.
+4. If the policy has tool rules, check one machine: as the user, run `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`. This can take a few minutes. If it ends without a message, the machine has the new rules.
+
+**With tool rules, the files have to be new.** AI Studio signs the rules, and the files tell the machine which key to trust. The database of 2.3 has no such key, so 2.4 makes a new one. A machine with older files doesn't know it and refuses the new rules: the check in step 4 says `the signature of the tool rules is not valid`. Until you install the new files, the tool rules of the fallback pack still apply there, but new and changed rules don't arrive.
+
+**If you have the backup of the 2.4 database,** you can restore it instead, with the same `TYK_AI_SECRET_KEY`. Your policies and the signing key are in it, so the machines accept the tool rules even with older files. What you changed in 2.3 is lost. You still have to replace the fallback pack, because it makes the agents use the key of an App.
+
+**Decisions that wait on the machines** are [sent after the next `tyk-ai login`](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio), up to the limit of the queue. Those older than the retention time are dropped.
+
+#### Protect the App keys
+
+Unlike a sign-in, such a key doesn't expire by itself.
 
 - **The pack has no key in it,** only the rules, the gateway's address and, for Codex and OpenCode, the name of the variable. Don't add a key to it: every account on the machine can read the installed files.
 - **The key is in the user's environment.** The user, the programs they start, the agent included, and an administrator of the machine can read it. Keep it in the operating system's keychain or a password manager, never in a repository, a `.env` file or a shell startup file.
 - **Give each user an App of their own,** with only the models they need and a budget.
 - **If a key gets out, or a file that has one,** deactivate the credential of that App at once, and give the user a new App.
 
-**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, without tool rules, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. A sign-in to the vendor was tried only up to its start. macOS, Windows and OpenCode were not tested.
+**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. Tool rules were tried with both agents, with the fallback pack, before and after `tyk-ai logout`, also with the date of `tyk-ai` eight days ahead, and after the upgrade to 2.4 again with the old and with new files. With a restored backup of 2.4, only the fetching of the tool rules was tried, with Claude Code. A sign-in to the vendor was tried only up to its start. macOS, Windows and OpenCode were not tested.
 
 ## Set up Claude Code
 
