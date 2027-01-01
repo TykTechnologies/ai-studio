@@ -51,6 +51,7 @@ func runVCS(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error 
 	send := fs.Bool("send", false, "send the report now; --report starts this in the background")
 	session := fs.String("session", "", "with --send: the agent's id of the session")
 	dir := fs.String("dir", "", "with --send: the folder that the agent works in")
+	as := fs.String("login", "", "with --send: the sign-in that the session started with (default: the one there is now)")
 	f := cliflags.Register(fs)
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: tyk-ai vcs [flags]\n\nIt prints lines that set variables with the repository and revision of the current folder. "+
@@ -79,7 +80,7 @@ func runVCS(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error 
 		if err != nil {
 			return err
 		}
-		return a.sendReport(ctx, t, *session, *dir)
+		return a.sendReport(ctx, t, *as, *session, *dir)
 	}
 
 	write := map[string]func(name, value string) string{"posix": posixLine, "powershell": powerShellLine}[cmp.Or(*shell, usualShell(runtime.GOOS))]
@@ -166,24 +167,39 @@ func (a *app) startReport(f *cliflags.Flags) error {
 	if !e.SessionStart {
 		return errors.New("this hook is for the start of a session only")
 	}
-	return a.reportWorkingCopy(t, e)
+	t, id, err := a.logins.Login(t)
+	if errors.Is(err, login.ErrNotLoggedIn) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return a.reportWorkingCopy(t, id, e)
 }
 
-// reportWorkingCopy starts sendReport in the background, if the event says all
-// that it needs.
-func (a *app) reportWorkingCopy(t cliflags.Target, e *hook.Event) error {
+// reportWorkingCopy starts sendReport in the background for the login with this
+// ID, if the event says all that it needs.
+func (a *app) reportWorkingCopy(t cliflags.Target, id string, e *hook.Event) error {
 	if e.Session == "" || len(e.Session) > maxSession || e.Cwd == "" {
 		return nil
 	}
-	return a.background("vcs", "--send", "--agent="+t.Agent, "--studio="+t.Studio, "--session="+e.Session, "--dir="+e.Cwd)
+	return a.background("vcs", "--send", "--agent="+t.Agent, "--studio="+t.Studio, "--login="+id, "--session="+e.Session, "--dir="+e.Cwd)
 }
 
 // sendReport tells Studio which working copy a session is in. One without a
-// repository is reported too: it replaces an earlier report of the session.
-func (a *app) sendReport(ctx context.Context, t cliflags.Target, session, dir string) error {
+// repository is reported too: it replaces an earlier report of the session. The
+// session is that of the user who was signed in when it started, so nothing is
+// sent once another sign-in has replaced the one with this ID.
+func (a *app) sendReport(ctx context.Context, t cliflags.Target, id, session, dir string) error {
 	if session == "" || dir == "" || t.Studio == "" {
 		return errors.New("--send needs --session, --dir and --studio")
 	}
+	if id == "" {
+		var err error
+		if _, id, err = a.logins.Login(t); err != nil {
+			return err
+		}
+	}
+	a = a.as(id)
 	ctx, cancel := context.WithTimeout(ctx, reportTime)
 	defer cancel()
 	detect, stop := context.WithTimeout(ctx, detectTime)

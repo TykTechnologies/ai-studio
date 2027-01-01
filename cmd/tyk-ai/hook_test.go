@@ -68,6 +68,7 @@ type hookFixture struct {
 	// what Studio says to each, the last one from then on.
 	reports      []string
 	reportStatus []int
+	reportedBy   []string // the user whose token each came with
 	// http and store replace the network and the keychain.
 	http  *http.Client
 	store secret.Store
@@ -130,9 +131,9 @@ func newHookFixture(t *testing.T) *hookFixture {
 				_, _ = w.Write(answer.Body.Bytes())
 			}
 		case "/x/codex/vcs-report":
-			assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+			assert.True(t, signedIn)
 			body, _ := io.ReadAll(r.Body)
-			f.reports = append(f.reports, string(body))
+			f.reports, f.reportedBy = append(f.reports, string(body)), append(f.reportedBy, user)
 			w.Header().Set("Retry-After", "40")
 			status := http.StatusNoContent
 			if n := len(f.reportStatus); n > 0 {

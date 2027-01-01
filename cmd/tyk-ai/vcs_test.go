@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/hook"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/login"
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 )
 
@@ -154,6 +156,68 @@ func TestVCS_Report(t *testing.T) {
 				assert.NotContains(t, errOut, "secret-token")
 			}
 		})
+	}
+}
+
+// TestVCS_ReportOfAnotherLogin: when somebody else signs in on the same account of
+// the machine, the report of the earlier user's session is not sent as theirs.
+func TestVCS_ReportOfAnotherLogin(t *testing.T) {
+	dir := checkout(t, "https://git.example.com/org/repo")
+	start := func(t *testing.T) (*hookFixture, []string) {
+		f := newHookFixture(t)
+		f.seed()
+		f.signIn()
+		f.started = nil
+		f.run(startEvent(t, dir), "hook", "codex")
+		i := slices.IndexFunc(f.started, func(s []string) bool { return s[0] == "vcs" })
+		require.GreaterOrEqual(t, i, 0, f.started)
+		return f, f.started[i]
+	}
+	t.Run("before the first try", func(t *testing.T) {
+		f, send := start(t)
+		f.signInAs("bob")
+		code, _, errOut := f.run("", send...)
+		assert.Equal(t, 1, code)
+		assert.Contains(t, errOut, login.ErrOtherLogin.Error())
+		assert.Empty(t, f.reportedBy)
+	})
+	t.Run("between two tries", func(t *testing.T) {
+		f, send := start(t)
+		f.reportStatus = []int{503}
+		waits := 0
+		f.waiting = func(time.Duration) error {
+			if waits++; waits == 1 {
+				f.waiting = nil
+				f.signInAs("bob")
+			}
+			return nil
+		}
+		code, _, errOut := f.run("", send...)
+		assert.Equal(t, 1, code)
+		assert.Contains(t, errOut, login.ErrOtherLogin.Error())
+		assert.Equal(t, []string{"ann"}, f.reportedBy, "and it is not tried again")
+	})
+	t.Run("signed out", func(t *testing.T) {
+		f, send := start(t)
+		code, _, errOut := f.run("", "logout", "--agent", "codex", "--studio", f.studio.URL)
+		require.Equal(t, 0, code, errOut)
+		code, _, _ = f.run("", send...)
+		assert.Equal(t, 1, code)
+		assert.Empty(t, f.reportedBy)
+	})
+}
+
+// TestVCS_ReportOnlyAtTheStart: a tool call has no report, signed in or not.
+func TestVCS_ReportOnlyAtTheStart(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	for range 2 {
+		f.started = nil
+		f.calls("ls")
+		for _, s := range f.started {
+			assert.NotEqual(t, "vcs", s[0])
+		}
+		f.signIn()
 	}
 }
 
