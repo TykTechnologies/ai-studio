@@ -976,3 +976,38 @@ func TestToolHook(t *testing.T) {
 }
 
 func TestHookEvents(t *testing.T) { emittest.HookEvents(t, hookEvents) }
+
+// The warning about calls that the hook cannot decide is there exactly if there
+// is a server that its rules cannot tell about.
+func TestLogOnlyMCP_NotEvaluable(t *testing.T) {
+	const required = `,"required":[{"name":"wiki","url":"https://wiki.example.com/mcp"}]`
+	for lists, want := range map[string]bool{
+		`"allow":[]`:                false,
+		`"allow":[{"name":"wiki"}]`: false,
+		`"allow":[{"url":"https://wiki.example.com/mcp"}]`:                                       true,
+		`"allow":[{"url":"https://wiki.example.com/mcp"}]` + required:                            true,
+		`"allow":[{"name":"wiki","url":"https://wiki.example.com/mcp"}]`:                         true,
+		`"allow":[{"name":"wiki","url":"https://wiki.example.com/mcp"}]` + required:              false,
+		`"allow":[{"name":"wiki","url":"https://other.example.com/mcp"}]` + required:             false,
+		`"allow":[{"name":"wiki","command":["wiki"]}]`:                                           true,
+		`"deny":[{"command":["files"]}]` + required:                                              true,
+		`"deny":[{"url":"https://wiki.example.com/*"}]` + required:                               true,
+		`"allow":[{"name":"wiki","url":"https://wiki.example.com/mcp"},{"name":"b"}]` + required: false,
+	} {
+		p, err := agentpolicy.Parse([]byte(`{"schema_version":1,"mcp":{"mode":"log_only",` + lists + `}}`))
+		require.NoError(t, err, lists)
+		res, err := registry(t).Compile(emit.Input{Policy: p, AgentType: AgentType, Delivery: emit.Machine})
+		require.NoError(t, err, lists)
+		warned := slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool {
+			return w.Field == emit.MCPMode && w.Code == emit.WarnPartial && strings.Contains(w.Message, "not evaluable")
+		})
+
+		raw, err := json.Marshal(p.MCP)
+		require.NoError(t, err)
+		var hook toolrule.MCPRules
+		require.NoError(t, json.Unmarshal(raw, &hook))
+		open := hook.Server("wiki") == toolrule.MCPNotEvaluable || hook.Server("rogue") == toolrule.MCPNotEvaluable
+		assert.Equal(t, want, open, "the hook: %s", lists)
+		assert.Equal(t, want, warned, "the warning: %s", lists)
+	}
+}

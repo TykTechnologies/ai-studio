@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -998,6 +999,51 @@ func TestMCP(t *testing.T) {
 		r = w.check(other)
 		assert.Empty(t, r.Outcome)
 		assert.Equal(t, []string{"", "", toolrule.NotEvaluable}, []string{r.Decision.Outcome, r.Decision.Mode, r.Decision.Gap})
+	}
+}
+
+// Rules and lists that are only logged stop no call that a client sent, and the
+// record has what they would have stopped.
+func TestLogOnlyStopsNothing(t *testing.T) {
+	for agent := range clients {
+		w := newWorld(t, agent)
+		w.seed()
+		serve := func(mode toolrule.Mode) {
+			var rules []toolrule.Rule
+			for _, rule := range []string{"shell:*", "read:**", "write:**"} {
+				r := deny(strings.TrimRight(rule, ":*"), rule)
+				r.Mode = mode
+				rules = append(rules, r)
+			}
+			m := &toolrule.MCPRules{Mode: mode, Allow: []toolrule.MCPMatch{{Name: "approved"}}}
+			require.NoError(t, w.serve(w.sign("a", toolrule.Bundle{IssuedAt: w.now, Rules: rules, MCP: m})))
+		}
+		var stopped, recorded []string
+		byList := false
+		for _, mode := range []toolrule.Mode{toolrule.Enforce, toolrule.LogOnly} {
+			serve(mode)
+			for i, r := range recordings(t, agent) {
+				got := w.check(string(r.Payload))
+				id := fmt.Sprint(i, r.Case, r.Event)
+				if mode == toolrule.Enforce {
+					if got.Outcome == toolrule.Deny && got.Decision.Outcome == "deny" {
+						stopped = append(stopped, id+" "+got.Decision.RuleID)
+						byList = byList || got.Decision.RuleID == MCPRule
+					}
+					continue
+				}
+				assert.Empty(t, got.Outcome, id)
+				code, _, _ := w.answered(got)
+				assert.Zero(t, code, id)
+				if got.Decision != nil && got.Decision.Outcome == "deny" {
+					assert.Equal(t, "log_only", got.Decision.Mode, id)
+					recorded = append(recorded, id+" "+got.Decision.RuleID)
+				}
+			}
+		}
+		assert.NotEmpty(t, stopped, agent)
+		assert.True(t, byList, agent)
+		assert.Equal(t, stopped, recorded, agent)
 	}
 }
 

@@ -1,0 +1,3 @@
+[mcp_servers]
+[mcp_servers.wiki]
+url = 'https://wiki.example.com/mcp'

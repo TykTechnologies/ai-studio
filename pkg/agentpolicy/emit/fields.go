@@ -211,6 +211,10 @@ func setFields(p *agentpolicy.Policy, raw []byte) ([]Field, map[Field]agentpolic
 		enforcement[f] = agentpolicy.Enforcement(value)
 		sectionSet[f.Section()] = true
 	}
+	if mcpLogOnly(p) { // MCPMode stands for them
+		delete(enforcement, "mcp.allow")
+		delete(enforcement, "mcp.deny")
+	}
 	for _, name := range p.Locked() {
 		if !sectionSet[name] {
 			enforcement[Field(name)] = agentpolicy.Lock

@@ -161,6 +161,11 @@ func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Inpu
 									continue
 								}
 								without := policy(enforcement)
+								if mode := without[section].(map[string]any)["mode"]; section == "mcp" && mode == string(agentpolicy.ModeLogOnly) && (f == "mcp.allow" || f == "mcp.deny") {
+									// The lists are in no settings, and the mode cannot be without them.
+									assert.True(t, warned(res, func(w emit.Field) bool { return w == emit.MCPMode }), "no warning says that %s (%s) blocks nothing", f, enforcement)
+									continue
+								}
 								remove(without, f)
 								if other := compile(t, in, without); other != nil {
 									assert.NotEqual(t, other.Files, res.Files, "%s (%s) is in no file and in no warning", f, enforcement)

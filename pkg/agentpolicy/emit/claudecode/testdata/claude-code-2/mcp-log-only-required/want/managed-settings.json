@@ -1,0 +1,48 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "/opt/tyk-ai/tyk-ai",
+            "onFailure": "continue",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "hook",
+              "claude-code"
+            ],
+            "command": "/opt/tyk-ai/tyk-ai",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "managedMcpServers": {
+    "wiki": {
+      "type": "http",
+      "url": "https://wiki.example.com/mcp"
+    }
+  },
+  "pluginConfigs": {
+    "cc-plugin-sec-default@builtin": {
+      "options": {
+        "allowManagedModsOnly": true
+      }
+    }
+  }
+}

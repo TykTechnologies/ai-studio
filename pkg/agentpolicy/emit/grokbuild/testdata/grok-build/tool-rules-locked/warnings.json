@@ -2,7 +2,7 @@
   {
     "code": "not_enforced",
     "field": "sandbox.mode",
-    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook, for tool rules and for lists of MCP servers that only record."
   },
   {
     "code": "requires",

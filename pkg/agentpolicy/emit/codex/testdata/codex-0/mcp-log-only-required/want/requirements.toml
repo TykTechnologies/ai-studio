@@ -1,0 +1,15 @@
+[features]
+hooks = true
+
+[hooks]
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+timeout = 10
+type = 'command'
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+timeout = 10
+type = 'command'

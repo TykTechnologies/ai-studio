@@ -185,6 +185,20 @@ export const SECTIONS = [
     title: "MCP servers",
     start: {},
     fields: [
+      {
+        path: ["mode"],
+        kind: "select",
+        label: "What the allowed and denied servers do",
+        initial: "enforce",
+        help:
+          "Only recorded, the lists block nothing. The hook of tyk-ai then records each call to a server that would not have been allowed. " +
+          "It sees only the name of a server: if a decision depends on a URL or a command, it records the call as not evaluable. " +
+          "The servers set up for every user are not affected.",
+        options: [
+          ["enforce", "Enforced"],
+          ["log_only", "Only recorded, nothing is blocked"],
+        ],
+      },
       { path: ["allow"], kind: "servers", named: true, label: "Allowed servers", only: "Users may only add the servers listed here" },
       { path: ["deny"], kind: "servers", label: "Denied servers" },
       { path: ["required"], kind: "required", label: "Servers set up for every user" },
