@@ -1,0 +1,48 @@
+[
+  {
+    "code": "not_lockable",
+    "field": "sandbox.mode",
+    "message": "The policy locks this, but the user can still start Codex with more folders in the workspace, and approve single commands to run with more access. Codex's automatic review can approve them too, if the user turns it on."
+  },
+  {
+    "code": "requires",
+    "field": "sandbox.mode",
+    "message": "The policy denies reading no path, so ~/.tyk-ai-sandbox-lock is denied. It need not exist. Don't remove this entry."
+  },
+  {
+    "code": "partial",
+    "field": "sandbox.mode",
+    "message": "Sandboxed commands have no network, and the user cannot turn it on. To allow it, set network rules."
+  },
+  {
+    "code": "may_fail",
+    "field": "sandbox.mode",
+    "platform": "windows",
+    "message": "Only on native Windows, not on macOS, Linux or WSL2: a locked sandbox denies reading a path, which Codex cannot enforce in its unelevated sandbox, so these settings do not allow that one. An administrator must set up its elevated sandbox for the user, at the Windows prompt that Codex opens or beforehand with \"codex sandbox setup --elevated\". Even then, Codex works there only in a desktop session, not over SSH or in scheduled tasks (tested with Codex 0.180.0 on Windows Server 2025). Without the setup, it runs only if Windows has the newer MXC sandbox and Codex is set to use it. On a machine that several people use, the setup works only for the user it was last run for, because Codex uses the same Windows accounts for all of them. If a setup fails, delete the folders in the user's .codex folder whose names start with .sandbox, then repeat it."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, it blocks every tool call too, because the policy has a rule that denies while the rules are unavailable. Each developer has to sign in once with tyk-ai login. Until then, the rules of the installed machine pack apply, without later changes, and AI Studio does not get the decisions."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook is only in the machine's files, not in the settings that AI Studio serves after sign-in. If this is the first tool rule of a policy in use, or the first time it logs MCP servers, make a new machine pack and install it on every machine. Until then, this does not apply there, or not fully."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The machine's files say that a call is blocked if the hook fails. If you add the first rule that denies while the rules are unavailable to a policy in use, install its new machine pack too. Until then, calls still run when the hook fails."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "Developers have no interactive terminal sessions in Codex with these settings."
+  },
+  {
+    "code": "may_fail",
+    "field": "tool_rules.rules",
+    "message": "Codex cannot ask the user in a hook. It denies the calls for which these rules ask: \"push\"."
+  }
+]

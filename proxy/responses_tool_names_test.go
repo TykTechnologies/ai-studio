@@ -49,6 +49,9 @@ func TestResponsesExtractor_NamesToolResults(t *testing.T) {
 					// guardrails that scan tool calls).
 					assert.Equal(t, llms.ChatMessageTypeAI, m.Role, "message %d is a call but not the model's", i)
 					assert.NotEmpty(t, tools[i].Name, "message %d is a call with no tool name", i)
+				case tools[i].Developer:
+					assert.Equal(t, llms.ChatMessageTypeSystem, m.Role, "message %d is a developer message", i)
+					assert.Equal(t, scripting.MessageTool{Developer: true}, tools[i], "message %d has no tool", i)
 				default:
 					assert.Zero(t, tools[i], "message %d is not a tool result", i)
 				}

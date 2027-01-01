@@ -81,6 +81,8 @@ func toolRulesFailed(c *gin.Context, agentType string, err error) {
 // ToolDecisionsInput is a batch of up to 500 decisions.
 type ToolDecisionsInput struct {
 	Decisions []*toolrules.Decision `json:"decisions"`
+	// Dropped is how many decisions the client could not keep, if any.
+	Dropped *toolrules.Dropped `json:"dropped,omitempty"`
 }
 
 // handleToolDecisions stores what the tool rules decided on a developer's
@@ -125,8 +127,8 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		c.JSON(http.StatusRequestEntityTooLarge, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Send at most " + strconv.Itoa(toolrules.MaxBatch) + " decisions at a time."})
 		return
 	}
-	if err != nil || in.Decisions == nil {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "The body has to be a JSON object with a list of decisions."})
+	if err != nil || in.Decisions == nil || in.Dropped != nil && !in.Dropped.Valid() {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "The body has to be a JSON object with a list of decisions, and dropped, if it is there, an id and a count."})
 		return
 	}
 	var appID uint
@@ -136,7 +138,11 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 	now := time.Now()
 	db := a.config.DB.WithContext(c.Request.Context())
 	from := toolrules.Client{UserID: token.UserID, AppID: appID, ProjectID: token.ProjectID, AgentType: agentType}
-	if wait, ok := a.uploads.take(token.UserID, uploadDecisions, len(in.Decisions)); !ok {
+	size := len(in.Decisions)
+	if in.Dropped != nil {
+		size++
+	}
+	if wait, ok := a.uploads.take(token.UserID, uploadDecisions, size); !ok {
 		if err := toolrules.ReportLimited(db, from, now); err != nil {
 			slog.Warn("tool rules: an upload over the limit could not be reported", "user_id", from.UserID, "error", err)
 		}
@@ -144,8 +150,11 @@ func (a *API) handleToolDecisions(c *gin.Context) {
 		return
 	}
 	out, err := toolrules.Save(db, from, in.Decisions, now)
+	if err == nil && in.Dropped != nil {
+		err = toolrules.ReportLost(db, from, *in.Dropped, now)
+	}
 	if err != nil {
-		a.uploads.giveBack(token.UserID, uploadDecisions, len(in.Decisions))
+		a.uploads.giveBack(token.UserID, uploadDecisions, size)
 		toolDecisionsFailed(c, agentType, err)
 		return
 	}

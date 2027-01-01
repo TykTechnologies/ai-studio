@@ -190,6 +190,32 @@ func TestToolDecisions(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, f.upload(token, `{"decisions":[`+one+`]}`).Code, "the client keeps them")
 }
 
+// The ids of the call and its turn are optional: whatever a client sends as one,
+// its batch is stored.
+func TestToolDecisions_CallIDs(t *testing.T) {
+	f := newToolRulesFixture(t)
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	const turn = "0199c0de-1111-7222-8333-abcdefabcdef"
+	var decisions []string
+	for i, ids := range []string{
+		``, // an older tyk-ai
+		`"tool_call_id":"call_1","turn_id":"` + turn + `",`,
+		`"tool_call_id":5,"turn_id":{"id":"x"},`,
+		`"tool_call_id":"` + strings.Repeat("a", 2000) + `","turn_id":"turn 1",`,
+	} {
+		decisions = append(decisions, strings.Replace(decisionBody(fmt.Sprintf("%d-00000000000000", i)), "{", "{"+ids, 1))
+	}
+	w := f.upload(token, `{"decisions":[`+strings.Join(decisions, ",")+`]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"stored":4,"not_kept":0,"refused":0}`, w.Body.String())
+	var rows []models.ToolDecision
+	require.NoError(t, f.db.Order("decision_id").Find(&rows).Error)
+	require.Len(t, rows, 4)
+	for i, want := range [][2]string{{}, {"call_1", turn}, {}, {}} {
+		assert.Equal(t, want, [2]string{rows[i].ToolCallID, rows[i].TurnID}, i)
+	}
+}
+
 // The policy status shows which rules a client has, and when it last sent
 // decisions.
 func TestToolRules_PolicyStatus(t *testing.T) {
@@ -290,6 +316,32 @@ func TestToolDecisions_TooMany(t *testing.T) {
 	now = now.Add(wait)
 	assert.Equal(t, http.StatusOK, f.upload(token, refused).Code)
 	assert.EqualValues(t, uploadDecisions.max+toolrules.MaxBatch, stored())
+}
+
+// A client says how many decisions it could not keep, and may say it again.
+func TestToolDecisions_Dropped(t *testing.T) {
+	f := newToolRulesFixture(t)
+	f.api.uploads = newUploadLimiter()
+	now := time.Now()
+	f.api.uploads.now = func() time.Time { return now }
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	const dropped = `{"decisions":[],"dropped":{"id":"dropped-0000000001","count":12}}`
+	require.Equal(t, http.StatusOK, f.upload(token, dropped).Code)
+	require.Equal(t, http.StatusOK, f.upload(token, dropped).Code)
+	for _, bad := range []string{`{"id":"x","count":1}`, `{"id":"dropped-0000000002","count":0}`, `{"id":"dropped-0000000002","count":-5}`, `{"id":"dropped-0000000002","count":"1"}`, `{}`} {
+		assert.Equal(t, http.StatusBadRequest, f.upload(token, `{"decisions":[],"dropped":`+bad+`}`).Code, bad)
+	}
+	var events []models.ComplianceEvent
+	require.NoError(t, f.db.Where("event_type = ?", toolrules.EventLost).Find(&events).Error)
+	require.Len(t, events, 1)
+	assert.Equal(t, f.user.ID, events[0].UserID)
+	assert.Contains(t, events[0].Description, "12 decisions")
+	assert.Contains(t, events[0].Description, "reported by the client")
+
+	// It counts for the limit of the user's decisions.
+	_, ok := f.api.uploads.take(f.user.ID, uploadDecisions, uploadDecisions.max-2)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusTooManyRequests, f.upload(token, dropped).Code)
 }
 
 // What could not be stored does not count either.

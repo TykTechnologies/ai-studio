@@ -64,8 +64,10 @@ type Call struct {
 	Path, ResolvedPath string
 	// Server and Tool are the names of an MCP server and its tool.
 	Server, Tool string
-	// Cwd and Home are absolute directories, "" if not known.
-	Cwd, Home string
+	// Cwd and Home are absolute directories, "" if not known. ResolvedCwd and
+	// ResolvedHome are the same without links, "" if the caller cannot look, and
+	// Unresolved if it did and could not tell.
+	Cwd, Home, ResolvedCwd, ResolvedHome string
 	// OS is a GOOS.
 	OS string
 	// Shell is the shell that Command is for. Set it only where that is certain:
@@ -73,6 +75,10 @@ type Call struct {
 	// have, and only what they all agree on counts.
 	Shell Shell
 }
+
+// Unresolved is a directory of which it is not known where it leads. A deny or
+// ask rule that starts from it does not match for sure or not at all: a gap.
+const Unresolved = "?"
 
 // Shell says how a command line is read.
 type Shell string
@@ -131,7 +137,7 @@ type Decision struct {
 	Outcome Outcome
 	// RuleID and Reason are those of the rule that decided.
 	RuleID, Reason string
-	// WouldBe is what the log-only rules alone say, nil for nothing. Its Gap
+	// WouldBe is what the log-only rules alone say, nil for nothing and next to a deny. Its Gap
 	// is never in the Gap below, and it can be all that it has.
 	WouldBe *Decision
 	// Gap is why the decision may be incomplete, "" for no reason: WorkLimit,
@@ -373,6 +379,9 @@ func (s *Set) Evaluate(c Call) Decision {
 		return Decision{}
 	}
 	d := decide(s.enforced, c.Kind, v, &left)
+	if d.Outcome == Deny {
+		return d // now, since the time for a decision is short
+	}
 	if would := decide(s.logged, c.Kind, v, &left); would != (Decision{}) {
 		d.WouldBe = &would
 	}

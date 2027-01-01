@@ -656,6 +656,12 @@ func TestSignInClients_RefreshChecksProjectMembership(t *testing.T) {
 		require.NotNil(t, f.accessRow(t, next.AccessToken).AppID)
 		assert.Equal(t, memberApp, *f.accessRow(t, next.AccessToken).AppID)
 		assert.Equal(t, models.DefaultSignInTokenTTLSeconds, next.ExpiresIn)
+
+		// The answers name the user by an ID that stays, and says nothing about them.
+		assert.Greater(t, len(tok.User), 40)
+		assert.NotContains(t, tok.User, f.user.Email)
+		assert.Equal(t, tok.User, next.User)
+		assert.Equal(t, tok.User, signIn(t).User)
 	})
 
 	t.Run("a removed member is refused and the family revoked", func(t *testing.T) {

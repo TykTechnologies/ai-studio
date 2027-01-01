@@ -1,0 +1,1 @@
+{"hooks":{"PreToolUse":[{"hooks":[{"command":"audit","type":"command"}]},{"hooks":[{"args":["hook","claude-code"],"command":"C:\\Program Files\\tyk-ai\\tyk-ai.exe","onFailure":"continue","timeout":10,"type":"command"}]}],"SessionStart":[{"hooks":[{"args":["hook","claude-code"],"command":"C:\\Program Files\\tyk-ai\\tyk-ai.exe","timeout":10,"type":"command"}]}]}}

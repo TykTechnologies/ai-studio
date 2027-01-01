@@ -651,6 +651,51 @@ func TestReportLimited(t *testing.T) {
 	assert.Equal(t, []uint{7, 8, 7}, users)
 }
 
+// What a client could not keep is one event a day, in which each report counts
+// once and no number is too large.
+func TestReportLost_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		tables(t, db)
+		now := time.Now().UTC()
+		codex := Client{UserID: 7, AppID: 1, AgentType: models.AgentTypeCodex}
+		grok := Client{UserID: 7, AppID: 1, AgentType: models.AgentTypeGrokBuild}
+		lost := func(from Client, id string, count int, at time.Time) {
+			t.Helper()
+			require.NoError(t, ReportLost(db, from, Dropped{ID: "report-0000000000" + id, Count: count}, at))
+		}
+		lost(codex, "1", 10, now)
+		lost(codex, "1", 10, now)
+		lost(codex, "2", 5, now.Add(time.Hour))
+		lost(grok, "3", 1, now)
+		lost(codex, "1", 10, now.Add(25*time.Hour))
+		lost(codex, "4", 1<<40, now.Add(25*time.Hour))
+		lost(codex, "5", 1<<40, now.Add(25*time.Hour))
+		assert.Equal(t, []string{"tool_rule.decisions_lost tool rules 15", "tool_rule.decisions_lost tool rules 1", "tool_rule.decisions_lost tool rules 1000000"}, eventsOf(t, db))
+		var e models.ComplianceEvent
+		require.NoError(t, db.Order("id").First(&e).Error)
+		assert.Equal(t, "15 decisions about calls of codex are missing, because they did not fit in the queue on the machine (number reported by the client)", e.Description)
+
+		at := now.Add(100 * time.Hour)
+		for i := range maxReports + 5 {
+			lost(codex, fmt.Sprintf("x%d", i), 1, at)
+		}
+		assert.Equal(t, "tool_rule.decisions_lost tool rules 100", eventsOf(t, db)[3])
+		assert.Len(t, eventsOf(t, db), 4)
+	})
+}
+
+func TestReportLost_AtOnce_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 10)
+	tables(t, db)
+	now := time.Now()
+	for _, err := range pgtest.Concurrently(8, func(i int) error {
+		return ReportLost(db, Client{UserID: 7, AgentType: models.AgentTypeCodex}, Dropped{ID: fmt.Sprintf("report-000000000%d", i/2), Count: 10}, now)
+	}) {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"tool_rule.decisions_lost tool rules 40"}, eventsOf(t, db))
+}
+
 // The client chooses the names in a decision, so none of them is a label: each
 // would be a new time series.
 func TestSave_MetricLabels(t *testing.T) {

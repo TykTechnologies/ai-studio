@@ -1774,6 +1774,7 @@ func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
 		ExpiresIn:    int(issued.ExpiresIn / time.Second),
 		RefreshToken: issued.RefreshToken,
 		Scope:        issued.Scope,
+		User:         issued.User,
 	})
 }
 
@@ -1954,6 +1955,9 @@ type AccessTokenResponse struct {
 	ExpiresIn    int    `json:"expires_in"` // In seconds
 	RefreshToken string `json:"refresh_token,omitempty"`
 	Scope        string `json:"scope,omitempty"`
+	// User is only for the sign-in of a coding agent: an ID that is the same for
+	// every sign-in of one user, and does not say who that is.
+	User string `json:"user,omitempty"`
 }
 
 // OAuthServerMetadata defines the structure for the AS metadata response.

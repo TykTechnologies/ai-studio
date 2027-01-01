@@ -39,6 +39,7 @@ type studio struct {
 	ended    bool
 	requests []string // path and grant, in order
 	revoked  []string
+	user     string   // what it names the user
 	polls    []string // answers to the device grant before the tokens
 
 	// before runs first, outside the lock; true means it has answered.
@@ -65,7 +66,7 @@ func (s *studio) issue(w http.ResponseWriter) {
 	refresh := fmt.Sprintf("mcprt_secret-%d", s.n)
 	s.live[refresh] = true
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": fmt.Sprintf("mcpat_secret-%d", s.n), "token_type": "Bearer",
-		"expires_in": s.ttl, "refresh_token": refresh})
+		"expires_in": s.ttl, "refresh_token": refresh, "user": s.user})
 }
 
 func (s *studio) serve(w http.ResponseWriter, r *http.Request) {
@@ -992,4 +993,73 @@ func TestLogin_ID(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = f.Login(f.target)
 	require.ErrorIs(t, err, ErrNotLoggedIn)
+}
+
+// Requests for one login never get the token of the next one, which can be
+// another user's.
+func TestAs(t *testing.T) {
+	f := signedIn(t)
+	_, first, err := f.Login(f.target)
+	require.NoError(t, err)
+	as := f.As(first)
+	token := func() (string, error) { return as.Token(t.Context(), f.target, 0) }
+	got, err := token()
+	require.NoError(t, err)
+	assert.Equal(t, "mcpat_secret-1", got)
+	f.clock.add(51 * time.Minute)
+	got, err = token()
+	require.NoError(t, err)
+	assert.Equal(t, "mcpat_secret-2", got, "it can be refreshed")
+
+	// The next sign-in has stored its tokens, but not its record yet.
+	record, err := f.find(f.target)
+	require.NoError(t, err)
+	signIn(t, f.Manager, f.target)
+	next, err := f.find(f.target)
+	require.NoError(t, err)
+	require.NoError(t, f.saveRecord(record))
+	_, err = token()
+	require.ErrorIs(t, err, ErrOtherLogin)
+	require.NoError(t, f.saveRecord(next))
+	for range 2 {
+		_, err = token()
+		require.ErrorIs(t, err, ErrOtherLogin)
+		f.clock.add(2 * time.Hour) // its token has expired
+	}
+	assert.Equal(t, 1, f.studio.grants("refresh_token"), "it does not refresh the other one")
+	f.token(t)
+
+	_, err = f.Logout(t.Context(), f.target)
+	require.NoError(t, err)
+	_, err = token()
+	require.ErrorIs(t, err, ErrNotLoggedIn)
+}
+
+// Each login of a user has the same user, also if Studio only says it later.
+func TestLoginUser(t *testing.T) {
+	f := signedIn(t)
+	user := func() string {
+		t.Helper()
+		_, id, user, err := f.LoginUser(f.target)
+		require.NoError(t, err)
+		assert.NotEmpty(t, id)
+		return user
+	}
+	assert.Empty(t, user(), "an older Studio")
+	says := func(name string) {
+		f.studio.mu.Lock()
+		defer f.studio.mu.Unlock()
+		f.studio.user = name
+	}
+	says("ann")
+	f.clock.add(51 * time.Minute)
+	f.token(t)
+	assert.Equal(t, "ann", user())
+	says("ann by another key")
+	f.clock.add(51 * time.Minute)
+	f.token(t)
+	assert.Equal(t, "ann", user(), "it stays while the login does")
+	says("bob")
+	signIn(t, f.Manager, f.target)
+	assert.Equal(t, "bob", user())
 }

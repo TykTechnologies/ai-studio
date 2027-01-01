@@ -54,7 +54,8 @@ type ScriptInput struct {
 	// them: the OpenAI Responses API, whose tool outputs reach filters as
 	// messages. Same length as Messages when set, nil otherwise. Guardrails
 	// pass it to tool-aware providers and name the tools in compliance
-	// events and quarantine placeholders. Not script-visible.
+	// events and quarantine placeholders. It also marks the developer
+	// messages among them. Not script-visible.
 	MessageTools []MessageTool `json:"-"`
 
 	// ResponseBody is the raw body of a buffered (not streamed) LLM
@@ -128,13 +129,16 @@ type ScriptScope struct {
 }
 
 // MessageTool is the tool behind one tool-result message: its name and the
-// id of the call it answers. Zero for a message that is not a tool result.
-// With Call set, the message is instead a tool call's arguments (an
-// assistant message), and Name and CallID are the call's.
+// id of the call it answers. With Call set, the message is instead a tool
+// call's arguments (an assistant message), and Name and CallID are the call's.
+// Developer marks an OpenAI developer message, which has no tool: its role in
+// Messages is system, and guardrail scopes count it as user text, as on Chat
+// Completions. Zero for other messages.
 type MessageTool struct {
-	Name   string
-	CallID string
-	Call   bool
+	Name      string
+	CallID    string
+	Call      bool
+	Developer bool
 }
 
 // ComplianceEventOutput represents a compliance event reported by a filter script.

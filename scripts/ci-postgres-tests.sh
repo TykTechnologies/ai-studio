@@ -164,6 +164,7 @@ vendorusage|.||_Postgres||./services/vendorusage/
 governance-outbox|.||_Postgres||./services/governanceoutbox/
 # Integrity alerts of coding agents: their events and notifications (TAS-111).
 agent-integrity|.||_Postgres||./services/agentintegrity/
+developercosts|.||_Postgres||./services/developercosts/
 # The gateway benchmark's sampler of Studio's database.
 benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget

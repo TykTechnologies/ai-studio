@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "tool_rules": {
+    "enforcement": "default",
+    "rules": [
+      {
+        "id": "push",
+        "rule": "shell:git push *",
+        "outcome": "ask"
+      },
+      {
+        "id": "env",
+        "rule": "read:**/.env",
+        "outcome": "deny"
+      }
+    ]
+  },
+  "hooks": {
+    "enforcement": "default",
+    "commands": [
+      {
+        "event": "pre_tool_use",
+        "command": "audit"
+      }
+    ]
+  }
+}

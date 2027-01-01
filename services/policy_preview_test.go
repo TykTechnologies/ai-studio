@@ -644,3 +644,36 @@ func TestDefaultModelForEachAgent(t *testing.T) {
 		}
 	}
 }
+
+// The first tool rules of an assigned pack need new files on the machines.
+func TestPolicyPreview_FirstToolRules(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("tool rules need the Enterprise Edition")
+	}
+	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	const without = `{"schema_version":1,"models":{"default":"m"}}`
+	const empty = `{"schema_version":1,"tool_rules":{"rules":[]}}`
+	const with = `{"schema_version":1,"tool_rules":{"rules":[{"id":"no-rm","rule":"shell:rm *","outcome":"deny"}]}}`
+	const more = `{"schema_version":1,"tool_rules":{"rules":[{"id":"no-rm","rule":"shell:rm *","outcome":"deny"},{"id":"no-dd","rule":"shell:dd *","outcome":"deny"}]}}`
+	note := func(policy string) string {
+		t.Helper()
+		p, err := s.Preview("eng", PolicyPreviewInput{Policy: []byte(policy), StudioURL: exampleStudio, SignInURL: exampleSignIn})
+		require.NoError(t, err)
+		return p.Note
+	}
+	assert.Empty(t, note(with), "nothing is published")
+	_, err = s.Publish("eng", []byte(without), 1)
+	require.NoError(t, err)
+	assert.Empty(t, note(with), "it is not assigned")
+	_, err = s.Assign(models.AgentTypeCodex, nil, "eng", models.AgentTypeCodex)
+	require.NoError(t, err)
+	assert.Equal(t, FirstToolRulesNote, note(with))
+	assert.Empty(t, note(without))
+	assert.Empty(t, note(empty))
+	_, err = s.Publish("eng", []byte(with), 1, models.AgentTypeCodex)
+	require.NoError(t, err)
+	assert.Empty(t, note(more), "the machines have the hook")
+	assert.Empty(t, note(without))
+}

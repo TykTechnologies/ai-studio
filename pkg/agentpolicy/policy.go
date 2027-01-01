@@ -213,6 +213,12 @@ type ToolRule struct {
 	OnUnavailable Unavailable `json:"on_unavailable"`
 }
 
+// NeedsHook reports whether AI Studio's own hook has something to do for p:
+// tool rules, or lists of MCP servers that are only logged.
+func (p *Policy) NeedsHook() bool {
+	return p.ToolRules != nil || p.MCP != nil && p.MCP.Mode == ModeLogOnly
+}
+
 type Hooks struct {
 	Section
 	Commands []Hook `json:"commands"`

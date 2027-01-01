@@ -29,6 +29,26 @@ func addUse(t testing.TB, db *gorm.DB, actor string, days ...int) {
 	}
 }
 
+// A seat is not use, but its holder can be mapped.
+func TestAccounts_SeatWithoutUse_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrate(t, db)
+		ana := addUser(t, db, "ana@example.com")
+		addUse(t, db, "octo-ana#1", 1)
+		for _, actor := range []string{"octo-ana#1", "octo-ben#2"} {
+			seat := costOf(models.VendorProductCopilotSeats, actor, 1)
+			seat.ConnectorID, seat.Vendor, seat.Day = 1, copilot.ID, dec1.AddDate(0, 0, 4)
+			require.NoError(t, db.Create(&seat).Error)
+		}
+		accounts, err := Accounts(db, copilot.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []VendorAccount{{ID: "1", Name: "octo-ana", LastDay: "2026-12-01"}, {ID: "2", Name: "octo-ben"}}, accounts)
+		_, after, err := MapAccount(db, copilot.ID, "2", "ana@example.com")
+		require.NoError(t, err)
+		assert.Equal(t, ana, after.UserID)
+	})
+}
+
 func TestAccounts_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		migrate(t, db)

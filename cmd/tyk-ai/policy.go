@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,6 +102,9 @@ func isPolicyHelper(program string) bool {
 // where the policy comes from.
 func runPolicyHelper(ctx context.Context, a *app, exe string, args []string) int {
 	err := func() error {
+		if slices.Equal(args, syncArgs(policyAgent)) {
+			return a.sync(ctx, policyAgent) // started by itself, in the background
+		}
 		if len(args) > 0 {
 			return errors.New("it takes no arguments; to try a policy by hand, use tyk-ai policy")
 		}
@@ -141,6 +145,7 @@ func helperStudio(path string) (string, error) {
 }
 
 func (a *app) policy(ctx context.Context, t cliflags.Target) error {
+	defer a.syncRules(t)
 	// The ID is read before the token. If the user signs in again in between,
 	// the copy is saved for the earlier login, and never used.
 	t, id, err := a.logins.Login(t)
