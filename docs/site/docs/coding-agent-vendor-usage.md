@@ -75,7 +75,7 @@ The import starts within a minute or two, with the last 30 days. The key is stor
 - **Money only if you turn it on.** The setting **Also read what GitHub bills** needs a token with more rights. See [Developer Costs](./coding-agent-developer-costs.md#github-copilot).
 - **GitHub reports user names, not email addresses.** [Say who they are](#say-who-the-users-of-github-copilot-are), or their use belongs to no AI Studio user.
 - **Only organizations on github.com,** not on GHE.com or GitHub Enterprise Server.
-- **If GitHub's report host has an outage,** GitHub can send downloads to `*.blob.core.windows.net` instead. If you don't allow that host, the import fails, keeps what it has and tries again every hour. You can allow it, but it covers all of Azure's storage, not only GitHub's.
+- **If GitHub's report host has an outage,** GitHub can send downloads to `*.blob.core.windows.net` instead. If you don't allow that host, the import fails, keeps what it has and tries again every hour. You can allow it, in `LLM_UPSTREAM_ALLOWED_HOSTS` as `.blob.core.windows.net` without the star. But that covers all of Azure's storage, not only GitHub's, and the list also applies to LLMs, guardrails and filters.
 
 ### Grok Build
 

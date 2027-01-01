@@ -11,7 +11,7 @@ Connectors import what the vendors of coding agents report about use and cost, f
 | Import | `import.go`: started by `pkg/studio` on every replica, runs on the leader only |
 | Matching to Studio users | `match.go`: by email address, in memory; imported rows hold no user ID. `identities.go`: for a vendor without addresses (`Vendor.NoEmail`, GitHub Copilot), an administrator maps the vendor's ID of the account (`vendor_identities`) |
 | API and UI | `api/vendor_connector_handlers.go`, `ui/admin-frontend/src/admin/pages/VendorUsage.js` |
-| Tables | `vendor_connectors`, `vendor_usage_days` (`models/vendor_usage.go`); `vendor_seat_prices`; `agent_spend_days` and `agent_spend_state` (`models/agent_spend.go`) |
+| Tables | `vendor_connectors`, `vendor_usage_days`, `vendor_identities`, `vendor_seat_prices` (`models/vendor_usage.go`); `agent_spend_days` and `agent_spend_state` (`models/agent_spend.go`) |
 | Developer costs | `services/developercosts`: `roller.go` counts the gateways' costs, `report.go` makes the report; `api/developer_cost_handlers.go`, `pages/DeveloperCosts.js`, `components/vendorusage/SeatPrices.js` |
 
 ## Rules
@@ -32,7 +32,7 @@ Connectors import what the vendors of coding agents report about use and cost, f
 - **Seat prices** (`vendor_seat_prices`) are for vendors with `Vendor.SeatPrice`. Each user who was active at the vendor in the month gets one seat's price, the rest is `unused_seats`. With `Vendor.SeatNote` (Anthropic), all of it is: the vendor's reports don't tell who uses a seat. `Share` divides in whole nano units, so the parts always add up to the amount.
 - **Copilot costs** (`copilot_costs.go`, setting `costs`, off by default) are the organization's amounts of a day, divided among today's seat holders and by the credits used. Their products (`models.VendorCostProducts`) are no use: they don't count as activity. Turning the setting off keeps imported costs, except those of the days that are read again (`Corrected`).
 - **Copilot features without amounts** (`copilotFlags`) are stored as one product per feature, such as `copilot_cloud_agent`, only for users without prompts, requests, tokens and credits that day.
-- **A deleted user's rows stay**, as their chat records do, and are shown together as deleted users.
+- **A deleted user's gateway costs stay** in `agent_spend_days`, as their chat records do, and are shown together as deleted users. Vendors' rows match live users only, so those of a deleted user are listed under the vendor's address or user name.
 
 ## Add a vendor
 

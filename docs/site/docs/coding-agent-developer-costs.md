@@ -6,8 +6,8 @@
 
 ## What you need
 
-- **To read the page:** the permissions `vendor-usage` read and `analytics` read. Of the built-in roles, Owner, Administrator and Auditor have both. The page shows names and email addresses, also to somebody who may not read users.
-- **For the vendors' costs:** a [connector](./coding-agent-vendor-usage.md) for each vendor. Without one, the page shows only the calls through gateways.
+- **To read the page:** the permissions `vendor-usage` read and `analytics` read. Of the built-in roles, Owner, Administrator and Auditor have both. The page shows names and email addresses, also to somebody who may not read users, so give these permissions only to people who may see what each person costs.
+- **For the vendors' costs:** a [connector](./coding-agent-vendor-usage.md) for each vendor. Without one, the page shows only the calls through gateways and the seats that you enter a price for.
 - **For seats:** a [price that you enter](#enter-seat-prices), or for GitHub Copilot [a setting of its connector](#github-copilot).
 
 ## Read the page
@@ -42,7 +42,7 @@ A vendor's user belongs to the AI Studio user with the same email address. The t
 | Seats without a known user | See [How a seat's cost is shared out](#how-a-seat-s-cost-is-shared-out) |
 | Not assigned to a user by the vendor | The vendor names nobody |
 | Calls through a gateway without a user | For example, an App without an owner |
-| Deleted users | Costs of users who were deleted in AI Studio, together and without names. They stay, so that earlier totals don't change |
+| Deleted users | Calls through gateways of users who were deleted in AI Studio, together and without names. They stay, so that earlier totals don't change. **What a vendor reports of a deleted user is in the first row instead,** with the address or user name |
 
 ### How up to date it is
 
@@ -86,7 +86,7 @@ If you delete a price, the vendor's earlier price applies until the next one. If
 
 GitHub reports what Copilot costs, so you enter no price. **Reading costs is off.** To turn it on, edit the GitHub Copilot connector and switch on **Also read what GitHub bills**.
 
-**The token then needs more rights.** It needs the organization permission **Administration (read)**, which only an organization administrator can give. It lets the token read much more than costs, such as the settings and members of the organization. Without this setting, the connector works as before.
+**The token then needs more rights.** It needs the organization permission **Administration (read)**, which only an organization administrator can give. It lets the token read much more than costs, such as the settings and members of the organization. Without this setting, the connector works as before. Prefer a fine-grained token that is only for this organization: a classic token isn't limited to one organization, but works for all that its owner has access to. GitHub's documentation isn't clear about which tokens may read the costs. **Test** shows whether yours may.
 
 GitHub bills the organization, not its users, so AI Studio calculates each person's part for each day:
 
