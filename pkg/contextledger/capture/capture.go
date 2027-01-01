@@ -371,7 +371,7 @@ func remember(known []knownFile, v knownFile) ([]knownFile, bool) {
 // not this one; a notice of some changed lines always says so. Agents that a
 // session starts have threads of their own, so files that only one of them has
 // are no change. A text that may be pasted does not make the real file a changed
-// one.
+// one, and is a change only of a file that the thread had for sure.
 func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([]models.FileSighting, []knownFile) {
 	var messages []contextledger.Block
 	first := 0
@@ -398,8 +398,8 @@ func fileSightings(key *contextledger.Key, blocks []Block, known []knownFile) ([
 		v := knownFile{key.FilePath(f), key.File(f), f.Confidence == contextledger.ConfidenceHigh}
 		had, hadPath := false, false
 		for _, k := range known {
-			if k.path == v.path && (k.sure || !v.sure) {
-				hadPath, had = true, had || k.content == v.content
+			if k.path == v.path {
+				hadPath, had = hadPath || k.sure, had || k.content == v.content && (k.sure || !v.sure)
 			}
 		}
 		if f.Partial() {

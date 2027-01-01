@@ -125,6 +125,29 @@ func TestRecord_Postgres(t *testing.T) {
 	})
 }
 
+// The event says that a change may be a pasted text. There is no other one when it
+// turns out to be sure.
+func TestRecord_MaybePasted_Postgres(t *testing.T) {
+	eachEngine(t, func(t *testing.T, db *gorm.DB) {
+		user := addUser(t, db, models.User{})
+		changed := func(confidence string) *models.LedgerCallRows {
+			c := call(user, "s1", 1, contextledger.FlagChanged)
+			c.Tools = nil
+			c.Files[0].Confidence = confidence
+			return c
+		}
+		for _, confidence := range []string{"low", "low", "high"} {
+			store(t, db, changed(confidence))
+		}
+		got := events(t, db)
+		require.Len(t, got, 1)
+		assert.Equal(t, []string{models.FlagMaybePasted}, got[0].Flags)
+		var a models.IntegrityAlert
+		require.NoError(t, db.First(&a).Error)
+		assert.Equal(t, []string{contextledger.FlagChanged, models.FlagMaybePasted}, a.Flags)
+	})
+}
+
 // An App over its limit has one event about that, however many parts the batch had.
 func TestRecord_TooMany(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
@@ -346,6 +369,12 @@ func TestText(t *testing.T) {
 		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", Name: "CLAUDE.md", Flags: []string{contextledger.FlagTags}},
 			"Instruction file needs review: CLAUDE.md",
 			"A coding agent was given an instruction file that needs an administrator's look. It has text that a reader does not see.\n\nFile: CLAUDE.md\n\nApprove this version if it is as it should be."},
+		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", Name: "CLAUDE.md", Flags: []string{models.FlagMaybePasted}},
+			"Instruction file needs review: CLAUDE.md",
+			"A coding agent was given an instruction file that needs an administrator's look. It changed during a session, but it may be a text that the user pasted.\n\nFile: CLAUDE.md\n\nApprove this version if it is as it should be."},
+		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", Name: "CLAUDE.md", Flags: []string{contextledger.FlagChanged, models.FlagMaybePasted}},
+			"Instruction file needs review: CLAUDE.md",
+			"A coding agent was given an instruction file that needs an administrator's look.\n\nFile: CLAUDE.md\n\nApprove this version if it is as it should be."},
 		{agentgovernance.IntegrityAlertV2{Kind: "instruction_file", AppID: 3, Namespace: "default", Flags: []string{agentgovernance.FlagTooMany, contextledger.FlagPath}},
 			"Too many changed instruction files from App 3",
 			"App 3 has more new or changed instruction files than one App can open alerts for in a day. Some of them hide text.\n\nNamespace: default\n\nFurther changes are counted and not listed one by one. Look into this App."},
