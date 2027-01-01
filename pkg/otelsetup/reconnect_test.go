@@ -16,13 +16,15 @@ import (
 	"google.golang.org/grpc"
 )
 
-// Every gRPC exporter keeps trying to connect every few seconds while its
-// collector is down, so exports work soon after it is back. With gRPC's own
-// backoff, the sixth wait is already 8 seconds or more.
+// Every gRPC exporter limits the wait between two attempts to connect while its
+// collector is down, so exports work soon after it is back. gRPC waits about 1,
+// 1.6, 2.6 and 4.1 seconds before the first attempts, and then up to 2 minutes.
 func TestGRPCExportersReconnectSoon(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes about 25 seconds")
+	if grpcReconnectWait > 5*time.Second {
+		t.Errorf("grpcReconnectWait is %s: exports fail for that long after the collector is back", grpcReconnectWait)
 	}
+	defer func(d time.Duration) { grpcReconnectWait = d }(grpcReconnectWait)
+	grpcReconnectWait = 100 * time.Millisecond
 	clearOTELEnv(t)
 	type send func(context.Context) error
 	spans := func(e sdktrace.SpanExporter, err error) (send, error) {
@@ -70,21 +72,15 @@ func TestGRPCExportersReconnectSoon(t *testing.T) {
 				return export(ctx)
 			}
 			go func() { _ = try() }() // starts the first attempt to connect
-			var last time.Time
-			for i := range 7 {
-				_ = lis.(*net.TCPListener).SetDeadline(time.Now().Add(15 * time.Second))
+			// 7 seconds or more with gRPC's own waits, little over 1 with the limit.
+			_ = lis.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
+			for i := range 5 {
 				conn, err := lis.Accept()
 				if err != nil {
 					t.Errorf("%s: attempt %d to connect: %v", name, i+1, err)
 					return
 				}
 				conn.Close()
-				// 5 seconds, 20% jitter, and some time for a busy machine.
-				if wait := time.Since(last); i > 0 && wait > 7500*time.Millisecond {
-					t.Errorf("%s: waited %s before attempt %d to connect", name, wait, i+1)
-					return
-				}
-				last = time.Now()
 			}
 
 			_ = lis.(*net.TCPListener).SetDeadline(time.Time{})
@@ -96,8 +92,8 @@ func TestGRPCExportersReconnectSoon(t *testing.T) {
 			defer srv.Stop()
 			back := time.Now()
 			for err = try(); err != nil; err = try() {
-				if time.Since(back) > 10*time.Second {
-					t.Errorf("%s: exports still fail 10 seconds after the collector is back: %v", name, err)
+				if time.Since(back) > 5*time.Second {
+					t.Errorf("%s: exports still fail 5 seconds after the collector is back: %v", name, err)
 					return
 				}
 				time.Sleep(100 * time.Millisecond)

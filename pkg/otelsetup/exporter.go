@@ -338,12 +338,14 @@ func (p prepared) retry() (initial, max, elapsed time.Duration) {
 	return time.Second, 30 * time.Second, p.Retry.MaxElapsed
 }
 
-// grpcReconnect limits the wait between two attempts to connect to a collector
-// that is down. gRPC's own limit is 2 minutes, and until the next attempt every
-// export fails with the old error, also when the collector is back.
+// grpcReconnectWait is the longest wait between two attempts to connect to a
+// collector that is down. gRPC's own is 2 minutes, and until the next attempt
+// every export fails with the old error, also when the collector is back.
+var grpcReconnectWait = 5 * time.Second // a variable for the tests
+
 func grpcReconnect() grpc.DialOption {
 	b := backoff.DefaultConfig
-	b.MaxDelay = 5 * time.Second
+	b.MaxDelay = grpcReconnectWait
 	// gRPC's default for MinConnectTimeout, which is 0 when not set here.
 	return grpc.WithConnectParams(grpc.ConnectParams{Backoff: b, MinConnectTimeout: 20 * time.Second})
 }
