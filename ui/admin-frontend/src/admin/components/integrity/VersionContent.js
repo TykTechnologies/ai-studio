@@ -6,7 +6,7 @@ import { diffParts } from "../apps/promptTemplates/templateDiff";
 import { VisibleRun, monoBlockSx } from "../apps/promptTemplates/VisibleText";
 import { apiError } from "../coding-agents/format";
 import { integrityService } from "../../services/integrityService";
-import { NO_TEXT } from "./integrityText";
+import { NO_TEXT, NO_TEXT_YET } from "./integrityText";
 
 // Without the summary of VisibleText: the server writes hidden characters out, such
 // as <U+202E>, so it would call them plain ASCII.
@@ -50,7 +50,14 @@ const Loaded = ({ alertId }) => {
   }
   if (!data) return <CircularProgress size={24} aria-label="Loading the text" />;
   const { current, previous } = data;
-  if (current.state !== "shown") return <Alert severity="info">{NO_TEXT[current.state] || "There is no text."}</Alert>;
+  if (current.state !== "shown") {
+    return (
+      <Alert severity="info">
+        {NO_TEXT[current.state] || "There is no text."}
+        {current.state === "not_captured" && ` ${NO_TEXT_YET}`}
+      </Alert>
+    );
+  }
   if (previous?.state === "shown") return <Diff before={previous.text || ""} after={current.text || ""} />;
   return (
     <>

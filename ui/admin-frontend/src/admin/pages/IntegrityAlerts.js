@@ -377,7 +377,7 @@ const IntegrityPage = () => {
       <Title />
       <ContentBox>
         <Typography variant="bodyMediumDefault" component="p" sx={{ mb: 2 }}>
-          An alert blocks nothing: the agent already has the text when you see it. Alerts need the context ledger, which is off by default.
+          An alert blocks nothing: the agent already has the text when you see it. Alerts need the context ledger, which is off by default. Only calls through an Enterprise Microgateway that is connected to AI Studio are checked.
         </Typography>
         <LedgerOff />
         <Tabs value={tab} onChange={(_, t) => setParams(t === "alerts" ? {} : { tab: t })} sx={{ mb: 2 }} aria-label="Integrity">
