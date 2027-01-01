@@ -4,7 +4,12 @@ A coding agent that isn't pointed at AI Studio doesn't show up in its analytics.
 
 This is an Enterprise feature.
 
-**What the figures are for:** [Developer Costs](./coding-agent-developer-costs.md) shows them for each person and team, beside the calls through your gateways. On the page **Vendor usage** you manage the connectors, seat prices and the users of GitHub Copilot. It shows how far each connector has imported and why one failed, but no figures.
+**What the figures are for:**
+
+- [Bypass Findings](./coding-agent-bypass-findings.md) compares them with the calls through your gateways, and shows who seems to use an agent without the gateway.
+- [Developer Costs](./coding-agent-developer-costs.md) shows them for each person and team, beside the calls through your gateways.
+
+On the page **Vendor usage** you manage the connectors, seat prices and the users of GitHub Copilot. It shows how far each connector has imported and why one failed, but no figures.
 
 > **It is the vendor's report, not a measurement.** AI Studio can't check it, and each vendor leaves something out. See [What each vendor reports](#what-each-vendor-reports).
 
@@ -137,7 +142,7 @@ The page shows **Failed** and the reason. AI Studio tries again every hour, and 
 ## Personal data
 
 - The stored figures name people by their email address at the vendor, or by the vendor's ID. For GitHub Copilot, it is the user name and ID. **These can be people without an AI Studio account.**
-- AI Studio doesn't delete imported figures by age. Deleting a user in AI Studio doesn't delete them either. They go when you delete the connector.
+- AI Studio doesn't delete imported figures by age. Deleting a user in AI Studio doesn't delete them either. They go when you delete the connector. [Bypass findings](./coding-agent-bypass-findings.md#personal-data) about a person go with their AI Studio user, and stay when you delete the connector.
 - Who a GitHub user is in AI Studio goes when you delete that AI Studio user, or with **Remove**. It stays when you delete the connector, so that a new one can use it. Everybody with `vendor-usage` read sees these names and addresses.
 - The vendor goes on reporting a person until you remove them there.
 
@@ -172,6 +177,7 @@ In the Community Edition, these routes answer 402. Changes to connectors are in 
 
 ## See also
 
+- [Bypass Findings](./coding-agent-bypass-findings.md): who seems to use an agent without the gateway or its policy
 - [Developer Costs](./coding-agent-developer-costs.md): what coding agents cost per person and team
 - [Coding Agents](./coding-agents.md): what AI Studio knows from the calls through the gateway
 - [Cost by Repository](./coding-agent-repository-cost.md)

@@ -316,6 +316,8 @@ Open sessions were tested with a changed deny rule in `permissions`, in Claude C
 
 The page shows what AI Studio served, not what a client enforces. For example, an open Codex session can be **Current** and still use the rules it started with. It does not list clients that don't sign in to AI Studio, and an entry goes when its sign-in ends. With the API, this is `GET /policy-clients`.
 
+To be told when calls come without the policy that applies to the developer, see [Bypass Findings](./coding-agent-bypass-findings.md#how-no-verified-policy-is-decided).
+
 ### When AI Studio cannot be reached
 
 Agents that get their settings from AI Studio depend on it. Run several AI Studio replicas. Microgateways do not serve settings.

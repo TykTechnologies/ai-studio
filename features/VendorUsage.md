@@ -1,6 +1,6 @@
 # Vendor Usage (TAS-112, Enterprise)
 
-Connectors import what the vendors of coding agents report about use and cost, for each person or key and UTC day. This covers use that doesn't go through a gateway. Developer costs (TAS-116, [below](#developer-costs)) reports them. User documentation: [Vendor Usage](../docs/site/docs/coding-agent-vendor-usage.md), [Developer Costs](../docs/site/docs/coding-agent-developer-costs.md).
+Connectors import what the vendors of coding agents report about use and cost, for each person or key and UTC day. This covers use that doesn't go through a gateway. [Bypass findings](#bypass-findings) compares them with the gateways' calls, and developer costs (TAS-116, [below](#developer-costs)) reports them. User documentation: [Vendor Usage](../docs/site/docs/coding-agent-vendor-usage.md), [Bypass Findings](../docs/site/docs/coding-agent-bypass-findings.md), [Developer Costs](../docs/site/docs/coding-agent-developer-costs.md).
 
 ## Parts
 
@@ -11,7 +11,8 @@ Connectors import what the vendors of coding agents report about use and cost, f
 | Import | `import.go`: started by `pkg/studio` on every replica, runs on the leader only |
 | Matching to Studio users | `match.go`: by email address, in memory; imported rows hold no user ID. `identities.go`: for a vendor without addresses (`Vendor.NoEmail`, GitHub Copilot), an administrator maps the vendor's ID of the account (`vendor_identities`) |
 | API and UI | `api/vendor_connector_handlers.go`, `ui/admin-frontend/src/admin/pages/VendorUsage.js` |
-| Tables | `vendor_connectors`, `vendor_usage_days`, `vendor_identities`, `vendor_seat_prices` (`models/vendor_usage.go`); `agent_spend_days` and `agent_spend_state` (`models/agent_spend.go`) |
+| Tables | `vendor_connectors`, `vendor_usage_days`, `vendor_identities`, `vendor_seat_prices` (`models/vendor_usage.go`); `bypass_findings` (`models/vendor_usage.go`); `agent_spend_days` and `agent_spend_state` (`models/agent_spend.go`) |
+| Bypass findings | `services/bypassfindings`: `sources.go` (what the vendors and the gateways saw), `findings.go` (the daily pass, storing, status), `unverifiable.go` (calls with an App key or an external token); `api/bypass_finding_handlers.go`, `pages/BypassFindings.js`; notifications in `services/agentintegrity/notify.go` |
 | Developer costs | `services/developercosts`: `roller.go` counts the gateways' costs, `report.go` makes the report; `api/developer_cost_handlers.go`, `pages/DeveloperCosts.js`, `components/vendorusage/SeatPrices.js` |
 
 ## Rules
@@ -34,6 +35,18 @@ Connectors import what the vendors of coding agents report about use and cost, f
 - **Copilot features without amounts** (`copilotFlags`) are stored as one product per feature, such as `copilot_cloud_agent`, only for users without prompts, requests, tokens and credits that day.
 - **A deleted user's gateway costs stay** in `agent_spend_days`, as their chat records do, and are shown together as deleted users. Vendors' rows match live users only, so those of a deleted user are listed under the vendor's address or user name.
 
+## Bypass findings
+
+- **The pass** runs on the leader once per UTC day, an hour later again if it failed, over the last 7 whole days. Looking at a day twice changes nothing: a finding is one row per type, vendor, actor and agent type, or per user without an actor.
+- **`not_on_gateway`, `unknown_key`** come from `vendor_usage_days`, without the days before the connector was made and without `models.VendorCostProducts`. A user with a verified call of that agent type on the day is not reported. For a product whose calls the gateway doesn't detect (`vendorusage.Product.Detected`), any call of the user counts. An actor that an administrator marked as the gateway's own is left out.
+- **`unverified_policy`** counts only calls with a coding agent's sign-in (`agent_type_source` `token`), and only when a published policy certainly was due: every sign-in the user has with that agent has one, and the client had the time to fetch it (`models.PolicyFetchDeadline`). Assignments and teams have no history, so what isn't certain is left out.
+- **`old_client`** are calls with an `agent_version_flag` and a verified user.
+- **Status:** `acknowledged` opens again after more than 30 days without it, for another policy pack, or if the actor was the address of a deleted user and a new one has it now. If the address moves between two live users, or an administrator maps the actor to another user, the finding goes to that user with its status. An acknowledged key stays known. `gateway` never opens.
+- **Users:** matched as for the rest of vendor usage. Findings about a user are deleted with the user.
+- **Event:** `agent.governance.bypass_finding.opened`, payload `BypassFindingV1`, through the governance outbox in the transaction that opens the finding. It has IDs, and neither the vendor's address nor the key.
+- **Calls that can't have a verified policy** (App key, user's key, external token) are no findings. `UnverifiableCounts` counts them per agent type, in the background, once a day on each replica, when somebody asks.
+- **Access:** `vendor-usage` read and write. Names of Studio users need `users` read; the actor is the vendor's data and is shown to every reader.
+
 ## Add a vendor
 
-Add a `Vendor` to `vendors` in `vendor.go`, with `Fetch` and `Test`, and invented example answers in `testdata/vendor_usage`. Say in `Notes` what the vendor can't report, and whether the connector was checked with a real account.
+Add a `Vendor` to `vendors` in `vendor.go`, with `Fetch` and `Test`, its products to `products.go`, and invented example answers in `testdata/vendor_usage`. Say in `Notes` what the vendor can't report, and whether the connector was checked with a real account.
