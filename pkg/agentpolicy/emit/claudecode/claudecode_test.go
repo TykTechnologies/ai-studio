@@ -775,6 +775,21 @@ func TestDefaultsTheUserCannotChange(t *testing.T) {
 	assert.Equal(t, map[emit.Field][]emit.WarningCode{"": {emit.WarnRequires}, "hooks.commands": always, "permissions.ask": always, "permissions.deny": always},
 		mustCompile(t, emit.Machine, sections).warnings)
 	assert.Empty(t, mustCompile(t, emit.User, sections).warnings)
+
+	// Locked tool rules keep the user's own hooks out too.
+	const both = `"hooks":{"enforcement":%q,"commands":[{"event":"stop","command":"x"}]},"tool_rules":{"enforcement":%q,"rules":[{"id":"a","rule":"shell:rm *","outcome":"deny"}]}`
+	const own, none = "only add their own", "nor add their own"
+	for _, tt := range []struct{ hooks, rules, want string }{{"default", "default", own}, {"default", "lock", none}, {"lock", "default", ""}, {"lock", "lock", ""}} {
+		r := mustCompile(t, emit.Machine, fmt.Sprintf(both, tt.hooks, tt.rules))
+		var codes []emit.WarningCode
+		if tt.want != "" {
+			codes = always
+		}
+		assert.Equal(t, codes, r.warnings["hooks.commands"], tt)
+		for _, text := range []string{own, none} {
+			assert.Equal(t, text == tt.want, strings.Contains(r.messages, text), "%s: %s", tt, text)
+		}
+	}
 }
 
 // Telemetry that is off, or logs no prompts, says so: the user's environment

@@ -558,7 +558,12 @@ func (c *compiler) hooks() {
 	}
 	if c.locksHooks() {
 		c.machine["allowManagedHooksOnly"] = true
-	} else if c.Managed() && commands {
+	}
+	switch {
+	case !c.Managed() || !commands || c.Locks(h.Section):
+	case c.locksHooks():
+		c.out.Warn(emit.WarnAlwaysLocked, "hooks.commands", "The policy lets the user change this, but its tool rules are locked. The user can then neither turn these hooks off nor add their own.")
+	default:
 		c.out.Warn(emit.WarnAlwaysLocked, "hooks.commands", "The policy lets the user change this, but the user cannot turn these hooks off, only add their own.")
 	}
 	if t != nil && c.Managed() {
