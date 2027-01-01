@@ -328,7 +328,7 @@ While it deleted, a cost report over 7 days took about 20% longer.
 
 > **TO DO before 2.4.0 (TAS-108):** how much longer it takes until a new record is stored while old ones are deleted, and the figures for SQLite.
 
-**Avoid long queries on PostgreSQL during a big clean-up.** While one is open, PostgreSQL can't clean up deleted rows. The first search after a restart or on a new day can then take minutes on a large table, and go past the five minutes of a run.
+**Avoid long queries on PostgreSQL during a big clean-up.** The deletion goes on while a long report or a forgotten transaction is open, but PostgreSQL can't use the space of the deleted rows again until it ends. The first search after a restart or on a new day can then take minutes on a large table, and go past the five minutes of a run.
 
 ## Backups
 

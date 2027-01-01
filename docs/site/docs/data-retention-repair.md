@@ -217,6 +217,8 @@ If you want to keep the remaining records, don't release the day. Removing the p
 
 Back up the whole database. On SQLite, stop AI Studio and copy the database file, with its `-wal` and `-shm` files if they exist.
 
+The backup has everything in the database, also the records that should expire. Store it where only administrators can read it, and delete it once the day is repaired and you have [checked the result](#_5-check-the-result).
+
 On PostgreSQL, a second dump of the four tables is easier to read if you need to look something up later:
 
 ```bash
@@ -315,6 +317,8 @@ WHERE date(s.day) = :day AND s.records = :summed AND s.purged = :deleted
     HAVING SUM(l) > SUM(t) OR SUM(lt) > SUM(tt) OR (SUM(l) = SUM(t) AND SUM(lt) <> SUM(tt)));
 ```
 :::
+
+On PostgreSQL, if the statement seems to hang, another session holds a lock. Cancel it with Ctrl+C: nothing has changed, and you can try again.
 
 On PostgreSQL, it must say `UPDATE 1`. On SQLite, it prints nothing: read the [numbers](#numbers) again, and `purged` must now be `records` minus `left_now`.
 
@@ -474,6 +478,8 @@ SELECT changes() AS released;
 COMMIT;
 ```
 :::
+
+On PostgreSQL, if the statement seems to hang, another session holds a lock. Cancel it with Ctrl+C: nothing has changed, and you can try again.
 
 On PostgreSQL, it must say `UPDATE 1`, and on SQLite, `released` must be 1. Read the [numbers](#numbers) again right away:
 
