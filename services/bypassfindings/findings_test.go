@@ -319,6 +319,35 @@ func TestOnGateway_Postgres(t *testing.T) {
 	})
 }
 
+// The client says its version. However many there are in a day, only some are kept,
+// and what was wrong with any of the calls is reported.
+func TestOnGateway_ManyVersions_Postgres(t *testing.T) {
+	eachEngine(t, func(w world) {
+		u := w.user("a@example.com")
+		w.pack("acme", "1", day(1))
+		w.assign("claude_code", "acme", day(1))
+		w.session(u, "claude_code", "acme", day(1))
+		for i := range maxVersions + 2 {
+			r := signIn(u, "claude-code", 5)
+			if i > maxVersions {
+				r = noPolicy(u, "claude-code", 5)
+			}
+			r.AgentTypeVersion, r.AgentVersionFlag = fmt.Sprintf("0.%02d", i), "below_floor"
+			w.call(r)
+		}
+		calls, err := flaggedCalls(w.db, day(5))
+		require.NoError(w, err)
+		require.Len(w, calls, 1)
+		assert.Len(w, calls[0].Versions, maxVersions)
+		assert.Equal(w, "0.00", calls[0].Versions[0])
+		w.pass(today)
+		got := w.findings()
+		require.Len(w, got, 2)
+		assert.Contains(w, got[0], fmt.Sprintf("old_client|||claude_code|%d|0.00, 0.01", u))
+		assert.Equal(w, fmt.Sprintf("unverified_policy|||claude_code|%d|acme|open|5-5", u), got[1])
+	})
+}
+
 // A missing policy is only reported for a time when a published one was certainly
 // meant for the user.
 func TestUnverifiedPolicy_Postgres(t *testing.T) {
@@ -347,11 +376,17 @@ func TestUnverifiedPolicy_Postgres(t *testing.T) {
 
 		// A pilot team for Claude Code. The sign-in shows since when a member has it.
 		outside, member, joined, unsure := calls("outside", "claude-code"), calls("member", "claude-code"), calls("joined", "claude-code"), calls("unsure", "claude-code")
+		abroad := calls("abroad", "claude-code")
 		w.session(outside, "claude_code", "", day(1))
 		w.session(member, "claude_code", "pilot", day(1))
 		w.session(joined, "claude_code", "pilot", day(7).Add(time.Hour))
 		w.session(unsure, "claude_code", "", day(1)) // in the team, for nobody knows how long
-		pilot := team("claude_code", "pilot", member, joined, unsure)
+		w.session(abroad, "claude_code", "pilot", day(1))
+		pilot := team("claude_code", "pilot", member, joined, unsure, abroad)
+		// Another sign-in ended on the first of the days, which was still the day
+		// before where Studio runs.
+		there := day(3).Add(2 * time.Hour).In(time.FixedZone("", -5*3600))
+		w.create(&models.RefreshToken{TokenHash: "c", FamilyID: "abroad", UserID: abroad, ExpiresAt: today.AddDate(0, 0, 9), RevokedAt: &there, SignInBinding: models.SignInBinding{AgentType: "claude_code"}})
 
 		// Everyone, but with a pack that has no version, or only since later, or
 		// for teams of a rollout.
@@ -396,6 +431,7 @@ func TestUnverifiedPolicy_Postgres(t *testing.T) {
 		assert.Equal(w, map[string]string{
 			"member": "unverified_policy pilot 03",
 			"joined": "unverified_policy pilot 08",
+			"abroad": "unverified_policy pilot 04",
 			"late":   "unverified_policy late 07",
 			// Not from when the sign-in had its policy, the 2nd.
 			"ended":   "unverified_policy late 08",

@@ -58,6 +58,9 @@ func TestUnverifiable_Postgres(t *testing.T) {
 		w.pass(today)
 		assert.Empty(w, w.findings())
 
+		// One more than are counted in a day.
+		calls(3, authidentity.CredentialAppSecret, "made_up_z", in(7), proxy)
+		calls(1, authidentity.CredentialAppSecret, "made_up_z", in(8), proxy)
 		var many []models.LLMChatRecord
 		for i := range maxTypesADay {
 			many = append(many, models.LLMChatRecord{TimeStamp: in(8), InteractionType: proxy, AnalyticsIdentity: models.AnalyticsIdentity{CredentialType: "app_secret", AgentTypeID: fmt.Sprintf("made_up_%d", i)}})
@@ -68,6 +71,7 @@ func TestUnverifiable_Postgres(t *testing.T) {
 		assert.True(w, got.More)
 		assert.Len(w, got.Calls, maxCalls)
 		assert.Equal(w, int64(4), got.Calls[0].Calls)
+		assert.Contains(w, got.Calls, UnverifiableCalls{CredentialAppKey, "made_up_z", 3, day(7)})
 	})
 }
 

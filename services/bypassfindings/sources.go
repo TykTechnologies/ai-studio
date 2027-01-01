@@ -109,15 +109,26 @@ func (s sightings) atVendors(db *gorm.DB, from, to time.Time) error {
 	for _, g := range gateways {
 		own[vendorActor{g.Vendor, g.Actor}] = true
 	}
-	var rows []models.VendorUsageDay
-	if err := db.Select("connector_id", "vendor", "product", "day", "actor_type", "actor").
-		Where("day >= ? AND day < ? AND actor <> '' AND product NOT IN ?", from, to, models.VendorCostProducts).Order("day, id").Find(&rows).Error; err != nil {
-		return err
+	// Day by day, since a vendor can report several rows per user and day.
+	for day := from; day.Before(to); day = day.AddDate(0, 0, 1) {
+		var rows []models.VendorUsageDay
+		if err := db.Select("connector_id", "vendor", "product", "actor_type", "actor").
+			Where("day >= ? AND day < ? AND actor <> '' AND product NOT IN ?", day, day.AddDate(0, 0, 1), models.VendorCostProducts).Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		rows = slices.DeleteFunc(rows, func(r models.VendorUsageDay) bool {
+			start, there := made[r.ConnectorID]
+			return !there || day.Before(start) || own[vendorActor{r.Vendor, r.Actor}]
+		})
+		if err := s.atVendorsOn(db, day, rows); err != nil {
+			return err
+		}
 	}
-	rows = slices.DeleteFunc(rows, func(r models.VendorUsageDay) bool {
-		start, there := made[r.ConnectorID]
-		return !there || r.Day.Before(start) || own[vendorActor{r.Vendor, r.Actor}]
-	})
+	return nil
+}
+
+// atVendorsOn is atVendors for the rows of a day.
+func (s sightings) atVendorsOn(db *gorm.DB, day time.Time, rows []models.VendorUsageDay) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -130,16 +141,17 @@ func (s sightings) atVendors(db *gorm.DB, from, to time.Time) error {
 	people := map[string]*vendorusage.People{}
 	for vendor, a := range actors {
 		slices.Sort(a)
+		var err error
 		if people[vendor], err = vendorusage.LoadPeople(db, vendor, slices.Compact(a)); err != nil {
 			return err
 		}
 	}
-	calls, err := gatewayCalls(db, from, to)
+	calls, err := gatewayCalls(db, day)
 	if err != nil {
 		return err
 	}
 	for _, r := range rows {
-		day, p := models.UTCDay(r.Day), products[r.Product]
+		p := products[r.Product]
 		on := sighting{Type: models.BypassUnknownKey, Vendor: r.Vendor, Actor: r.Actor, AgentType: p.agentType}
 		if r.ActorType == models.VendorActorUser {
 			on.Type, on.UserID = models.BypassNotOnGateway, people[r.Vendor].UserID(r.Actor, day)
@@ -147,7 +159,7 @@ func (s sightings) atVendors(db *gorm.DB, from, to time.Time) error {
 			if p.detected {
 				agent = p.agentType
 			}
-			if on.UserID != 0 && calls[call{on.UserID, day, agent}] {
+			if on.UserID != 0 && calls[call{on.UserID, agent}] {
 				continue
 			}
 		}
@@ -156,35 +168,32 @@ func (s sightings) atVendors(db *gorm.DB, from, to time.Time) error {
 	return nil
 }
 
-// call is that a user had a call with an agent type ("" for any) on a day.
+// call is that a user had a call with an agent type ("" for any).
 type call struct {
 	user      uint
-	day       time.Time
 	agentType string
 }
 
-// gatewayCalls returns who called through a gateway, day by day. An App's owner is
+// gatewayCalls returns who called through a gateway on a day. An App's owner is
 // not its caller: only the user of the request counts.
-func gatewayCalls(db *gorm.DB, from, to time.Time) (map[call]bool, error) {
+func gatewayCalls(db *gorm.DB, day time.Time) (map[call]bool, error) {
+	usage, err := models.ReadUsage(db, day, day.AddDate(0, 0, 1))
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		UserID    uint
+		AgentType string
+	}
+	if err := usage.Query.Select("identity_user_id AS user_id, COALESCE(agent_type_id, '') AS agent_type").
+		Where("identity_user_id IS NOT NULL").Group("identity_user_id, COALESCE(agent_type_id, '')").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
 	out := map[call]bool{}
-	for day := from; day.Before(to); day = day.AddDate(0, 0, 1) {
-		usage, err := models.ReadUsage(db, day, day.AddDate(0, 0, 1))
-		if err != nil {
-			return nil, err
-		}
-		var rows []struct {
-			UserID    uint
-			AgentType string
-		}
-		if err := usage.Query.Select("identity_user_id AS user_id, COALESCE(agent_type_id, '') AS agent_type").
-			Where("identity_user_id IS NOT NULL").Group("identity_user_id, COALESCE(agent_type_id, '')").Scan(&rows).Error; err != nil {
-			return nil, err
-		}
-		for _, r := range rows {
-			out[call{r.UserID, day, ""}] = true
-			if r.AgentType != "" {
-				out[call{r.UserID, day, models.DiscoveredAgentTypeID(r.AgentType)}] = true
-			}
+	for _, r := range rows {
+		out[call{r.UserID, ""}] = true
+		if r.AgentType != "" {
+			out[call{r.UserID, models.DiscoveredAgentTypeID(r.AgentType)}] = true
 		}
 	}
 	return out, nil
@@ -227,7 +236,10 @@ func (s sightings) onGateway(db *gorm.DB, from, to time.Time) error {
 			}
 			on := sighting{Type: models.BypassOldClient, AgentType: models.DiscoveredAgentTypeID(c.AgentType), UserID: c.UserID}
 			if c.Flagged {
-				s.add(on, day, c.Version)
+				s.add(on, day, "")
+				for _, v := range c.Versions {
+					s.add(on, day, v)
+				}
 			}
 			if p, ok := due[signedIn{c.UserID, on.AgentType}]; ok && c.NoPolicy && !day.Before(p.from) {
 				on.Type = models.BypassUnverifiedPolicy
@@ -322,6 +334,9 @@ func duePolicies(db *gorm.DB, users []uint, begin, now time.Time) (map[signedIn]
 // endedSignIns returns when the users last ended a sign-in with an agent, by
 // signing out or letting it expire, since begin. The refresh tokens of those stay.
 func endedSignIns(db *gorm.DB, users []uint, live []models.PolicyClient, begin time.Time) (map[signedIn]time.Time, error) {
+	// The times are in local time, and SQLite compares text. One from before begin
+	// changes nothing.
+	begin = begin.AddDate(0, 0, -1)
 	lives := map[string]bool{}
 	for _, c := range live {
 		lives[c.FamilyID] = true
@@ -347,12 +362,18 @@ func endedSignIns(db *gorm.DB, users []uint, live []models.PolicyClient, begin t
 	return out, nil
 }
 
+// flaggedCall is what was wrong with the calls of a user with an agent type on a
+// day.
 type flaggedCall struct {
 	UserID            uint
 	AgentType         string
-	Version           string
+	Versions          []string // that were flagged, at most maxVersions
 	Flagged, NoPolicy bool
 }
+
+// maxVersions is how many versions are kept of a flaggedCall: the client says
+// which it has.
+const maxVersions = 20
 
 // flaggedCalls reads the chat records of a day. A call with an App's key or an
 // outside token can't have a verified policy, so only a coding agent's sign-in,
@@ -360,19 +381,37 @@ type flaggedCall struct {
 func flaggedCalls(db *gorm.DB, day time.Time) ([]flaggedCall, error) {
 	noPolicy := "agent_type_source = '" + string(authidentity.AgentTypeToken) + "' AND COALESCE(managed_policy_verification, '') <> '" + string(authidentity.VerificationVerified) + "'"
 	flagged := "COALESCE(agent_version_flag, '') <> ''"
-	columns := "identity_user_id, agent_type_id, " +
-		"CASE WHEN " + flagged + " THEN COALESCE(agent_type_version, '') ELSE '' END, " +
-		"CASE WHEN " + flagged + " THEN 1 ELSE 0 END, CASE WHEN " + noPolicy + " THEN 1 ELSE 0 END"
-	var out []flaggedCall
-	err := db.Model(&models.LLMChatRecord{}).
-		Select("identity_user_id AS user_id, agent_type_id AS agent_type, "+
-			"CASE WHEN "+flagged+" THEN COALESCE(agent_type_version, '') ELSE '' END AS version, "+
-			"CASE WHEN "+flagged+" THEN 1 ELSE 0 END AS flagged, CASE WHEN "+noPolicy+" THEN 1 ELSE 0 END AS no_policy").
+	version := "CASE WHEN " + flagged + " THEN COALESCE(agent_type_version, '') ELSE '' END"
+	rows, err := db.Model(&models.LLMChatRecord{}).
+		Select("identity_user_id AS user_id, agent_type_id AS agent_type, "+version+" AS version, "+
+			"MAX(CASE WHEN "+flagged+" THEN 1 ELSE 0 END) AS flagged, MAX(CASE WHEN "+noPolicy+" THEN 1 ELSE 0 END) AS no_policy").
 		Where(models.TimeRange(db, "time_stamp", day, day.AddDate(0, 0, 1))).
 		Where("identity_user_id IS NOT NULL AND subject_verification = ? AND agent_type_id <> ''", string(authidentity.VerificationVerified)).
 		Where("(" + flagged + ") OR (" + noPolicy + ")").
-		Group(columns).Order("identity_user_id, agent_type_id").Scan(&out).Error
-	return out, err
+		Group("identity_user_id, agent_type_id, " + version).Order("user_id, agent_type, version").Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	// One by one, and every row counts, also one whose version isn't kept.
+	var out []flaggedCall
+	for rows.Next() {
+		var user uint
+		var agentType, v string
+		var isFlagged, isWithout int
+		if err := rows.Scan(&user, &agentType, &v, &isFlagged, &isWithout); err != nil {
+			return nil, err
+		}
+		if n := len(out); n == 0 || out[n-1].UserID != user || out[n-1].AgentType != agentType {
+			out = append(out, flaggedCall{UserID: user, AgentType: agentType})
+		}
+		c := &out[len(out)-1]
+		c.Flagged, c.NoPolicy = c.Flagged || isFlagged != 0, c.NoPolicy || isWithout != 0
+		if v != "" && len(c.Versions) < maxVersions {
+			c.Versions = append(c.Versions, v)
+		}
+	}
+	return out, rows.Err()
 }
 
 func liveUsers(db *gorm.DB, users []uint) (map[uint]bool, error) {
