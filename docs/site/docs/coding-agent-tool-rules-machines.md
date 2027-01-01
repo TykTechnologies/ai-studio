@@ -63,6 +63,7 @@ To remove the hook, remove the profile, registry value or policy with the settin
 | The machine | Rules that apply |
 |---|---|
 | Nobody has signed in with `tyk-ai` yet, or the user ran `tyk-ai logout` | All starting rules, however old they are |
+| Someone has just signed in, also the same person again | The starting rules, until `tyk-ai` has fetched the user's rules. It does that right after the sign-in, usually within seconds |
 | Signed in | Those of the policy that applies to the user. If none applies, there are no rules, and the starting rules don't apply either |
 | Signed in, but AI Studio can't be reached | The last ones it fetched, for up to 7 days |
 | No valid copy: it has expired, or was changed | Only the starting rules with **Block when a check fails** |
@@ -92,6 +93,8 @@ If the policy has tool rules, the hook also checks its lists of MCP servers. In 
 Decisions are kept on the machine first and sent when a session starts, then about once an hour while the agent is used. The last ones of a day may come only with the next session.
 
 - **Decisions made before the first sign-in wait on the machine.** They are recorded for whoever signs in next for that agent on that account of the machine, also after a sign-out. If several people share the account, that may be someone else. If nobody signs in, AI Studio never gets them.
+- **If another person signs in on the same account of the machine,** the decisions of the one before stay on the machine. They are sent when that person signs in there again for that agent, and never as someone else's. If that doesn't happen, AI Studio never gets them.
+- **Signing out and in again** as the same person loses nothing.
 - **Decisions older than the [retention time](./coding-agent-tool-rules.md#how-long-decisions-are-kept)** are dropped when they arrive.
 - **If the queue is full,** at 4 MB, which is several thousand decisions, the least important are dropped first: calls that no rule decided, then allowed ones. The compliance event `tool_rule.decisions_lost` says how many. The number comes from the machine.
 - **If a user sends too much,** for example from several machines with a backlog, `tyk-ai` waits and sends the rest later. Nothing is lost by that.
@@ -108,7 +111,7 @@ Decisions are kept on the machine first and sent when a session starts, then abo
 | `mcp_server_unclear` | The tool's name fits several MCP servers, and not all of them are allowed. Allow each of them, or give the tool a name without two underscores in a row |
 | `path_unresolved` | It isn't known where the path leads, for example to a network share |
 | `input_truncated` | The agent passed on only part of the input |
-| `rules_missing` | There were no rules from AI Studio, so the starting rules applied. Usually nobody is signed in |
+| `rules_missing` | There were no rules from AI Studio, so the starting rules applied. Usually nobody is signed in, or someone has only just signed in |
 | `rules_expired`, `rules_invalid` | There was no valid copy of the rules |
 | `The machine had an older copy of the rules, so it used those installed with it.` | See [Which rules apply](#which-rules-apply) |
 | `deadline`, `hook_error` | The check took too long or failed |
