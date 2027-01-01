@@ -155,6 +155,7 @@ func TestQueue_FullCallIDs(t *testing.T) {
 				d.Outcome = "deny"
 			}
 		})))
+		require.NoError(t, q.MakeRoom(t.Context()))
 		info, err := os.Stat(q.path("queue.jsonl"))
 		require.NoError(t, err)
 		require.LessOrEqual(t, info.Size(), q.limit)

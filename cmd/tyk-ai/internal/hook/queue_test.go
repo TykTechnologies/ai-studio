@@ -131,6 +131,7 @@ func TestQueue_Full(t *testing.T) {
 	add := func(n int, outcome, gap string) {
 		for range n {
 			require.NoError(t, q.Add(t.Context(), line(added, outcome, gap)))
+			require.NoError(t, q.MakeRoom(t.Context()))
 			added++
 		}
 	}
@@ -401,6 +402,26 @@ func TestQueue_LargeOnesWait(t *testing.T) {
 	require.NoError(t, q.Send(t.Context(), s.send))
 }
 
+// TestQueue_OtherFails: the error is that of the other one if it does not get
+// through for another reason.
+func TestQueue_OtherFails(t *testing.T) {
+	q := Queue{Dir: t.TempDir(), Login: "l", User: "u"}
+	require.NoError(t, q.Add(t.Context(), decision("large", large)))
+	require.NoError(t, q.Add(t.Context(), decision("small")))
+	s, _ := behindLimit(1000)
+	offline := errors.New("no network")
+	err := q.Send(t.Context(), func(ctx context.Context, d []Decision) error {
+		if _, err := s.answer(d); err != nil {
+			return err
+		}
+		return offline
+	})
+	require.ErrorIs(t, err, offline)
+	require.NotErrorIs(t, err, ErrRefused)
+	assert.Empty(t, q.dropped("dropped.json"))
+	require.ErrorIs(t, q.Send(t.Context(), s.send), ErrGivenUp, "both are still there")
+}
+
 // TestQueue_GivenUpWhileHooksCount: both change the same number.
 func TestQueue_GivenUpWhileHooksCount(t *testing.T) {
 	const each = 50
@@ -438,7 +459,7 @@ func TestQueue_NothingGetsThrough(t *testing.T) {
 	for range 3 {
 		*tries = 0
 		require.ErrorIs(t, q.Send(t.Context(), s.send), ErrRefused)
-		assert.LessOrEqual(t, *tries, 13)
+		assert.LessOrEqual(t, *tries, 13, "9 from 400 down to 1, and 4 others alone")
 	}
 	assert.Empty(t, q.dropped("dropped.json"))
 	s, _ = behindLimit(1 << 20)
@@ -541,7 +562,9 @@ func TestQueue_ManyRefused(t *testing.T) {
 	// The last ones wait if no other one is left.
 	left, err := readQueue(q.path("sending.jsonl"))
 	require.NoError(t, err)
-	assert.Equal(t, 10, q.dropped("dropped.json")["u"].Count+len(left))
+	lost := q.dropped("dropped.json")["u"].Count
+	assert.Positive(t, lost)
+	assert.Equal(t, 10, lost+len(left))
 }
 
 // TestQueue_GivenUpThenFails: some are given up, and a later upload fails. The

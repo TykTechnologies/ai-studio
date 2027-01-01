@@ -21,9 +21,10 @@ import (
 )
 
 // Budget is how long a decision may take, from the start of the program. It is
-// far less than the time that clients give a hook, after which they would let
-// the call run, or block it, without a record.
-const Budget = 300 * time.Millisecond
+// far less than the 10 seconds that clients give a hook, after which they would
+// let the call run, or block it, without a record. A decision normally takes a
+// few milliseconds: the rest is for a machine that is busy with other programs.
+const Budget = time.Second
 
 // maxPayload is the most that is read of an event.
 const maxPayload = 64 << 20
