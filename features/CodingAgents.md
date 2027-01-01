@@ -4,7 +4,7 @@ Which coding agent made a call, and the session it belongs to, in both editions 
 
 What a session's context was made of: [ContextLedger.md](ContextLedger.md).
 
-**Everything a client says about itself is information.** Detection, sessions and version flags never grant or refuse anything, and no decision (budget, limit, access) reads a session row.
+**Everything a client says about itself is information.** Detection, sessions and version flags never grant or raise a limit, and no decision reads a session row. A session ID may stop a session earlier: [session caps](Budgeting.md#session-caps-enterprise-tas-115).
 
 ## Parts
 

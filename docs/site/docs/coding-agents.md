@@ -9,7 +9,7 @@ AI Studio recognizes coding agents, such as Claude Code and Codex, by the header
 
 This works in both editions, for calls through AI Studio's own gateway and through Microgateways. There is nothing to turn on, and [Agent Call Tracing](./agent-tracing.md) can stay off.
 
-> **It is information, not access control.** A client can send any header. A detected agent is never treated as verified, and detection never allows or refuses a call. To have a verified agent type, use a [registered agent](./agent-identity.md#agents) or [sign-in from coding tools](./coding-agent-sign-in.md) (Enterprise).
+> **It is information, not access control.** A client can send any header. A detected agent is never treated as verified, and detection never allows a call or raises a limit. It can stop a session earlier, if you set a [session cap](./coding-agent-session-caps.md). To have a verified agent type, use a [registered agent](./agent-identity.md#agents) or [sign-in from coding tools](./coding-agent-sign-in.md) (Enterprise).
 
 ## What is recognized
 
@@ -193,7 +193,7 @@ Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of 
 ### Limits
 
 - There can be 100 custom and 200 discovered types. When the discovered list is full, a new type is added only if one not seen for 30 days can make room. The page warns you.
-- A discovered type is removed after 30 days without a call, unless a [policy pack](./coding-agent-policies.md) is assigned to it.
+- A discovered type is removed after 30 days without a call, unless a [policy pack](./coding-agent-policies.md) is assigned to it or it has a [session cap](./coding-agent-session-caps.md).
 - You can't delete a type while a policy pack is assigned to it. A deleted type that is still in use comes back as discovered. Usage records keep its ID.
 - **Calls (about)** is approximate. For exact numbers, use the coding sessions page or the identity usage report.
 - **Latest call's version** is not the highest version seen, but the one the latest call sent.
@@ -210,6 +210,8 @@ Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of 
 ## Budgets
 
 To give a coding agent its own budget code and limit, create a [project for it](./projects-admin.md#a-budget-for-each-coding-agent) (Enterprise).
+
+To stop a single session that runs away, set a [spend cap per coding session](./coding-agent-session-caps.md) (Enterprise).
 
 ## Rate limits
 

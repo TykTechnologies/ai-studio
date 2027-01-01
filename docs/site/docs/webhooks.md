@@ -77,6 +77,7 @@ Targets subscribe with glob patterns:
 | `agent.governance.*` | every event of coding-agent governance, such as `agent.governance.integrity_alert.opened`: a tool definition or instruction file [needs an administrator's look](./coding-agent-integrity-alerts.md) |
 | `budget.team.*` | every team budget alert: `budget.team.threshold` and `.over_allocated` |
 | `budget.project.*` | every project budget alert: `budget.project.threshold`, `.member_threshold` and `.over_allocated` |
+| `budget.identity.*` | every alert on the [budget of a user or agent type](./budgeting.md#budgets-per-user-and-per-agent-type-enterprise): `budget.identity.threshold` |
 
 The target editor lists the platform's system topics, the guardrail alert
 topics configured on filters and exceptions, the guardrail outcome topics,
@@ -129,6 +130,13 @@ the event's whole payload:
 - `member_threshold`: `app_id`, `app_name`, `user_id`, `user_name`, the
   `threshold` in percent, `spent`, `allocation`, `period_start` and `period_end`.
 - `over_allocated`: `allocated` and `budget`. A project's also has `user_id`.
+
+An alert on the budget of a user or agent type (`budget.identity.threshold`) has
+the `budget_id`, the `scope` (`user` or `agent_type`), the `key` (the user's or
+agent type's id), the `name`, the `threshold` in percent, `spent`, `budget`, the
+`mode`, `period`, `period_start`, `period_end` and `timestamp`. It never has an
+email address. [It can repeat](./budgeting.md#alerts) if no administrator
+receives notifications.
 
 `budget.sync`, which AI Studio sends to its Microgateways, is internal. No
 webhook gets it, not even one for `*` or `budget.*`.

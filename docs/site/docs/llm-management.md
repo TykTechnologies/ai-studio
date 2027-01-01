@@ -135,8 +135,8 @@ Tyk AI Studio allows setting spending limits to control AI costs, per monthly, w
 
 1.  Budgets are checked *before* an LLM request is forwarded by the Proxy.
 2.  The system calculates the current monthly spending for the relevant entity (LLM or App) based on data from the Analytics system.
-3.  If the current spending plus the estimated cost of the *incoming* request (if calculable, otherwise based on past usage) exceeds the budget, the request is blocked (e.g., 429 Too Many Requests).
-4.  The **Notification System** can be configured to send alerts when budget thresholds (e.g., 80%, 100%) are reached.
+3.  If the current spending plus the estimated cost of the *incoming* request (if calculable, otherwise based on past usage) exceeds the budget, the request is blocked (e.g., 403 Forbidden).
+4.  The **Notification System** can be configured to send alerts when budget [thresholds](./budgeting.md#alerts) (80% and 100% by default) are reached.
 
 **Configuration:**
 

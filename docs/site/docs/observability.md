@@ -154,6 +154,7 @@ conventions, and keep their own names:
 | `aistudio_agent_tokens_total` | `agent_type`, `request_class`, `vendor`, `type` | Tokens of calls with a known agent type. See [Agent token metric](#agent-token-metric) |
 | `aistudio_agent_sessions_not_recorded_total` | | [Coding sessions](./coding-agents.md#coding-sessions) that could not be stored. The usage of their calls is recorded |
 | `aistudio_agent_headers_invalid_total` | `agent_type`, `header` | Session headers of a recognized coding agent that were malformed and ignored, and unusable [`X-Tyk-Vcs-*` headers](./coding-agent-repository-cost.md#send-the-repository) of any client |
+| `aistudio_session_cap_skipped_total` | `reason` | Calls of a project or agent type with a [session cap](./coding-agent-session-caps.md) that the cap was not applied to; `reason` is `no_session` or `no_user` |
 | `aistudio_agent_types_not_listed_total` | | Unknown agent types left out of the [catalog](./coding-agents.md#agent-types) because the discovered list was full |
 | `aistudio_agent_type_calls_dropped_total` | | Calls not counted in the agent type catalog because too many different types came at once. Their usage is recorded |
 | `aistudio_decision_questions_total` | `vendor`, `model`, `outcome` | Questions put to [decision models](./decision-models.md); `outcome` is `answered` or `refused` |

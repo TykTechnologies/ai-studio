@@ -1,6 +1,6 @@
 # Spend Anomaly Detection
 
-Budgets alert at 80% and 100% of a fixed limit. A looping agent, a switch to a pricier model or a leaked key can run at several times normal spend for days and still stay under budget, and Apps with no budget are never checked at all. Spend anomaly detection compares each scope's spend with its own recent history and raises an anomaly when spend runs well above it.
+Budgets alert at percentages of a fixed limit, by default 80% and 100%. A looping agent, a switch to a pricier model or a leaked key can run at several times normal spend for days and still stay under budget, and Apps with no budget are never checked at all. Spend anomaly detection compares each scope's spend with its own recent history and raises an anomaly when spend runs well above it.
 
 Detection runs in AI Studio from the usage every gateway already reports. Nothing changes on the request path or on edge gateways. It is on by default; see [Switching it off and on](#switching-it-off-and-on).
 

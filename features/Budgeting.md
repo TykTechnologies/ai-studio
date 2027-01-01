@@ -15,7 +15,7 @@ The core goal of the Budget Control System is to enable organizations to set and
 
 *   **Cost Control:** Prevent budget overruns by enforcing defined caps per period (`apps.monthly_budget`, `llms.monthly_budget`, whatever `budget_period` is). Usage is blocked (HTTP 403) when the limit is reached.
 *   **Governance & Audit:** Track all LLM usage costs in the `llm_chat_records` table for transparency and compliance. This data serves as input for broader **Analytics**.
-*   **Proactive Alerts:** Notify relevant stakeholders (App owners, Admins identified via **User Management**) when usage reaches predefined thresholds (80% - Warning, 100% - Critical) using the **Notification Service**.
+*   **Proactive Alerts:** Notify relevant stakeholders (App owners, Admins identified via **User Management**) when usage reaches predefined thresholds (by default 80% - Warning, 100% - Critical; Enterprise: per budget, see [Behaviour of a budget](#behaviour-of-a-budget-enterprise-tas-113-tas-115)) using the **Notification Service**.
 *   **Reporting:** Provide API endpoints and UI components to monitor current usage against budgets, leveraging data aggregated potentially by the **Analytics** module.
 
 **User Roles & Interactions:**
@@ -149,6 +149,32 @@ flowchart LR
 *   **Concurrency Overrun:** Minor overspending possible.
 *   **Database Scalability:** `llm_chat_records` growth needs monitoring. Consider archiving strategies (potentially part of **Analytics** or platform operations).
 *   **Pricing Complexity:** Assumes single currency from `model_prices`. Multi-currency budgets would require changes in **Pricing**, **BudgetService**, and **App/LLM Management**.
-*   **Future Ideas:** Soft limits, more thresholds, daily digests, sub-budgeting (would require changes to models and potentially **Analytics**).
+*   **Future Ideas:** Daily digests, sub-budgeting (would require changes to models and potentially **Analytics**).
+
+## Behaviour of a budget (Enterprise, TAS-113, TAS-115)
+
+**User docs:** `docs/site/docs/budgeting.md#alerts`, `docs/site/docs/coding-agent-session-caps.md#switch-to-a-cheaper-model`.
+
+`models.BudgetBehaviour` (table `budget_behaviours`, one row per scope and id) changes how a budget behaves; without a row it alerts at 80% and 100% and refuses. Scopes: `app`, `llm`, `team`, `project`, `project_member`, `identity`.
+
+- **Thresholds:** `budget.AlertThresholds`, 1 to 100, at most 10. Every budget service asks it, and so do identity budgets (`services/identity_budget_alerts.go`, event `budget.identity.threshold`). Identity alerts are raised with the budget sync from the spend of current periods, so spend that arrives after the period raises none. Whether one was sent is read from the notifications, so with no recipient a restart or leader change can raise the event again.
+- **Mode:** `enforce` or `log_only`, not for teams and projects, which have an enforcement setting.
+- **On exhaustion:** `block`, or `downgrade` with a model and a hard limit. Session caps have it; for budgets it needs an Enterprise budget service that implements `budget.DowngradeSource`, else the API answers 409. The proxy changes the model on the native route, before the post-auth plugins (`proxy/budget_downgrade.go`), and asks the budgets again afterwards. Prices are compared by output token, then input token; a model without both prices is never cheaper and can't be the cheaper model. A 400, 413 or 422 of the vendor that says the request is invalid becomes the budget's refusal (`proxy/budget_downgrade_refused.go`), because the vendor's error says nothing about a budget or another model.
+- **Events:** compliance events `budget.downgrade` and `budget.downgrade_refused`, at most the vendor's status, error type and code, never its message. For a session cap, `session_cap` names it and `budget_scope` is empty.
+- **Edges** get the settings in the budget sync. One that predates them, or a Community build, refuses instead of switching; the API and the forms name it.
+- **API:** `GET` and `PATCH .../budget-settings` (`api/budget_behaviour_handlers.go`). `applied: false` means the settings are only stored.
+
+## Session caps (Enterprise, TAS-115)
+
+**User docs:** `docs/site/docs/coding-agent-session-caps.md`.
+
+`models.SessionCap`: what one coding session may spend, per project and per agent type, for every session and for autonomous ones. Hub-managed Enterprise Microgateways enforce them (`microgateway/internal/services/session_spends.go`), after all budgets. Studio's embedded gateway does not.
+
+- **Runaway protection, not a limit.** The client names the session, its parent, its agent type and its autonomy class. They never grant or raise a limit; they may stop a session earlier.
+- **Key:** App, verified user, session ID. Without a session or a verified user nothing is capped (`aistudio_session_cap_skipped_total`).
+- **Counting** runs for every session while there is any cap, so the first cap counts from zero. A count is kept for 24 hours after the last request, up to an hour longer. It is stored in `session_spends`; the autonomy class is not.
+- **Parents:** a request has to be within the caps of its session and of those above it, at most 16 levels, each with its own agent type and class. A session keeps the first parent and agent type that it spent with.
+- **Several caps:** each acts when it is reached. One that refuses holds over one that switches the model.
+- **API:** `GET` and `PUT /projects/{id}/session-caps` and `/agent-types/{id}/session-caps` (`api/session_cap_handlers.go`).
 
 This revised document incorporates the dependencies and interactions with other Midsommar features, providing a more holistic understanding of the Budget Control system within the larger application context.

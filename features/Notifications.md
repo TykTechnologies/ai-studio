@@ -119,7 +119,7 @@ flowchart TD
 
 Based on system behavior and code analysis:
 
-1.  **`budget_alert`**: Triggered by `BudgetService` at 80%/100% usage. Sent to App Owner + Admins (for Apps) or Admins only (for LLMs). Uses `budget_alert.tmpl`.
+1.  **`budget_alert`**: Triggered by `BudgetService` at the budget's alert thresholds (80%/100% by default). Sent to App Owner + Admins (for Apps) or Admins only (for LLMs). Uses `budget_alert.tmpl`.
 2.  **`system_update`**: A potential type for announcements, though specific implementation details are not detailed here.
 3.  **`admin_app_notification`**: Used for events like new app creation or approvals, likely sent via `SendAdminAppNotification`.
 4.  **`user_signup`** (Implicit): Triggered by `AuthService.notifyAdmin` on new registration, notifies admins. Uses `admin-notify.tmpl`. The `NotificationID` format is `new_user_<userID>_<timestamp>`.
