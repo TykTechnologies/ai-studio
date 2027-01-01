@@ -34,6 +34,15 @@ const rowValue = async (label) => {
   return within(cell.closest("tr")).getAllByRole("cell")[1];
 };
 
+it("starts below the top bar, so that its title and Close stay visible (TAS-138 QA)", async () => {
+  agentTracingService.getSpan.mockResolvedValue({ span: spans[0], events: [], resources: [] });
+  renderDrawer();
+  expect(await screen.findByRole("dialog")).toHaveStyle({
+    top: "var(--studio-header-height)",
+    height: "calc(100% - var(--studio-header-height))",
+  });
+});
+
 // The Overview shows who the call was for and which agent made it, from the
 // span read (GET /agent-tracing/spans/{id}), which carries on_behalf_of as
 // the viewer may see it: the pseudonym without content access (znqr.109).

@@ -44,8 +44,14 @@ func requestLogger() gin.HandlerFunc {
 	}})
 }
 
-// redactQuery replaces the values of secret-like keys in path's query, also
-// in that of the page in ?next=, which can be /oauth/authorize?state=...
+// personalQueryKey reports whether k is a filter of agent traces that can be
+// personal data. Elsewhere, external_id is a resource's id.
+func personalQueryKey(path, k string) bool {
+	return strings.Contains(path, "/agent-tracing/") && slices.Contains(personalTraceParams, strings.ToLower(k))
+}
+
+// redactQuery replaces the values of secret-like and personal keys in path's
+// query, also in that of the page in ?next=, which can be /oauth/authorize?state=...
 // A query that cannot be parsed is dropped whole.
 func redactQuery(path string) string {
 	return redactQueryValues(path, func(v string) string {
@@ -68,7 +74,7 @@ func redactQueryValues(path string, redactReturn func(string) string) string {
 	changed := false
 	for k := range q {
 		switch {
-		case secretQueryKey(k):
+		case secretQueryKey(k), personalQueryKey(base, k):
 			q[k] = []string{"REDACTED"}
 			changed = true
 		case k == returnParam:

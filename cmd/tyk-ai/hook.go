@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -48,12 +49,15 @@ const (
 // denies the call: that is what clients take it for.
 func runHook(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error {
 	sync := fs.Bool("sync", false, "fetch the tool rules and upload the decisions, instead of deciding")
+	failClosed := fs.Bool("fail-closed", false, "deny a call that cannot be read or checked at all, for Grok Build's desktop app")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: tyk-ai hook [flags] <%s>\n\nThe agent runs it, with the event on standard input.\n\n", strings.Join(hook.Agents, "|"))
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return err
+	} else if err != nil && *failClosed {
+		return exitCode(denyUnchecked(err, a.stdout, a.stderr))
 	} else if err != nil {
 		return exitCode(hook.ExitFailed)
 	}
@@ -64,10 +68,24 @@ func runHook(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error
 	if *sync {
 		return a.sync(ctx, agent)
 	}
-	if code := a.hook(ctx, agent); code != hook.ExitOK {
+	if code := a.hook(ctx, agent, *failClosed); code != hook.ExitOK {
 		return exitCode(code)
 	}
 	return nil
+}
+
+// denyUnchecked is the answer with --fail-closed if the hook cannot start.
+func denyUnchecked(why error, stdout, stderr io.Writer) int {
+	return hook.Answer(hook.GrokBuild, hook.Result{FailClosed: true, Err: why}, stdout, stderr)
+}
+
+// cannotStart ends a command line that cannot be run because of err.
+func cannotStart(args []string, err error, stdout, stderr io.Writer) int {
+	if len(args) > 1 && args[0] == "hook" && args[1] == "--fail-closed" {
+		return denyUnchecked(err, stdout, stderr)
+	}
+	fmt.Fprintln(stderr, "tyk-ai:", err)
+	return 1
 }
 
 func (a *app) seedFor(agent string) string { return a.seedPath(hook.AgentType(agent)) }
@@ -83,9 +101,10 @@ func (a *app) cache(agent, studio string) hook.Cache {
 	return hook.Cache{Dir: a.rulesDir(agent, studio), Login: id}
 }
 
-func (a *app) hook(ctx context.Context, agent string) int {
+func (a *app) hook(ctx context.Context, agent string, failClosed bool) int {
 	r := hook.Check(hook.Options{Agent: agent, In: a.stdin, SeedPath: a.seedFor(agent), Now: a.logins.Now, Deadline: a.started.Add(hook.Budget),
 		Cache: func(studio string) hook.Cache { return a.cache(agent, studio) }})
+	r.FailClosed = failClosed
 	code := hook.Answer(agent, r, a.stdout, a.stderr)
 	if r.Seed == nil {
 		return code
@@ -258,6 +277,19 @@ func (a *app) replaced(t cliflags.Target, id string) bool {
 	return err == nil && now != id
 }
 
+// isUploadResult reports whether body is what Studio answers once it has dealt
+// with an upload (toolrules.Result): an object with at least its three numbers.
+// Something else can answer 200 in its place, such as a proxy, or an older Studio
+// with its web page. Then nothing was stored.
+func isUploadResult(body []byte) bool {
+	var r struct {
+		Stored  *uint `json:"stored"`
+		NotKept *uint `json:"not_kept"`
+		Refused *uint `json:"refused"`
+	}
+	return json.Unmarshal(body, &r) == nil && r.Stored != nil && r.NotKept != nil && r.Refused != nil
+}
+
 func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error {
 	send := func(ctx context.Context, body any, size int) error {
 		raw, err := json.Marshal(body)
@@ -265,7 +297,10 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 			return err
 		}
 		for {
-			_, err := a.post(ctx, t, "/tool-rules/decisions", raw, httpx.Timeout, 3*httpx.Timeout)
+			res, err := a.post(ctx, t, "/tool-rules/decisions", raw, httpx.Timeout, 3*httpx.Timeout)
+			if err == nil && !isUploadResult(res.body) {
+				err = fmt.Errorf("%w: %d, but not the result of an upload; check the address of AI Studio", login.ErrUnexpected, res.status)
+			}
 			var busy errBusy
 			switch {
 			case errors.As(err, &busy):
@@ -276,6 +311,8 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 				continue
 			case errors.Is(err, errRefused):
 				err = fmt.Errorf("%w: %w", hook.ErrRefused, err)
+			case errors.Is(err, errTooLarge):
+				return fmt.Errorf("%w: %w", hook.ErrRefused, err) // Studio did not get it, so it needs no pause
 			case err != nil:
 				return err
 			}
@@ -290,16 +327,12 @@ func (a *app) upload(ctx context.Context, t cliflags.Target, q hook.Queue) error
 		Dropped   *hook.Dropped   `json:"dropped,omitempty"`
 	}
 	err := q.Send(ctx, func(ctx context.Context, d []hook.Decision) error { return send(ctx, batch{Decisions: d}, len(d)) })
-	if err != nil {
+	if err != nil && !errors.Is(err, hook.ErrGivenUp) {
 		return err
 	}
-	return q.SendDropped(ctx, func(ctx context.Context, d hook.Dropped) error {
-		err := send(ctx, batch{Decisions: []hook.Decision{}, Dropped: &d}, 1)
-		if errors.Is(err, hook.ErrRefused) {
-			return nil
-		}
-		return err
-	})
+	return errors.Join(err, q.SendDropped(ctx, func(ctx context.Context, d hook.Dropped) error {
+		return send(ctx, batch{Decisions: []hook.Decision{}, Dropped: &d}, 1)
+	}))
 }
 
 // sleep waits for d, or until ctx ends.

@@ -468,7 +468,7 @@ func (c *compiler) toolRules() {
 	toolHook.Add(events, c.policy, c.in.Platform == "windows")
 	req["hooks"] = events
 	req.table("features")["hooks"] = true
-	emit.ToolHookWarnings(c.in, c.out)
+	emit.ToolHookWarnings(c.in, c.out, "", emit.FailsClosedLater)
 	if t == nil {
 		return
 	}

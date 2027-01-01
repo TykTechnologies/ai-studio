@@ -85,6 +85,7 @@ import Marketplace from "./components/marketplace/Marketplace";
 import MarketplaceSettings from "./pages/MarketplaceSettings";
 import BrandingSettings from "./pages/BrandingSettings";
 import RateLimitingSettings from "./pages/RateLimitingSettings";
+import RetentionSettings from "./pages/RetentionSettings";
 import SpendAnomalies from "./pages/SpendAnomalies";
 import AnomalyLinkRedirect from "./components/spend-anomalies/AnomalyLinkRedirect";
 import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
@@ -177,6 +178,7 @@ const mainAdminRoutes = [
   { path: "branding", element: <BrandingSettings />, permission: P.BRANDING_WRITE },
   // Full administrators only, as the rate-limit settings API.
   { path: "rate-limiting", element: <RateLimitingSettings />, permission: FULL_ADMIN },
+  { path: "retention", element: <RetentionSettings />, permission: FULL_ADMIN },
   // Owner only: ownership is a role, not a permission.
   { path: "license", element: <RequireOwner><License /></RequireOwner> },
   { path: "users", element: <Users />, permission: P.USERS_READ },

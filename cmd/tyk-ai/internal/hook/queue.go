@@ -10,10 +10,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	mathrand "math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
@@ -81,12 +84,12 @@ func callKey(e *Event) string {
 }
 
 const (
-	// queueLimit is the most bytes in the queue: several thousand decisions.
+	// QueueLimit is the most bytes in the queue: several thousand decisions.
 	// The same can be on its way to Studio.
-	queueLimit = 4 << 20
+	QueueLimit = 4 << 20
 	// queueKeep is how much is kept when it is full, so that it is not
 	// rewritten for each decision after that.
-	queueKeep = queueLimit * 3 / 4
+	queueKeep = QueueLimit * 3 / 4
 	// repeatTime is how long sent.json remembers a call.
 	repeatTime = 10 * time.Minute
 )
@@ -105,7 +108,7 @@ type Queue struct {
 	// Sent is what is theirs, and what was made without a sign-in. The rest waits
 	// for its user, as long as there is room.
 	Login, User string
-	limit       int64 // 0 is queueLimit
+	limit       int64 // 0 is QueueLimit
 }
 
 func (q Queue) path(name string) string { return filepath.Join(q.Dir, name) }
@@ -152,7 +155,7 @@ func (q Queue) Add(ctx context.Context, d *Decision) error {
 	defer unlock()
 	limit := q.limit
 	if limit == 0 {
-		limit = queueLimit
+		limit = QueueLimit
 	}
 	size := int64(0)
 	if info, err := os.Stat(q.path("queue.jsonl")); err == nil {
@@ -379,32 +382,63 @@ func writeQueue(path string, all []queued) error {
 // MaxBatch is how many decisions Studio takes at a time (toolrules.MaxBatch).
 const MaxBatch = 500
 
-// ErrRefused: Studio will never take this batch.
-var ErrRefused = errors.New("AI Studio refuses the decisions")
+// ErrRefused: the same batch is refused each time, by Studio or by something in
+// front of it. A smaller one may not be.
+var ErrRefused = errors.New("the decisions are refused")
+
+// ErrGivenUp: some decisions are lost, and the others were sent.
+var ErrGivenUp = errors.New("decisions are given up")
 
 // Send gives all decisions to send, in batches. A batch stays here until send
 // returns nil, and is then sent again with the same ids, which Studio stores
-// once. Of a batch that Studio refuses, only the decisions that it refuses on
-// their own are given up. Only one process sends at a time: for another one,
-// Send does nothing.
-func (q Queue) Send(ctx context.Context, send func(context.Context, []Decision) error) error {
+// once. Of a batch that is refused, only the decisions that are refused on their
+// own are given up, and counted as dropped. That takes another one that is stored
+// after that, or else everything may be refused. Only one process sends at a time:
+// for another one, Send does nothing.
+func (q Queue) Send(ctx context.Context, send func(context.Context, []Decision) error) (err error) {
 	unlock, err := q.onlySender(ctx)
 	if unlock == nil {
 		return err
 	}
 	defer unlock()
+	lost := 0
+	defer func() {
+		switch {
+		case lost == 0:
+		case err == nil:
+			err = fmt.Errorf("%w: %d, which are refused also on their own", ErrGivenUp, lost)
+		default: // it is not ErrGivenUp, since the others were not all sent
+			err = fmt.Errorf("%w (and %d given up, which are refused also on their own)", err, lost)
+		}
+	}()
+	// An upload has half of what was refused, and twice what got through, but not
+	// again as much as was refused.
+	size, most := MaxBatch, MaxBatch
 	for {
 		batch, last, err := q.next(ctx)
 		if err != nil {
 			return err
 		}
 		for len(batch) > 0 {
-			n := min(len(batch), MaxBatch)
-			if err := q.try(ctx, batch[:n], send); err != nil {
+			n := min(len(batch), size)
+			err := sendAll(ctx, batch[:n], send)
+			switch {
+			case err == nil:
+				if err := q.sent(batch[:n]); err != nil {
+					return err
+				}
+				size = min(2*n, most)
+			case !errors.Is(err, ErrRefused):
 				return err
-			}
-			if err := q.sent(batch[:n]); err != nil {
-				return err
+			case n > 1:
+				size, most = n/2, n-1
+				continue
+			default:
+				if batch, err = q.passOver(ctx, batch, send, err); err != nil {
+					return err
+				}
+				lost++
+				size, most = MaxBatch, MaxBatch
 			}
 			batch = batch[n:]
 			if err := writeQueue(q.path("sending.jsonl"), batch); err != nil {
@@ -415,6 +449,70 @@ func (q Queue) Send(ctx context.Context, send func(context.Context, []Decision) 
 			return nil
 		}
 	}
+}
+
+// passOver counts the first decision of batch as dropped, which is refused on its
+// own, if another one is stored now. Else the error is refused, or what else went
+// wrong with another one. The batch it returns is without that one.
+func (q Queue) passOver(ctx context.Context, batch []queued, send func(context.Context, []Decision) error, refused error) ([]queued, error) {
+	i := 0
+	for _, at := range others(batch) {
+		err := sendAll(ctx, batch[at:at+1], send)
+		if err == nil {
+			i = at
+			break
+		}
+		if !errors.Is(err, ErrRefused) {
+			return nil, err
+		}
+	}
+	if i == 0 {
+		return nil, refused
+	}
+	if err := q.sent(batch[i : i+1]); err != nil {
+		return nil, err
+	}
+	batch = slices.Delete(batch, i, i+1)
+	if err := writeQueue(q.path("sending.jsonl"), batch); err != nil {
+		return nil, err
+	}
+	unlock, err := q.lock(ctx, "queue.lock") // hooks count too
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return batch, q.drop(map[string]int{batch[0].User: 1})
+}
+
+func sendAll(ctx context.Context, batch []queued, send func(context.Context, []Decision) error) error {
+	out := make([]Decision, len(batch))
+	for i, d := range batch {
+		out[i] = d.Decision
+	}
+	return send(ctx, out)
+}
+
+// others picks up to four decisions of batch to try in place of its first one: the
+// shortest one, which has the best chance with a limit on the size, and then any.
+// They are not the same in the next sync, so that no few refused ones can hold up
+// the others for ever.
+func others(batch []queued) []int {
+	least, size := 0, 0
+	for i, d := range batch {
+		if raw, err := json.Marshal(d.Decision); i > 0 && err == nil && (least == 0 || len(raw) < size) {
+			least, size = i, len(raw)
+		}
+	}
+	if least == 0 {
+		return nil
+	}
+	out := []int{least}
+	for _, i := range mathrand.Perm(len(batch)) {
+		if len(out) < 4 && i != 0 && i != least {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // Alone runs f if no other process of the user does with the same file in dir,
@@ -443,27 +541,9 @@ func (q Queue) only(ctx context.Context, file string) (unlock func(), err error)
 	return unlock, err
 }
 
-func (q Queue) try(ctx context.Context, batch []queued, send func(context.Context, []Decision) error) error {
-	out := make([]Decision, len(batch))
-	for i, d := range batch {
-		out[i] = d.Decision
-	}
-	err := send(ctx, out)
-	if !errors.Is(err, ErrRefused) {
-		return err
-	}
-	if len(batch) == 1 {
-		return nil
-	}
-	half := len(batch) / 2
-	if err := q.try(ctx, batch[:half], send); err != nil {
-		return err
-	}
-	return q.try(ctx, batch[half:], send)
-}
-
-// next returns what is to be sent now: the rest of the last time, or else what
-// is in the queue, without the calls that are in it twice. It is the last if it
+// next returns what is to be sent now: the rest of the last time, and what is in
+// the queue if that is not much, so that one which does not get through has others
+// with it. The calls that are in it twice are left out. It is the last if it
 // has all of a queue that is not a backlog: what comes meanwhile waits for the
 // next time, so that it is not sent one by one.
 func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) {
@@ -477,7 +557,7 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 			return nil, false, err
 		}
 	}
-	if rest = q.unique(rest); len(rest) > 0 {
+	if rest = q.unique(rest); len(rest) >= MaxBatch {
 		return rest, false, nil
 	}
 	unlock, err := q.lock(ctx, "queue.lock")
@@ -491,8 +571,14 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 	}
 	all, others = q.split(all)
 	if len(all) == 0 {
-		return nil, true, nil
+		return rest, true, nil
 	}
+	last = len(all) < MaxBatch
+	there := map[string]bool{} // in both files
+	for _, d := range rest {
+		there[d.ID] = true
+	}
+	all = append(rest, slices.DeleteFunc(all, func(d queued) bool { return there[d.ID] })...)
 	if err := writeQueue(q.path("sending.jsonl"), all); err != nil {
 		return nil, false, err
 	}
@@ -501,7 +587,7 @@ func (q Queue) next(ctx context.Context) (batch []queued, last bool, err error) 
 	if err := writeQueue(q.path("queue.jsonl"), others); err != nil {
 		return nil, false, err
 	}
-	return q.unique(all), len(all) < MaxBatch, nil
+	return q.unique(all), last, nil
 }
 
 // putBack moves others from sending.jsonl to the front of the queue, and leaves rest.

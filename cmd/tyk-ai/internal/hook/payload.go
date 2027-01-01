@@ -45,6 +45,8 @@ const (
 type Event struct {
 	// SessionStart: a session starts or goes on.
 	SessionStart bool
+	// unknown: the hook does not know this event, so it has checked nothing.
+	unknown bool
 	// Session and ToolUse are the client's ids, "" if it says none.
 	Session, ToolUse string
 	// Turn is the client's id of the turn, or of the prompt that started it, ""
@@ -192,6 +194,7 @@ func parse(agent string, raw []byte, m machine) (*Event, error) {
 		}
 		return e, nil
 	default:
+		e.unknown = true
 		return e, nil
 	}
 	if name == "" {

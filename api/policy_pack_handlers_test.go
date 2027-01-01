@@ -348,7 +348,7 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 
 	var p services.PolicyPreview
 	call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft}, http.StatusOK, &p)
-	require.Len(t, p.Agents, 3)
+	require.Len(t, p.Agents, 4)
 	assert.Equal(t, models.AgentTypeClaudeCode, p.Agents[0].AgentType)
 	assert.NotEmpty(t, p.Agents[0].Files)
 	assert.NotEmpty(t, p.Agents[0].Changes)
@@ -385,6 +385,6 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	assert.Contains(t, body, `"note":"The pack is assigned to all agent types of a project`)
 	assert.Contains(t, body, `"pack_id":"eng"`)
 	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
-	assert.Len(t, v.Agents, 3)
+	assert.Len(t, v.Agents, 4)
 	assert.Equal(t, strings.TrimSpace(note+" "+services.WholeProjectNote), v.Note)
 }

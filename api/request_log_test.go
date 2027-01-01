@@ -60,6 +60,35 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	assert.Contains(t, log, `"/oauth/authorize?REDACTED"`, "an unparsable query is dropped")
 }
 
+// Filters of agent traces that can be personal data are refused in a URL, and
+// the refused request does not leave them in the log (TAS-138).
+func TestRequestLoggerRedactsPersonalTraceFilters(t *testing.T) {
+	var out bytes.Buffer
+	saved := gin.DefaultWriter
+	gin.DefaultWriter = &out
+	defer func() { gin.DefaultWriter = saved }()
+
+	r := gin.New()
+	r.Use(requestLogger())
+	r.GET("/api/v1/agent-tracing/sessions", (&API{}).listAgentSessions)
+	r.POST("/api/v1/agent-tracing/sessions/query", (&API{}).queryAgentSessions)
+	for _, name := range []string{"on_behalf_of", "end_user", "external_id", "On_Behalf_Of", "END_USER", "External_Id", "on%5Fbehalf_of"} {
+		for method, path := range map[string]string{"GET": "/api/v1/agent-tracing/sessions", "POST": "/api/v1/agent-tracing/sessions/query"} {
+			for _, end := range []string{"", ";x", "%zz"} {
+				w := httptest.NewRecorder()
+				req := httptest.NewRequest(method, path+"?limit=5&"+name+"=alice%40example.com"+end, strings.NewReader("{}"))
+				r.ServeHTTP(w, req)
+				assert.Equal(t, http.StatusBadRequest, w.Code, "%s %s", method, name)
+			}
+		}
+	}
+	log := out.String()
+	assert.Equal(t, 42, strings.Count(log, "| 400 |"), log)
+	assert.NotContains(t, log, "alice")
+	assert.Contains(t, log, `"/api/v1/agent-tracing/sessions?limit=5&on_behalf_of=REDACTED"`)
+	assert.Equal(t, "/api/v1/llms?external_id=team-a", redactQuery("/api/v1/llms?external_id=team-a"), "elsewhere it is a resource's id")
+}
+
 // Every level of a page inside a page would be encoded again, so a short
 // address could take seconds and gigabytes.
 func TestRedactQuery_NestedReturnPages(t *testing.T) {

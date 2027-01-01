@@ -13,12 +13,13 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/grokbuild"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/opencode"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 var policyEmitters = func() *emit.Registry {
-	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{})
+	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{}, grokbuild.Emitter{})
 	if err != nil {
 		panic(fmt.Sprintf("agent policies: %v", err))
 	}
@@ -115,14 +116,15 @@ func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+
 // Community Edition.
 const CommunityPolicyNote = "In the Community Edition, users get the policy through the setup in the Portal, as settings that they can change. " +
 	"The setup adds the gateway's address where the policy has none, and users set their own key. " +
-	"There is a setup for Claude Code and Codex, and none for OpenCode. " +
+	"There is a setup for Claude Code and Codex, and none for OpenCode and Grok Build. " +
 	"Serving the settings after sign-in, files for managed machines and locks need the Enterprise Edition."
 
 // reportAssigned is reportPolicy for an assigned policy. In the Community
-// Edition nobody can sign in, so a policy that needs it is refused.
+// Edition nobody can sign in, so a policy that needs it is refused, except for
+// Grok Build, which gets no credential from a policy.
 func reportAssigned(in emit.Input) (AgentPolicyReport, *emit.Result) {
 	c := in.Policy.Credential
-	if config.IsEnterprise() || c == nil || c.Mode == agentpolicy.CredentialStatic || !slices.Contains(policyEmitters.AgentTypes(), in.AgentType) {
+	if config.IsEnterprise() || c == nil || c.Mode == agentpolicy.CredentialStatic || in.AgentType == grokbuild.AgentType || !slices.Contains(policyEmitters.AgentTypes(), in.AgentType) {
 		return reportPolicy(in)
 	}
 	return AgentPolicyReport{
@@ -155,7 +157,7 @@ func wholeProject(assignments []models.AgentPolicyAssignment) bool {
 // has such agent types.
 var WholeProjectNote = "The pack is assigned to all agent types of a project, but only these get settings from it: " +
 	strings.Join(policyEmitters.AgentTypes(), ", ") + ". Agents of any other type run without them, also where the policy locks something. " +
-	notServed(models.AgentTypeOpenCode)
+	notServed(models.AgentTypeOpenCode) + " The same goes for " + models.AgentTypeGrokBuild + "."
 
 // notServed says how an agent type gets a policy that is in none of
 // managedAgentTypes.

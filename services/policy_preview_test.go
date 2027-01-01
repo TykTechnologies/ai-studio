@@ -45,7 +45,7 @@ func TestPolicyPreview(t *testing.T) {
 	// A new pack: everything is a change, and nothing is assigned.
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: []byte(draft), ProjectID: &project.ID}))
 	require.NoError(t, err)
-	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode}, agentTypes(p))
+	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeGrokBuild, models.AgentTypeOpenCode}, agentTypes(p))
 	assert.Empty(t, p.CurrentVersion)
 	delivery, note := map[string]emit.Delivery{models.AgentTypeClaudeCode: emit.Served, models.AgentTypeCodex: emit.Served, models.AgentTypeOpenCode: emit.Machine}, ""
 	if !config.IsEnterprise() {
@@ -53,7 +53,11 @@ func TestPolicyPreview(t *testing.T) {
 	}
 	assert.Equal(t, note, p.Note)
 	assert.Len(t, p.Checksum, 64)
-	for _, a := range p.Agents {
+	grok := p.Agents[2]
+	assert.Empty(t, grok.Files, "it only gets tool rules")
+	assert.NotEmpty(t, grok.Warnings)
+	assert.Empty(t, grok.Refused)
+	for _, a := range slices.Delete(slices.Clone(p.Agents), 2, 3) {
 		assert.Equal(t, delivery[a.AgentType], a.Delivery, a.AgentType)
 		assert.NotEmpty(t, a.Files, a.AgentType)
 		assert.NotEmpty(t, a.Changes, a.AgentType)
@@ -103,7 +107,7 @@ func TestPolicyPreview(t *testing.T) {
 	require.NoError(t, err)
 	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{}))
 	require.NoError(t, err)
-	require.Len(t, p.Agents, 4)
+	require.Len(t, p.Agents, 5)
 	assert.Equal(t, strings.TrimSpace(note+" "+WholeProjectNote), p.Note, "it is assigned to a project too")
 	for _, a := range p.Agents {
 		if a.AgentType == models.AgentTypeGeneric {
@@ -183,7 +187,7 @@ func TestPolicyConfirmation(t *testing.T) {
 		t.Skip("only the Enterprise Edition has locks and serves settings")
 	}
 	id := uint(4)
-	claude, codex, opencode, generic := models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGeneric
+	claude, codex, grok, opencode, generic := models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeGrokBuild, models.AgentTypeOpenCode, models.AgentTypeGeneric
 	const sandbox, allowed = policySandbox, `{"schema_version":1,"models":{"allow":["claude-opus-5-6"],"enforcement":"lock"}}`
 	for name, c := range map[string]struct {
 		policy      string
@@ -197,7 +201,7 @@ func TestPolicyConfirmation(t *testing.T) {
 		"the user can loosen it":   {sandbox, []models.AgentPolicyAssignment{{AgentType: claude}}, nil, []string{claude}},
 		"confirmed":                {sandbox, []models.AgentPolicyAssignment{{AgentType: codex}}, []string{codex}, nil},
 		"another one is confirmed": {sandbox, []models.AgentPolicyAssignment{{AgentType: codex}}, []string{claude}, []string{codex}},
-		"a whole project":          {allowed, []models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, opencode}},
+		"a whole project":          {allowed, []models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, grok, opencode}},
 		"OpenCode":                 {sandbox, []models.AgentPolicyAssignment{{AgentType: opencode}}, nil, []string{opencode}},
 		"no settings at all":       {sandbox, []models.AgentPolicyAssignment{{AgentType: generic}}, nil, []string{generic}},
 		"a default": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"mcp":{"allow":[{"name":"a"}]}}`,
@@ -205,9 +209,9 @@ func TestPolicyConfirmation(t *testing.T) {
 		"off forbids nothing": {`{"schema_version":1,"sandbox":{"mode":"off","enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["shell:curl *"],"enforcement":"lock"}}`,
-			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{grok}},
 		"may not work": {`{"schema_version":1,"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
-			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, opencode}},
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, grok, opencode}},
 		"may not work, without a lock": {`{"schema_version":1,"permissions":{"deny":["read:.env"]}}`,
 			[]models.AgentPolicyAssignment{{AgentType: claude}, {AgentType: codex}}, nil, []string{codex}},
 	} {
@@ -408,7 +412,7 @@ func TestPolicyConfirmation_Lifecycle(t *testing.T) {
 		assert.Equal(t, before, state(), name)
 		require.NoError(t, run(types...), name)
 	}
-	all := []string{models.AgentTypeClaudeCode, codex, models.AgentTypeOpenCode}
+	all := []string{models.AgentTypeClaudeCode, codex, models.AgentTypeGrokBuild, models.AgentTypeOpenCode}
 	_, err := s.Publish("eng", []byte(policySandbox), 1)
 	require.NoError(t, err, "assigned nowhere")
 	step("assign", all, func(c ...string) error { _, err := s.Assign("", &project.ID, "eng", c...); return err })
@@ -537,7 +541,7 @@ func TestPolicyPreview_WholeProject(t *testing.T) {
 	assert.True(t, p.Agents[0].Assigned)
 	assert.False(t, p.Agents[0].NeedsConfirmation)
 	assert.Equal(t, emit.ErrNoEmitter.Error(), p.Agents[0].Refused)
-	assert.Contains(t, p.Note, "only these get settings from it: claude_code, codex, opencode. ")
+	assert.Contains(t, p.Note, "only these get settings from it: claude_code, codex, grok_build, opencode. ")
 	assert.Contains(t, p.Note, "AI Studio does not send opencode its settings")
 
 	// A refused draft takes away the settings of the current version.
@@ -573,8 +577,9 @@ func TestPolicyPreview_Community(t *testing.T) {
 	for _, mode := range []string{"gateway_login", "helper", "oauth"} {
 		p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc(mode)}))
 		require.NoError(t, err)
-		require.Equal(t, all, agentTypes(p))
-		for _, a := range p.Agents {
+		require.Equal(t, slices.Insert(slices.Clone(all), 2, models.AgentTypeGrokBuild), agentTypes(p))
+		assert.False(t, p.Agents[2].NeedsConfirmation, "it gets no credential from a policy")
+		for _, a := range slices.Delete(slices.Clone(p.Agents), 2, 3) {
 			assert.Contains(t, a.Refused, "needs the Enterprise Edition", "%s: %s", mode, a.AgentType)
 			assert.True(t, a.NeedsConfirmation, a.AgentType)
 			assert.Empty(t, a.Files, a.AgentType)
@@ -582,6 +587,7 @@ func TestPolicyPreview_Community(t *testing.T) {
 	}
 	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: doc("static")}))
 	require.NoError(t, err)
+	p.Agents = slices.Delete(p.Agents, 2, 3) // Grok Build has no files
 	for i, file := range []string{"settings.json", "config.toml", "opencode.json"} {
 		assert.Empty(t, p.Agents[i].Refused)
 		require.Len(t, p.Agents[i].Files, 1)
@@ -636,6 +642,9 @@ func TestDefaultModelForEachAgent(t *testing.T) {
 				want, usable := tc.want[agentType]
 				if !usable {
 					want = []emit.WarningCode{emit.WarnNotWritten}
+				}
+				if agentType == models.AgentTypeGrokBuild {
+					want = []emit.WarningCode{emit.WarnUnsupported}
 				}
 				assert.Equal(t, usable, written, name)
 				assert.Equal(t, want, codes, name)

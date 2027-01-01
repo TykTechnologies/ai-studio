@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +27,27 @@ import (
 // Identifiers that may be personal data (end_user, external_id,
 // on_behalf_of) and the in-session find term are accepted only in POST
 // bodies, so they never reach URLs, browser history or access logs.
+
+// personalTraceParams are their names, in lower case.
+var personalTraceParams = []string{"end_user", "external_id", "on_behalf_of"}
+
+// refusePersonalParams answers 400 when the URL has a value for one of them, in
+// any case. It reads the query itself: gin leaves out what it can't parse, and
+// such a filter must not be ignored either.
+func refusePersonalParams(c *gin.Context) bool {
+	for _, param := range strings.FieldsFunc(c.Request.URL.RawQuery, func(r rune) bool { return r == '&' || r == ';' }) {
+		name, value, _ := strings.Cut(param, "=")
+		if unescaped, err := url.QueryUnescape(name); err == nil {
+			name = unescaped
+		}
+		if value != "" && slices.Contains(personalTraceParams, strings.ToLower(name)) {
+			agentTracingError(c, http.StatusBadRequest, "Bad Request",
+				"end_user, external_id and on_behalf_of are not accepted in the URL; use the body of POST /api/v1/agent-tracing/sessions/query")
+			return true
+		}
+	}
+	return false
+}
 
 func (a *API) registerAgentTracingRoutes(v1 *permRouter) {
 	g := v1.Group("/agent-tracing", noStore)
@@ -168,9 +191,7 @@ type SessionQueryBody struct {
 // @Failure 402 {object} ErrorResponse
 // @Router /agent-tracing/sessions [get]
 func (a *API) listAgentSessions(c *gin.Context) {
-	if c.Query("end_user") != "" || c.Query("external_id") != "" || c.Query("on_behalf_of") != "" {
-		agentTracingError(c, http.StatusBadRequest, "Bad Request",
-			"end_user, external_id and on_behalf_of are not accepted in the URL; use POST /api/v1/agent-tracing/sessions/query")
+	if refusePersonalParams(c) {
 		return
 	}
 	var body SessionQueryBody
@@ -183,7 +204,7 @@ func (a *API) listAgentSessions(c *gin.Context) {
 
 // queryAgentSessions godoc
 // @Summary Query agent sessions (Enterprise)
-// @Description The sessions list with every filter in the body, including end_user, external_id and on_behalf_of. on_behalf_of and acting_agent match exactly, and a session takes both together, from its first call that has either: one of them can stay empty, and later calls do not change them.
+// @Description The sessions list with every filter in the body, including end_user, external_id and on_behalf_of, which are refused in the URL. on_behalf_of and acting_agent match exactly, and a session takes both together, from its first call that has either: one of them can stay empty, and later calls do not change them.
 // @Tags agent-tracing
 // @Accept json
 // @Produce json
@@ -193,6 +214,9 @@ func (a *API) listAgentSessions(c *gin.Context) {
 // @Failure 402 {object} ErrorResponse
 // @Router /agent-tracing/sessions/query [post]
 func (a *API) queryAgentSessions(c *gin.Context) {
+	if refusePersonalParams(c) {
+		return
+	}
 	var body SessionQueryBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		agentTracingError(c, http.StatusBadRequest, "Bad Request", err.Error())

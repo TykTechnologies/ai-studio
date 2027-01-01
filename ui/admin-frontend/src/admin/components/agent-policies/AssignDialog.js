@@ -26,12 +26,13 @@ const ALL = "all";
 const FOLLOWS = "The assignment follows the policy: agents get each new version once it is published.";
 
 const howItArrives = (agentType, catalog, isEnterprise) => {
-  if (agentType === ALL) return `${FOLLOWS} ${howItArrives(MACHINE_ONLY, catalog, isEnterprise)}`;
-  if (!isMachineOnly(agentType)) return FOLLOWS;
-  const name = agentTypeName(agentType, catalog);
-  return isEnterprise
-    ? `AI Studio does not send ${name} its settings. Install the files for managed machines, and again for each new version.`
-    : `AI Studio does not send ${name} its settings, and the Portal has no setup for it. Files for managed machines need the Enterprise Edition.`;
+  if (agentType !== ALL && !isMachineOnly(agentType)) return FOLLOWS;
+  const names = (agentType === ALL ? MACHINE_ONLY : [agentType]).map((t) => agentTypeName(t, catalog)).join(" and ");
+  const one = agentType !== ALL;
+  const text = isEnterprise
+    ? `AI Studio does not send ${names} ${one ? "its" : "their"} settings. Install the files for managed machines, and again for each new version.`
+    : `AI Studio does not send ${names} ${one ? "its" : "their"} settings, and the Portal has no setup for ${one ? "it" : "them"}. Files for managed machines need the Enterprise Edition.`;
+  return one ? text : `${FOLLOWS} ${text}`;
 };
 
 /** Assigns the current version of policy. onAssigned gets the assignment. */

@@ -1,0 +1,34 @@
+[
+  {
+    "code": "not_enforced",
+    "field": "mcp.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. For Grok Build, AI Studio only installs the hook for tool rules."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the terminal command grok blocks every tool call, and calls in the desktop app may run unchecked. Without tyk-ai or the installed rules, tool calls run unchecked."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "message": "The hook is only in the machine's files, not in the settings that AI Studio serves after sign-in. If this is the first tool rule of a policy in use, or the first time it logs MCP servers, make a new machine pack and install it on every machine. Until then, this does not apply there, or not fully."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "platform": "windows",
+    "message": "These files have the path of tyk-ai on macOS and Linux. For Windows, use the machine pack for Windows."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.mode",
+    "platform": "windows",
+    "message": "On Windows, the hook records only the calls in the desktop app, which we have not tested there. Calls in the terminal command grok are not recorded."
+  },
+  {
+    "code": "unsupported",
+    "field": "mcp.mode",
+    "message": "The agent has no such setting. If the lists of MCP servers are only logged, the hook records the calls to servers that they do not allow, and stops none."
+  }
+]

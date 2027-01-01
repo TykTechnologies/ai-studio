@@ -102,6 +102,7 @@ type Client struct {
 }
 
 // Result counts what became of a batch. The rest of it was stored before.
+// tyk-ai keeps the batch unless the answer has all three numbers.
 type Result struct {
 	Stored int `json:"stored"`
 	// NotKept are older than decisions are kept, or of a past day that has no

@@ -551,14 +551,19 @@ func (c *compiler) hooks() {
 		c.windowsHooks = maps.Clone(events)
 		toolHook.Add(c.windowsHooks, c.policy, true)
 		toolHook.Add(events, c.policy, false)
-		emit.ToolHookWarnings(c.in, c.out)
+		emit.ToolHookWarnings(c.in, c.out, "", emit.FailsClosedLater)
 	}
 	if len(events) > 0 {
 		c.machine["hooks"] = events
 	}
 	if c.locksHooks() {
 		c.machine["allowManagedHooksOnly"] = true
-	} else if c.Managed() && commands {
+	}
+	switch {
+	case !c.Managed() || !commands || c.Locks(h.Section):
+	case c.locksHooks():
+		c.out.Warn(emit.WarnAlwaysLocked, "hooks.commands", "The policy lets the user change this, but its tool rules are locked. The user can then neither turn these hooks off nor add their own.")
+	default:
 		c.out.Warn(emit.WarnAlwaysLocked, "hooks.commands", "The policy lets the user change this, but the user cannot turn these hooks off, only add their own.")
 	}
 	if t != nil && c.Managed() {

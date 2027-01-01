@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 )
 
 // hookFixture is a machine with a seed file, and a Studio.
@@ -39,7 +40,8 @@ type hookFixture struct {
 	public map[string]ed25519.PublicKey
 
 	rules []toolrule.Rule // what Studio serves
-	// answer replaces Studio's answer to an upload, by its number.
+	// answer replaces Studio's answer to an upload, by its number. What was
+	// stored gets Studio's own result, unless it writes a status or a body.
 	answer  func(n int, w http.ResponseWriter) (stored bool)
 	uploads int
 	// stored are the decisions that Studio has, by id, and how often it got each.
@@ -58,8 +60,10 @@ type hookFixture struct {
 	waited  []time.Duration
 	// waiting is called for each wait, if it is there.
 	waiting func(time.Duration) error
-	// sent are the sizes of the uploads.
+	// sent are the numbers of decisions in the uploads, and size is the length of
+	// the last one.
 	sent []int
+	size int64
 	// http and store replace the network and the keychain.
 	http  *http.Client
 	store secret.Store
@@ -97,9 +101,13 @@ func newHookFixture(t *testing.T) *hookFixture {
 			}
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&in))
 			f.uploads++
-			f.sent = append(f.sent, len(in.Decisions))
+			f.sent, f.size = append(f.sent, len(in.Decisions)), r.ContentLength
 			answer := httptest.NewRecorder()
-			if f.answer == nil || f.answer(f.uploads, answer) {
+			stored := f.answer == nil || f.answer(f.uploads, answer)
+			if stored && answer.Code == http.StatusOK && answer.Body.Len() == 0 {
+				assert.NoError(t, json.NewEncoder(answer).Encode(toolrules.Result{Stored: len(in.Decisions)}))
+			}
+			if stored {
 				for _, d := range in.Decisions {
 					f.stored[d.ID] = d
 					f.got[d.ID]++
@@ -114,6 +122,9 @@ func newHookFixture(t *testing.T) *hookFixture {
 				w.Header()[k] = v
 			}
 			w.WriteHeader(answer.Code)
+			if answer.Code != http.StatusNoContent {
+				_, _ = w.Write(answer.Body.Bytes())
+			}
 		default:
 			id := "id of " + f.user
 			if f.older {
@@ -230,7 +241,7 @@ func TestHook_SyncAndUpload(t *testing.T) {
 		assert.Equal(t, "s", d.SessionID)
 	}
 	assert.ElementsMatch(t, []string{"", "deny", "deny", "", "deny"}, outcomes)
-	require.Len(t, f.waited, 5) // before each sync, the 429, and after two uploads
+	require.Len(t, f.waited, 4) // before each sync, the 429, and after the upload
 	assert.Less(t, f.waited[0], syncSpread)
 	assert.GreaterOrEqual(t, f.waited[2], 40*time.Second, "at least what Studio says")
 	assert.Less(t, f.waited[2], 62*time.Second)
@@ -701,8 +712,8 @@ func TestHook_RetryAfter(t *testing.T) {
 	}
 }
 
-// TestHook_Dropped: Studio is told how many decisions were lost, once, and a
-// refusal ends it.
+// TestHook_Dropped: Studio is told how many decisions were lost, once. If that is
+// refused, the number waits for the next sync.
 func TestHook_Dropped(t *testing.T) {
 	for _, refused := range []bool{false, true} {
 		f := newHookFixture(t)
@@ -717,8 +728,16 @@ func TestHook_Dropped(t *testing.T) {
 		f.answer = func(_ int, w http.ResponseWriter) bool {
 			if refused {
 				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"invalid_request"}`))
 			}
 			return !refused
+		}
+		if refused {
+			for range 2 {
+				require.ErrorContains(t, f.sync(), "the request is refused")
+			}
+			assert.Empty(t, f.dropped)
+			f.answer = nil
 		}
 		uploads := f.uploads
 		for range 2 {
@@ -726,11 +745,7 @@ func TestHook_Dropped(t *testing.T) {
 		}
 		assert.Equal(t, uploads+1, f.uploads)
 		assert.Equal(t, 0, f.sent[len(f.sent)-1], "a list without decisions")
-		want := map[string][]int{"ann": {7}}
-		if refused {
-			want = map[string][]int{}
-		}
-		assert.Equal(t, want, f.dropped)
+		assert.Equal(t, map[string][]int{"ann": {7}}, f.dropped)
 	}
 }
 
@@ -786,6 +801,50 @@ func TestHook_Usage(t *testing.T) {
 	}
 	code, _, _ := f.run("", "hook", "-h")
 	assert.Equal(t, 0, code)
+}
+
+// TestHook_FailClosed: with the flag of the desktop app's command, the hook
+// denies a call that it cannot read or check at all, in the app's form.
+func TestHook_FailClosed(t *testing.T) {
+	f := newHookFixture(t)
+	const call = `{"hook_event_name":"beforeShellExecution","conversation_id":"c","command":"make x","cwd":"/w"}`
+	denied := func(code int, out, errOut, at string) {
+		t.Helper()
+		assert.Equal(t, 0, code, at)
+		var answer map[string]string
+		require.NoError(t, json.Unmarshal([]byte(out), &answer), at)
+		assert.Equal(t, "deny", answer["permission"], at)
+		assert.NotEmpty(t, answer["user_message"], at)
+		assert.NotContains(t, out, "hookSpecificOutput", at)
+	}
+	code, out, errOut := f.run(call, "hook", "--fail-closed", "grok-build")
+	denied(code, out, errOut, "no rules on the machine")
+	code, out, _ = f.run(call, "hook", "grok-build")
+	assert.Equal(t, hook.ExitFailed, code)
+	assert.Empty(t, out)
+
+	at := f.now.Add(-time.Hour).Truncate(time.Second)
+	bundle, err := toolrule.Sign(toolrule.Bundle{PackID: "p", Version: "1", AgentType: "grok_build", IssuedAt: at, ExpiresAt: at.Add(toolrule.Lifetime), Keys: f.public}, "k", f.key)
+	require.NoError(t, err)
+	seed, err := json.Marshal(toolrule.Seed{Studio: f.studio.URL, Keys: f.public, Bundle: bundle})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "grok_build.json"), seed, 0o600))
+	for _, args := range [][]string{{"hook", "--fail-closed", "grok-build"}, {"hook", "grok-build"}} {
+		code, out, errOut = f.run(call, args...)
+		assert.Equal(t, 0, code, errOut)
+		assert.Empty(t, out, "no rule is about the call")
+	}
+	code, out, errOut = f.run("{", "hook", "--fail-closed", "grok-build")
+	denied(code, out, errOut, "a call that cannot be read")
+	code, out, errOut = f.run(call, "hook", "--fail-closed", "--x", "grok-build")
+	denied(code, out, errOut, "a flag that it does not know")
+
+	var stdout, stderr bytes.Buffer
+	code = cannotStart([]string{"hook", "--fail-closed", "grok-build"}, errors.New("no home"), &stdout, &stderr)
+	denied(code, stdout.String(), stderr.String(), "no folder for the user")
+	stdout.Reset()
+	assert.Equal(t, 1, cannotStart([]string{"hook", "grok-build"}, errors.New("no home"), &stdout, &stderr))
+	assert.Empty(t, stdout.String())
 }
 
 // TestNoRules: without a seed file, no other command starts anything or leaves
