@@ -192,7 +192,7 @@ PATCH /api/v1/apps/42/budget-settings
 - **`on_exhaustion`** is an object that says what happens once the budget is used up. Its `action` is `block` to refuse requests, or `downgrade` to go on with a cheaper model. `downgrade` also needs `model` and `hard_limit`: see the [example](./budget-cheaper-model.md#api).
 - **`mode`** is `enforce`, or `log_only` to let requests over the budget go on and only count them. Team and project budgets have no `mode`: they have an enforcement setting of their own.
 
-`PATCH` keeps the settings that you don't send. `applied: false` in an answer means that AI Studio stores the settings but doesn't use them.
+`PATCH` keeps the settings that you don't send, but replaces `on_exhaustion` as a whole. `applied: false` in an answer means that AI Studio stores the settings but doesn't use them.
 
 ## Distributed Budget Control (Multi-Gateway)
 

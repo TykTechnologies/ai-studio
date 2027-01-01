@@ -20,7 +20,7 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 | [`tyk-ai vcs` prints the headers](#print-the-headers-with-tyk-ai), and the agent sends them | Both | That of the folder you run it in |
 | [You set the headers](#set-the-headers-yourself) | Both | What you set |
 
-If a call has the headers, they count, and not the report.
+If a call has a header with a repository address that AI Studio can use, the headers count, and not the report.
 
 `tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`. Without an `origin`, it takes the branch's remote (git only), or else the only remote that there is. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed, outside the project.
 
@@ -53,6 +53,7 @@ Without tool rules, add a command to the `hooks` section of the [policy](./codin
 - **Calls that AI Studio stores before the report arrives have no repository.** These can be the first calls of a session, or all of a very short one.
 - **The report is not in [traces](#in-traces).**
 - **A report that doesn't arrive is lost.** `tyk-ai` tries for up to 3 minutes. The session then has no repository, and the developer sees no error.
+- **A report counts for 24 hours,** and for longer while the session has calls. If a session stays open for more than 12 hours without a call, its later calls can have no repository until it is resumed. Only the newest 1,000 reports of a user count in each App.
 
 ### Print the headers with tyk-ai
 
@@ -86,7 +87,7 @@ A client says what it works on with three request headers:
 
 The gateway reads the headers of any client, not only of coding agents. It never passes them on to the model provider, also not with `AGENT_TRACING_FORWARD_TYK_HEADERS`.
 
-> **Check the address for a token first.** `tyk-ai` removes it for you, `git remote get-url` doesn't. `git remote get-url origin`, as in the examples below, can return an address like `https://<token>@github.com/acme/shop.git`, above all in CI. AI Studio removes the token before it stores the address, but it is still in the header: a proxy in front of AI Studio can log it, and an agent that isn't pointed at AI Studio sends it to the model provider. If yours has one, write the address by hand instead.
+> **Check the address for a token first.** `tyk-ai` removes a user name and password for you, but not a [token inside the path](#how-addresses-are-stored). `git remote get-url` removes neither. `git remote get-url origin`, as in the examples below, can return an address like `https://<token>@github.com/acme/shop.git`, above all in CI. AI Studio removes the token before it stores the address, but it is still in the header: a proxy in front of AI Studio can log it, and an agent that isn't pointed at AI Studio sends it to the model provider. If yours has one, write the address by hand instead.
 
 #### Claude Code
 
