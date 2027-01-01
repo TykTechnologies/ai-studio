@@ -324,6 +324,7 @@ If the client sends a W3C `traceparent`, its trace id is the turn and is never s
 
 With its [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers) on, Claude Code names the prompt that each call belongs to. That prompt is then the turn, for its sub-agents too. A coding session shows the same turns, with the exceptions below, under **Turns** on its [Context cost](./coding-agent-context-cost.md#look-at-a-session) tab, if the context ledger is on.
 
+- **Without the hint headers, there can be more turns than prompts.** Each call without tool results then starts a turn, also a side request such as the one for a title. Calls of sub-agents don't.
 - **A turn is not always something a person typed.** Claude Code can start one itself, for example when a sub-agent in the background finishes.
 - **Compaction and side requests**, such as the one for a title, name no prompt. They belong to the turn that started last before them, or else to the turn of the first prompt.
 - **A turn can look very long.** A compaction joins the turn before it even if that ended long ago, so a turn can show a duration of a day.
