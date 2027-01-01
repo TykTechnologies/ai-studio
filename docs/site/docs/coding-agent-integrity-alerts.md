@@ -21,7 +21,7 @@ A coding agent does what its instructions say. Some of them come from others: an
 | Changes during a session | No alert of its own | [Yes](#changes-during-a-session) |
 | New, and nobody approved it | No. It waits on the tab **Tool definitions** | Only with the setting below |
 
-**Hidden text** means characters that change the order in which text is shown, letters that are never shown, and three or more other invisible characters in a row, such as zero-width spaces. One or two of these don't count, except for rare variation selectors that belong only after Chinese characters. The usual ones in emoji and in scripts such as Arabic or Hindi don't count. In the path of an instruction file, a single invisible character is enough, unless an emoji or a script needs it.
+**Hidden text** means characters that change the order in which text is shown, letters that are never shown, and three or more other invisible characters in a row, such as zero-width spaces. One or two of these don't count. Some rare variation selectors are an exception: a single one counts, unless it comes right after a Chinese character. The usual ones in emoji and in scripts such as Arabic or Hindi don't count. In the path of an instruction file, a single invisible character is enough, unless an emoji or a script needs it.
 
 **A version has one alert,** however many sessions have it. When you approve the version, the alert closes.
 
@@ -84,14 +84,14 @@ An alert opens when a session gets another version of an instruction file than b
 
 **In a running session, Codex doesn't get an edit.** It keeps the old text, and `/compact` sends the old text again. So no alert opens until somebody resumes the session.
 
-**"Only a part of the file"** means that Claude Code reported a change on disk and sent only the lines around it, with their line numbers. The alert shows only these lines, so look at the whole file in the repository. Approving covers these lines, not the file: when the agent later gets the whole new text, another alert can open.
+**"Only a part of the file"** comes together with **Changed during a session**. It means that Claude Code reported a change on disk to an instruction file that the session already had, and sent only the lines around it, with their line numbers. The alert shows only these lines, so look at the whole file in the repository. Approving covers these lines, not the file: when the agent later gets the whole new text, another alert can open.
 
 **"Or pasted by the user"** means that the text looks as if the agent sent the file, but a copy that a user pastes would look the same. It has to be a copy with the text that the agent itself puts around the file. Notifications say it too, and webhooks have the flag `changed_maybe_pasted`. If a later call shows for certain that it was the file, the alert says only **Changed during a session**, and no second alert opens.
 
 **Limits:**
 
 - **A Microgateway compares with what it remembers of a session.** It forgets after a restart, on another replica, or when its memory for sessions is full. A change that comes with a compaction after that isn't noticed. When you resume a session, the agent sends the old and the new text together, so the change is still noticed.
-- **It remembers up to 512 versions of instruction files for each session,** and as many for each sub-agent, which counts separately. After that, a new version of a file replaces the oldest one of the same file. A file that is new to the session replaces the file that was not seen for the longest time. If that file then comes with another text, AI Studio doesn't notice the change.
+- **It remembers up to 512 versions of instruction files for each session,** and as many for each sub-agent, which counts separately. After that, a new version of a file replaces the oldest one of the same file. For a file that is new to the session, it forgets the file that was not seen for the longest time, with all its versions. If the forgotten file comes again with another text, no alert says that it changed.
 - **Automatic compaction of Claude Code has not been tested,** only one that a user starts.
 
 ### Alert for every file that is not approved
