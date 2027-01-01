@@ -313,6 +313,8 @@ On PostgreSQL, it must say `UPDATE 1`. On SQLite, it prints nothing: read the [n
 
 ### Release B: the total is too low
 
+> **TO DO before 2.4.0 (TAS-108): don't use release B yet.** If no later day has been added up, it can make reports lose the usage of an earlier day. It is being corrected.
+
 Removes the day's total, so that AI Studio adds up the day again from its records, and then deletes them.
 
 **What can go wrong:** if something also removed a record with the same App, user, model and so on as the one missing from the total, the new total lacks the removed one.
