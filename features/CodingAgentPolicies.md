@@ -50,7 +50,7 @@ How agents are recognized, and the agent type catalog: [CodingAgents.md](CodingA
 | `served` | What AI Studio answers with, plus a machine file for what served settings cannot carry |
 | `user` | A file in the user's own configuration: defaults only |
 
-The hook for [tool rules](./ToolRules.md) is only in the machine's files (`emit/toolhook.go`), for Claude Code and Codex. The served settings and those for the user leave it out. If a rule has `on_unavailable: deny`, the agent is also told to block a call when the hook itself fails; otherwise the call runs. A locked `tool_rules` section lets only the administrator's hooks run, also if the `hooks` section is not locked.
+The hook for [tool rules](./ToolRules.md) is only in the machine's files (`emit/toolhook.go`), for Claude Code and Codex. A policy that only logs its lists of MCP servers (`mcp.mode: log_only`) has it too. The served settings and those for the user leave it out. If a rule has `on_unavailable: deny`, the agent is also told to block a call when the hook itself fails; otherwise the call runs. A locked `tool_rules` section lets only the administrator's hooks run, also if the `hooks` section is not locked.
 
 ## Served settings
 
