@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/copilot"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/gemini"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/opencode"
 )
 
@@ -20,7 +21,7 @@ import (
 func TestRequiredAndDenied_LogOnly(t *testing.T) {
 	const later, left = "The server a is set up, although the policy also denies it", "The server a is left out, because the policy also denies it."
 	// Copilot takes servers only from the user's own files.
-	for e, delivery := range map[emit.Emitter]emit.Delivery{claudecode.Emitter{}: emit.Machine, codex.Emitter{}: emit.Machine, copilot.Emitter{}: emit.User, opencode.Emitter{}: emit.Machine} {
+	for e, delivery := range map[emit.Emitter]emit.Delivery{claudecode.Emitter{}: emit.Machine, codex.Emitter{}: emit.Machine, copilot.Emitter{}: emit.User, gemini.Emitter{}: emit.Machine, opencode.Emitter{}: emit.Machine} {
 		for mode, want := range map[string]string{"": left, `"mode":"log_only",`: later} {
 			for _, deny := range []string{`{"name":"a"}`, `{"url":"https://a.corp/*"}`} {
 				t.Run(fmt.Sprintf("%s/%s%s", e.Name(), mode, deny), func(t *testing.T) {

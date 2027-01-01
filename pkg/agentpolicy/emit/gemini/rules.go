@@ -79,7 +79,7 @@ func (c *compiler) mcp() {
 	file := c.file(m.Section)
 
 	var required []agentpolicy.MCPServer
-	isDenied := emit.MatchServers(m.Deny)
+	isDenied, later := emit.MatchServers(m.Deny), emit.MatchServers(emit.RecordedDeny(c.policy))
 	for _, s := range m.Required {
 		if isDenied(s) {
 			c.out.Partial(requiredField, fmt.Sprintf(emit.DeniedServer, s.Name))
@@ -92,6 +92,9 @@ func (c *compiler) mcp() {
 		server := settings{"httpUrl": s.URL}
 		if s.URL == "" {
 			server = settings{"command": s.Command[0], "args": s.Command[1:]}
+		}
+		if later(s) {
+			c.out.Warn(emit.WarnRequires, requiredField, fmt.Sprintf(emit.DeniedLater, s.Name))
 		}
 		file.object("mcpServers")[s.Name] = server
 		required = append(required, s)
