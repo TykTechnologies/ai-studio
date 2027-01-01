@@ -105,7 +105,7 @@ The default Viewer, Editor and Auditor roles do not include `trace-content:read`
 
 End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user`, `on_behalf_of` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. So someone with only `traces:read` who already knows a person's id, email address or session id can find that person's sessions and pseudonym. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
 
-A pseudonym can also be connected to a person by someone who has `analytics:read`, `proxy-logs:read`, `tool-decisions:read` or `compliance:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, for other possible ways, and for which built-in roles can.
+A pseudonym can also be connected to a person by someone who has `analytics:read`, `proxy-logs:read`, `tool-decisions:read`, `compliance:read` or `agent-integrity:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, for other possible ways, and for which built-in roles can.
 
 ### Content access needs the audit trail
 
@@ -908,7 +908,7 @@ A session can have calls for more than one end user.
 - **Request logs without a span**, for calls that were not sampled or whose span has expired. They follow the retention of the request logs.
 - **Waiting calls that can't be decrypted**, because the key they were sealed with was removed. They are deleted unread when their retention ends.
 - **Coding sessions, usage records, the context ledger, tool decisions and compliance events.** They stay, and so do the proxy logs of the erased calls, without their bodies. [Integrity alerts](./coding-agent-integrity-alerts.md#what-is-stored) stay too, but without the erased calls in their list of sessions.
-- **The IDs that match these records to exported calls.** Usage records and proxy logs keep the call's step, request and session IDs next to the user; a proxy log also keeps the trace ID. With one of them, a call that was already exported can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. **Delete the person's data in your tracing backend too.**
+- **The IDs that match these records to exported calls.** Usage records and proxy logs keep the call's step, request and session IDs next to the user; a proxy log also keeps the trace ID. Tool decisions keep the session ID and the agent's IDs of the tool call and the turn next to the user, and compliance events of tool rules can keep the session ID. With one of them, a call that was already exported can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. **Delete the person's data in your tracing backend too.**
 - **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:

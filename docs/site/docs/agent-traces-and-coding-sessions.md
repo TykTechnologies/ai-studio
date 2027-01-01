@@ -240,7 +240,7 @@ The built-in roles Viewer, Editor and Auditor have `traces`, `analytics`, `compl
 
 **Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, proxy logs (without their bodies), the context ledger, tool decisions and compliance events. [Integrity alerts](./coding-agent-integrity-alerts.md#what-is-stored) stay too, but what you erase is removed from their list of sessions.
 
-Usage records and proxy logs also keep the call's IDs next to the user: step, request and session, and on a proxy log the trace. With one of them, a call that was already [exported over OpenTelemetry](./agent-tracing.md#opentelemetry-export) can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. If you export traces, delete the person's data in your tracing backend too.
+Usage records and proxy logs also keep the call's IDs next to the user: step, request and session, and on a proxy log the trace. Tool decisions keep the session ID and the agent's IDs of the tool call and the turn next to the user, and compliance events of tool rules can keep the session ID. With one of them, a call that was already [exported over OpenTelemetry](./agent-tracing.md#opentelemetry-export) can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. If you export traces, delete the person's data in your tracing backend too.
 
 ## API
 
