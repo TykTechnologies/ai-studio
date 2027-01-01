@@ -136,7 +136,7 @@ AI Studio also stores the namespace for both, and the agent type for a tool defi
 
 **The texts are neither sent nor stored for this.** Without the ledger's key, nobody can check a guess against a hash.
 
-- **An open alert about a change to something approved** stays until you close it, also after 90 days.
+- **An open alert about a change to something approved** stays until you approve the version, also after 90 days. The exception is an instruction file that was only ever seen as text that may be pasted. Its alert is deleted 90 days after the version was last seen.
 - **If you delete a user,** the alerts and sessions stay, with the user's ID only.
 - **[Erasing an end user](./agent-tracing.md#privacy-and-erasure)** in agent tracing also removes their sessions here. If agent tracing is off in AI Studio, there is no erasure. The person is then not stored for new sessions, but stays in older ones until those expire. If tracing is off on a Microgateway, it doesn't know an end user that only the client names, so an erasure can't find those sessions by that person. A Microgateway that isn't upgraded yet doesn't say for whom a call was made. An erasure finds its sessions only by session and call.
 
@@ -165,7 +165,8 @@ All paths are below `/api/v1`. In the Community Edition, they answer 402.
 | `GET /tool-definitions`, `GET /instruction-files` | Lists all versions |
 | `POST /tool-definitions/{id}/approve`, `POST /instruction-files/{id}/approve` | Approves a version, also before it has an alert |
 | `PUT /tool-definitions/{id}/watch` | `{"watched": false}` stops watching the tool |
-| `GET /integrity-limits`, `POST /integrity-limits/close` | The alerts about Apps with too many changes |
+| `GET /integrity-limits` | The alerts about Apps with too many changes |
+| `POST /integrity-limits/close` | Closes one: `{"kind": "tool_definition", "namespace": "default", "app_id": 12}`. The other kind is `instruction_file` |
 | `GET /integrity-settings`, `PUT /integrity-settings` | `{"require_approved_files": true}` |
 
 **To approve something that hides text,** send the `flags` of its open alert, or of the version if it has no open alert, for example `{"flags": ["bidi_characters"]}`. If a flag about hidden text is missing, the answer is 409 with the missing ones, and nothing is approved.
