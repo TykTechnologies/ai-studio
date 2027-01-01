@@ -118,7 +118,7 @@ func TestPurgeAgentTraceSession_VCSReports_Postgres(t *testing.T) {
 		}
 		erased := []models.SessionKey{
 			key(1, 2, "s-1"), key(1, 2, "declared"), key(1, 3, "declared"), // the ids in the trace
-			key(1, 2, "own"), key(1, 2, "deleted"), // those of the calls
+			key(1, 2, "own"), key(1, 2, "older"), // those of the calls
 		}
 		kept := []models.SessionKey{
 			key(1, 3, "own"), // another user's session of the same name, not in the trace
@@ -133,7 +133,7 @@ func TestPurgeAgentTraceSession_VCSReports_Postgres(t *testing.T) {
 			require.NoError(t, db.Create(&models.AgentTraceSession{ID: id, AppID: 1, ExternalID: external, Source: "declared", Status: "closed",
 				StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
 		}
-		for _, span := range []string{"span-one", "span-two", "span-app"} {
+		for _, span := range []string{"span-one", "span-old", "span-app"} {
 			require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte(span), TraceID: []byte("0123456789abcdef"), SessionID: "s-1",
 				Kind: "llm.inference", Status: "ok", StartTime: now}).Error)
 		}
@@ -150,7 +150,9 @@ func TestPurgeAgentTraceSession_VCSReports_Postgres(t *testing.T) {
 			return rec
 		}
 		call("span-one", key(1, 2, "own"))
-		require.NoError(t, db.Delete(call("span-two", key(1, 2, "deleted"))).Error)
+		older := call("", key(1, 2, "older")) // from before usage records had the span
+		require.NoError(t, db.Model(older).Update("request_id", "request-1").Error)
+		require.NoError(t, db.Create(&models.ProxyLog{AppID: 1, TimeStamp: now, RequestID: "request-1", TraceSpanID: hex.EncodeToString([]byte("span-old"))}).Error)
 		call("span-app", key(1, 0, "other")) // nobody signed in
 		call("", key(1, 3, "own"))           // without a trace
 		left := func() (out []models.SessionKey) {

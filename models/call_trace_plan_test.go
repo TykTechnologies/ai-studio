@@ -41,7 +41,8 @@ func TestCallSpansSQL_SQLitePlans(t *testing.T) {
 	assert.Contains(t, plan(untracedCallsSQL(db, "r.id IN ?"), []uint{1, 2}), "idx_proxy_logs_request_id")
 	span, spanArgs := callSpansSQL(db, all, "s.app_id = ? AND s.span_id = ?", 1, []byte("12345678"))
 	session, sessionArgs := callSpansSQL(db, all, "s.app_id = ? AND s.session_id = ?", 1, "x")
-	for _, p := range []string{plan(span, spanArgs...), plan(session, sessionArgs...)} {
+	some, someArgs := callSpansSQL(db, all, "s.app_id = ? AND s.span_id IN ?", 1, [][]byte{[]byte("12345678"), []byte("23456789")}) // an erasure's
+	for _, p := range []string{plan(span, spanArgs...), plan(session, sessionArgs...), plan(some, someArgs...)} {
 		assert.Contains(t, p, "idx_proxy_logs_trace_span")
 		assert.Contains(t, p, "idx_llm_chat_records_request_id")
 		assert.Contains(t, p, ChatRecordTraceSpanIndex)

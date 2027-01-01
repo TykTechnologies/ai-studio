@@ -155,10 +155,10 @@ func deleteSessionVCSReports(db *gorm.DB, appID uint, sessions []string, spans [
 			IdentityUserID uint
 			SessionID      string
 		}
-		// Deleted records too, as for the proxy logs.
-		if err := db.Unscoped().Model(&LLMChatRecord{}).Distinct("identity_user_id", "session_id").
-			Where("app_id = ? AND trace_span_id IN ? AND trace_span_id <> '' AND session_id <> '' AND identity_user_id IS NOT NULL", appID, hexSpanIDs(chunk)).
-			Find(&calls).Error; err != nil {
+		of, args := callSpansSQL(db, AgentTraceAppScope{AllApps: true}, "s.app_id = ? AND s.span_id IN ?", appID, chunk)
+		if err := db.Raw(`WITH spans AS (`+of+`)
+			SELECT DISTINCT r.identity_user_id, r.session_id FROM spans JOIN llm_chat_records r ON r.id = spans.call_id
+			WHERE r.session_id <> '' AND r.identity_user_id IS NOT NULL`, args...).Scan(&calls).Error; err != nil {
 			return 0, err
 		}
 		for _, c := range calls {
