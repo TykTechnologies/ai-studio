@@ -121,6 +121,7 @@ An alert lists up to 1,000 sessions. If there were more, it says **More than 1,0
 - **Codex may not send the definitions of its MCP tools to the gateway.** Then no alert opens when one of these tools changes or hides text, and the tool isn't on the tab **Tool definitions**. This depends on the model. With models for which it uses its `exec` tool, such as `gpt-5.6-luna`, Codex sends only the MCP server's name and instructions, also after a call. With a model without `exec`, such as `gpt-5.4`, it sends the definitions, and changes open an alert. This was tested with Codex CLI 0.180.0. Allow only MCP servers that you have checked, with a [policy](./coding-agent-policies.md#mcp-servers).
 - **Hidden text in the description of an MCP tool opens no alert for Claude Code.** Claude Code strips invisible characters from these descriptions before it sends them, so the gateway doesn't see them, and the model doesn't get them. This was seen with Claude Code 2.1.358. Codex doesn't strip them: if it sends the definition, an alert opens.
 - **The tools of MCP servers in Claude Code** are checked once the model has loaded them, which by default it does before the first call. Tools that it never loads are not checked.
+- **A tool with a parameter named like a credential shows no text**, for example `page_token`, `api_key` or `password`. Agent tracing redacts such parameters in every content mode, also in **Full**, so the captured definition is not complete. The alert still opens, and says that the text was redacted or shortened. Compare the definition on the MCP server itself.
 - **Tools that the vendor provides or calls itself** are not checked, such as web search or an MCP server that the vendor connects to. The gateway doesn't see their definitions.
 - **Some agents don't say where the server's name ends.** Such a tool is listed under its whole name, without a server.
 
@@ -145,7 +146,7 @@ AI Studio also stores the namespace for both, and the agent type for a tool defi
 
 **To [erase a person's data](./agent-tracing.md#erasing-one-end-user), agent tracing must be on in AI Studio.** The erasure also removes the person's sessions from the alerts. Some can't be found by person:
 
-- While tracing is off in AI Studio, sessions are stored without whom the call was for: neither the `on_behalf_of` user nor an end user that the client names. The ID of a signed-in AI Studio user is stored with tracing on or off.
+- While tracing is off in AI Studio, sessions are stored without the `on_behalf_of` user and without an end user that the client names. The ID of an AI Studio user is stored with tracing on or off: the user that the call's token is for, such as one who signed in or one that an agent acts for, the owner of a personal key, or the member that a project key belongs to. For the key of any other App, no user ID is stored, not even the App owner's.
 - While tracing is off on a Microgateway, it reports only the user that the call's token or key names (`on_behalf_of`), not an end user that the client names.
 - Microgateways that are not upgraded to 2.4 don't report whom a call was for.
 

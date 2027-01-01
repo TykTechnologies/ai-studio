@@ -16,7 +16,7 @@ The Notification System aims to:
 *   **Configurable Channels:** Supports multiple delivery methods, primarily:
     *   **Email:** Sending notifications to registered user email addresses.
     *   **In-App Notifications:** Displaying messages directly within the Tyk AI Studio UI.
-*   **User Preferences:** Allows users (and potentially administrators) to configure which notifications they wish to receive and via which channels (where applicable).
+*   **User Preferences:** Two switches for each user, described under [User-Level Settings](#user-level-settings).
 *   **Centralized Logic:** Provides a single system for managing notification templates and delivery rules.
 
 ## Common Notification Triggers
@@ -81,9 +81,9 @@ Administrators configure core notification settings:
 
 ### User-Level Settings
 
-Users can manage their notification preferences in their profile settings:
-*   Opt-in/opt-out of specific notification categories
-*   Choose preferred delivery channels (e.g., receive budget alerts via email, in the Enterprise Edition)
+Each user has two switches under **Notification preferences**. Users can't choose by category:
+*   **In-app notifications:** whether an administrator gets the notifications for administrators, such as those about new users. Switched off, they don't come by email either. Only administrators can switch this on. Notifications about a user's own objects, such as their App, come in any case.
+*   **Email notifications:** whether the user also gets their notifications by email.
 
 ## Integration
 
