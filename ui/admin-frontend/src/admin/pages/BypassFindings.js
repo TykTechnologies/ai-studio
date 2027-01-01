@@ -214,7 +214,8 @@ const Findings = () => {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
         Once a day AI Studio compares what vendors report about coding agents, and what the gateways saw, over the
         last seven days. A missing policy is reported only for people a published policy applies to. An acknowledged
-        finding opens again when another policy applies to the user, or when it comes back after 30 days without it.
+        finding opens again when another policy applies to the user, when it turns out to be about another user, or when it
+        comes back after 30 days without it.
         The gateway's own key or user at a vendor never does.
       </Typography>
       <Alert severity="info" sx={{ mb: 2 }}>

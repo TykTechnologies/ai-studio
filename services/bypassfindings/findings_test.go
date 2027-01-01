@@ -570,6 +570,69 @@ func TestAccountMadeLater_Postgres(t *testing.T) {
 	})
 }
 
+// An acknowledgement is for one person: a finding that moves to another user is
+// that one's new finding.
+func TestFindingMoves_Postgres(t *testing.T) {
+	for name, test := range map[string]struct {
+		vendor, product, actor, agent string
+		// moveTo makes the vendor's use that of a user, or of nobody.
+		moveTo func(w world, user uint)
+	}{
+		"address": {"anthropic", "claude_code", "sam@example.com", "claude_code", func(w world, user uint) {
+			users := w.db.Model(&models.User{})
+			require.NoError(w, users.Where("email = ?", "sam@example.com").Update("email", "earlier@example.com").Error)
+			require.NoError(w, w.db.Model(&models.User{}).Where("id = ?", user).Update("email", "sam@example.com").Error)
+		}},
+		"mapping": {"github_copilot", "copilot_chat", "sam-gh#7", "copilot", func(w world, user uint) {
+			require.NoError(w, w.db.Where("1 = 1").Delete(&models.VendorIdentity{}).Error)
+			if user != 0 {
+				w.create(&models.VendorIdentity{Vendor: "github_copilot", Actor: "7", UserID: user})
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachEngine(t, func(w world) {
+				w.connector(test.vendor, day(1))
+				first, second := w.user("first@example.com"), w.user("second@example.com")
+				detail := map[string]string{"copilot_chat": "chat"}[test.product]
+				is := func(user uint, status string, from, to int, told ...uint) {
+					w.Helper()
+					w.pass(today)
+					w.pass(today) // changes nothing
+					assert.Equal(w, []string{fmt.Sprintf("not_on_gateway|%s|%s|%s|%d|%s|%s|%d-%d", test.vendor, test.actor, test.agent, user, detail, status, from, to)}, w.findings())
+					var users []uint
+					for _, e := range w.events() {
+						users = append(users, e.UserID)
+					}
+					assert.ElementsMatch(w, told, users)
+				}
+				test.moveTo(w, first)
+				w.use(test.vendor, test.product, models.VendorActorUser, test.actor, 4)
+				is(first, "open", 4, 4, first)
+				w.acknowledge()
+				w.use(test.vendor, test.product, models.VendorActorUser, test.actor, 5)
+				test.moveTo(w, first)
+				is(first, "acknowledged", 4, 5, first) // the same person
+
+				test.moveTo(w, second)
+				is(second, "open", 4, 5, first, second)
+				var f models.BypassFinding
+				require.NoError(w, w.db.First(&f).Error)
+				assert.Zero(w, f.AcknowledgedBy)
+				assert.Nil(w, f.AcknowledgedAt)
+				w.acknowledge()
+				is(second, "acknowledged", 4, 5, first, second)
+
+				// Also with a time in between when it is nobody's.
+				test.moveTo(w, 0)
+				is(0, "open", 4, 5, first, second, 0)
+				test.moveTo(w, first)
+				is(first, "open", 4, 5, first, second, 0)
+			})
+		})
+	}
+}
+
 // One source that fails doesn't stop the other one.
 func TestPass_Failure(t *testing.T) {
 	w := world{T: t, db: pgtest.OpenSQLite(t)}
