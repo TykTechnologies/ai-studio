@@ -555,7 +555,7 @@ func TestPolicyConfirmation_OpenCodeGateway(t *testing.T) {
 			})
 			switch agentType {
 			case models.AgentTypeOpenCode:
-			case models.AgentTypeCopilot, models.AgentTypeGeminiCLI:
+			case models.AgentTypeCopilot, models.AgentTypeGeminiCLI, models.AgentTypeGrokBuild:
 				// The policy's gateway is not in the settings at all.
 				var want []emit.Field
 				if tc.gateway == "lock" {
@@ -750,4 +750,25 @@ func TestPolicyPreview_FirstToolRules(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, note(more), "the machines have the hook")
 	assert.Empty(t, note(without))
+}
+
+// An agent that does not keep to a locked gateway refuses the policy, or the
+// administrator confirms it, also if no address is in a format that it uses.
+func TestPolicyConfirmation_LockedGateway(t *testing.T) {
+	for _, format := range []string{"anthropic", "openai", "openai_responses", "google_ai"} {
+		policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"` + format + `":"https://gw.example.com/v1"}}}`))
+		require.NoError(t, err)
+		for _, agentType := range policyEmitters.AgentTypes() {
+			r, res := reportPolicy(emit.Input{Policy: policy, AgentType: agentType, Delivery: emit.Machine,
+				AgentSlug: models.AgentTypeSlug(agentType), StudioURL: exampleStudio, SignInURL: exampleSignIn(agentType)})
+			locked := false
+			if res != nil {
+				for _, f := range res.Files {
+					locked = locked || strings.Contains(string(f.Content), "https://gw.example.com/v1")
+				}
+			}
+			t.Logf("%s, %s: refused %t, locked %t, asks %t", format, agentType, r.Refused != "", locked, r.NeedsConfirmation)
+			assert.True(t, r.Refused != "" || locked || r.NeedsConfirmation, "%s, %s: %v", format, agentType, r.Warnings)
+		}
+	}
 }
