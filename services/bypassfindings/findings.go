@@ -194,17 +194,18 @@ func merge(tx *gorm.DB, old models.BypassFinding, s *sighting) (next models.Bypa
 		next.LastSeenAt = s.Last
 	}
 	if s.UserID != old.UserID {
-		// Someone else has the address now, if the finding starts in a time when
-		// it was nobody's or another one's. Their finding starts with their use.
-		whose := s.UserID
-		if s.UserID != 0 && s.First.After(old.FirstSeenAt) {
+		// It is someone else's now, and an acknowledgement was for the one before:
+		// their finding starts with their use. One that was nobody's can have been
+		// theirs all along, if it doesn't start in the time of a deleted account.
+		other := old.UserID != 0
+		if !other && s.First.After(old.FirstSeenAt) {
 			people, err := vendorusage.LoadPeople(tx, s.Vendor, []string{s.Actor})
 			if err != nil {
 				return old, false, err
 			}
-			whose = people.UserID(s.Actor, old.FirstSeenAt)
+			other = people.UserID(s.Actor, old.FirstSeenAt) != s.UserID
 		}
-		if next.UserID = s.UserID; whose != s.UserID {
+		if next.UserID = s.UserID; other {
 			next.FirstSeenAt, next.Detail = s.First, joinDetails("", s.Details)
 			next.Status, next.AcknowledgedBy, next.AcknowledgedAt = models.BypassOpen, 0, nil
 			return next, true, nil
