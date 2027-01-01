@@ -595,6 +595,25 @@ func TestPartialValues(t *testing.T) {
 	assert.ErrorContains(t, err, "header")
 }
 
+// The lists leave out a URL or command with ${...}, with a warning. A policy that
+// enforces the deny list is refused.
+func TestMCP_Variables(t *testing.T) {
+	for _, entry := range []string{`{"url":"https://a/${X}/*"}`, `{"url":"https://a/${X:-b}"}`, `{"command":["npx","${X}"]}`, `{"command":["npx","--a=${X:-b}"]}`} {
+		r := mustCompile(t, emit.Machine, `"mcp":{"allow":[`+entry+`,{"url":"https://b/*"}]}`)
+		assert.Equal(t, []any{map[string]any{"serverUrl": "https://b/*"}}, r.files[ManagedFile]["allowedMcpServers"], entry)
+		assert.Contains(t, r.warnings["mcp.allow"], emit.WarnPartial, entry)
+
+		r = mustCompile(t, emit.Machine, `"mcp":{"deny":[`+entry+`,{"url":"https://b/*"}]}`)
+		assert.Equal(t, []any{map[string]any{"serverUrl": "https://b/*"}}, r.files[ManagedFile]["deniedMcpServers"], entry)
+		assert.Contains(t, r.warnings["mcp.deny"], emit.WarnPartial, entry)
+		_, err := compile(t, emit.Machine, `"mcp":{"enforcement":"lock","deny":[`+entry+`]}`)
+		assert.ErrorContains(t, err, emittest.Unenforced, entry)
+	}
+	r := mustCompile(t, emit.Machine, `"mcp":{"deny":[{"url":"https://a/$X"},{"command":["npx","$X"]},{"name":"${X}"}]}`)
+	assert.Equal(t, []any{map[string]any{"serverUrl": "https://a/$X"}, map[string]any{"serverCommand": []any{"npx", "$X"}}, map[string]any{"serverName": "${X}"}},
+		r.files[ManagedFile]["deniedMcpServers"], "these are taken as they are")
+}
+
 // A name in the allowlist holds nobody back, unless the list also has both
 // URLs and commands.
 func TestAllowedNames(t *testing.T) {
