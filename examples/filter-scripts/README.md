@@ -39,6 +39,8 @@ output := {
 }
 ```
 
+An empty `messages` list means no change. It does not remove messages. To stop the request, set `block: true`.
+
 ## Approach 1: Using the Messages Array (Recommended for Complex Modifications)
 
 This approach lets you modify individual messages without worrying about vendor-specific JSON formats.
@@ -307,7 +309,7 @@ output := {
 
 ### `midsommar.redact_pattern(input, pattern, replacement)`
 
-Redacts a regex pattern from all messages (system, user, assistant).
+Redacts a regex pattern from the request's text, including tool call arguments and tool results.
 
 **Parameters:**
 - `input` - The input object
@@ -328,7 +330,7 @@ modified := tyk.redact_pattern(input, "\\d{3}-\\d{2}-\\d{4}", "[SSN]")
 2. **Preserve unchanged fields** - Use `input.raw_input` when not modifying
 3. **Provide clear block messages** - Help users understand why requests are blocked
 4. **Test with multiple vendors** - Different vendors have different JSON formats
-5. **Use messages array for complex modifications** - Easier than parsing JSON manually
+5. **Use the messages array to change text** - Keep every message, in the same order and with the same role. A request is refused if a removed or merged message can't be taken out of it.
 6. **Use helpers for simple patterns** - `redact_pattern` handles vendor differences
 7. **Check roles before modifying** - Different logic for system, user, assistant messages
 8. **Handle empty arrays** - Check `len(input.messages)` before iterating
