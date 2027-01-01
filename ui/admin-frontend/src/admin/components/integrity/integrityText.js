@@ -47,6 +47,9 @@ export const notWatchedText = (watch) => {
   return `Not watched since ${formatTime(watch.changed_at)}, by ${userName(watch.changed_by) || "an administrator"}`;
 };
 
+/** The text of an alert's version comes with the trace, which can be after the alert. */
+export const NO_TEXT_YET = "If the alert is new, the text may not have arrived yet. Reload the page in a minute.";
+
 export const NO_TEXT = {
   forbidden: "To see the text you need permission to read agent traces and their content.",
   not_captured:

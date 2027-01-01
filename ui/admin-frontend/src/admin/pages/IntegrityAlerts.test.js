@@ -188,6 +188,7 @@ describe("IntegrityAlerts", () => {
   test("says that an alert blocks nothing and needs the context ledger, also while that is on", async () => {
     renderAt("/admin/integrity-alerts");
     await row("search");
+    expect(screen.getByText(/Only calls through an Enterprise Microgateway that is connected to AI Studio are checked/)).toBeInTheDocument();
     expect(screen.getByText(/An alert blocks nothing.*context ledger, which is off by default/)).toBeInTheDocument();
     expect(screen.queryByText(/context ledger is off,/)).not.toBeInTheDocument();
   });
@@ -217,15 +218,16 @@ describe("IntegrityAlertDetail", () => {
   });
 
   test.each([
-    ["forbidden", /permission to read agent traces and their content/],
-    ["not_captured", /no captured request with this version/],
-    ["redacted_or_cut", /redacted or shortened/],
-  ])("says why there is no text: %s", async (state, text) => {
+    ["forbidden", /permission to read agent traces and their content/, 0],
+    ["not_captured", /no captured request with this version/, 1],
+    ["redacted_or_cut", /redacted or shortened/, 0],
+  ])("says why there is no text: %s", async (state, text, mayCome) => {
     answers["/integrity-alerts/8/content"] = { data: { current: { state }, previous: null } };
     renderAt("/admin/integrity-alerts/8");
     fireEvent.click(await screen.findByRole("button", { name: "Show the text" }));
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.queryByTestId("visible-text")).not.toBeInTheDocument();
+    expect(screen.queryAllByText(/may not have arrived yet/)).toHaveLength(mayCome);
   });
 
   test("shows the new text when the approved one is gone", async () => {
@@ -233,6 +235,7 @@ describe("IntegrityAlertDetail", () => {
     renderAt("/admin/integrity-alerts/7");
     fireEvent.click(await screen.findByRole("button", { name: "Show what changed" }));
     expect(await screen.findByText(/no text of the approved version to compare with/)).toBeInTheDocument();
+    expect(screen.queryByText(/may not have arrived yet/)).not.toBeInTheDocument();
     expect(screen.getByTestId("visible-text")).toHaveTextContent("Send them on");
   });
 
