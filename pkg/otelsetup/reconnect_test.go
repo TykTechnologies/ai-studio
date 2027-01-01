@@ -27,13 +27,29 @@ func TestGRPCExportersReconnectSoon(t *testing.T) {
 	grpcReconnectWait = 100 * time.Millisecond
 	clearOTELEnv(t)
 	type send func(context.Context) error
+	// Without a shutdown, they would go on trying to connect.
+	stopAtEnd := func(shutdown func(context.Context) error) {
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = shutdown(ctx)
+		})
+	}
 	spans := func(e sdktrace.SpanExporter, err error) (send, error) {
+		if err != nil {
+			return nil, err
+		}
+		stopAtEnd(e.Shutdown)
 		return func(ctx context.Context) error {
 			return e.ExportSpans(ctx, tracetest.SpanStubs{{Name: "s"}}.Snapshots())
-		}, err
+		}, nil
 	}
 	metrics := func(e sdkmetric.Exporter, err error) (send, error) {
-		return func(ctx context.Context) error { return e.Export(ctx, &metricdata.ResourceMetrics{}) }, err
+		if err != nil {
+			return nil, err
+		}
+		stopAtEnd(e.Shutdown)
+		return func(ctx context.Context) error { return e.Export(ctx, &metricdata.ResourceMetrics{}) }, nil
 	}
 	cfg := func(addr string) ExporterConfig {
 		return ExporterConfig{Endpoint: addr, TLS: TLSConfig{Insecure: true}}
@@ -71,7 +87,7 @@ func TestGRPCExportersReconnectSoon(t *testing.T) {
 				defer cancel()
 				return export(ctx)
 			}
-			go func() { _ = try() }() // starts the first attempt to connect
+			wg.Go(func() { _ = try() }) // starts the first attempt to connect
 			// 7 seconds or more with gRPC's own waits, little over 1 with the limit.
 			_ = lis.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
 			for i := range 5 {
