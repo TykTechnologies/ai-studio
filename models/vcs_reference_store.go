@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
@@ -76,12 +77,41 @@ func SaveVCSReport(db *gorm.DB, r VCSReport, now time.Time) error {
 	return db.Where("id IN ?", over).Delete(&VCSReport{}).Error
 }
 
+// ReportedSession returns the session whose report says on what rec worked. ok is
+// false if none can: the call says it itself, has no session, is the gateway's own,
+// or nobody signed in, as only a signed-in user reports.
+func ReportedSession(rec *LLMChatRecord) (key SessionKey, ok bool) {
+	key, ok = SessionKeyOf(rec)
+	return key, ok && key.UserID != 0 && rec.VCS.Repository == "" && !rec.InteractionType.OwnCall()
+}
+
 // SessionVCSReports returns the reports of sessions that count at now, and keeps
 // them for as long as the sessions have calls.
 func SessionVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[SessionKey]vcsref.Reference, error) {
 	now = now.UTC()
-	out := map[SessionKey]vcsref.Reference{}
-	var ending []uint
+	out, ending, err := readVCSReports(db, sessions, now)
+	if err != nil {
+		return nil, err
+	}
+	for chunk := range slices.Chunk(ending, sessionChunk) {
+		if err := db.Model(&VCSReport{}).Where("id IN ?", chunk).UpdateColumn("expires_at", now.Add(VCSReportLife)).Error; err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// PeekVCSReports is SessionVCSReports for one who only looks: no report lasts
+// longer for it.
+func PeekVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[SessionKey]vcsref.Reference, error) {
+	out, _, err := readVCSReports(db, sessions, now.UTC())
+	return out, err
+}
+
+// readVCSReports returns the reports of sessions that count at now, and the ids of
+// those that end before VCSReportKept.
+func readVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (out map[SessionKey]vcsref.Reference, ending []uint, err error) {
+	out = map[SessionKey]vcsref.Reference{}
 	for chunk := range slices.Chunk(sessions, sessionChunk) {
 		// Many users have the same session ids: name exactly the ones wanted.
 		type owner struct{ app, user uint }
@@ -98,7 +128,7 @@ func SessionVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[S
 		}
 		var found []VCSReport
 		if err := db.Where("("+strings.Join(where, ") OR (")+")", args...).Where("expires_at > ?", now).Find(&found).Error; err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, r := range found {
 			k := SessionKey{AppID: r.AppID, UserID: r.UserID, SessionID: r.SessionID}
@@ -108,12 +138,7 @@ func SessionVCSReports(db *gorm.DB, sessions []SessionKey, now time.Time) (map[S
 			}
 		}
 	}
-	for chunk := range slices.Chunk(ending, sessionChunk) {
-		if err := db.Model(&VCSReport{}).Where("id IN ?", chunk).UpdateColumn("expires_at", now.Add(VCSReportLife)).Error; err != nil {
-			return out, err
-		}
-	}
-	return out, nil
+	return out, ending, nil
 }
 
 // HasVCSReports reports whether any report counts at now.
@@ -121,6 +146,42 @@ func HasVCSReports(db *gorm.DB, now time.Time) (bool, error) {
 	var found []uint
 	err := db.Model(&VCSReport{}).Where("expires_at > ?", now.UTC()).Limit(1).Pluck("id", &found).Error
 	return len(found) > 0, err
+}
+
+// vcsReportsEvery is how often a process looks whether there are any reports of
+// working copies. While there are none, nothing else is asked.
+const vcsReportsEvery = 5 * time.Second
+
+// VCSReportsSeen remembers whether any report counts.
+type VCSReportsSeen struct {
+	// none is as last read, and at when that was asked. Until the first answer,
+	// there can be some.
+	mu   sync.Mutex
+	none bool
+	at   time.Time
+}
+
+// Any says whether there can be any. At most one caller every 5 seconds asks the
+// database; the others get the last answer and do not wait for it.
+func (s *VCSReportsSeen) Any(db *gorm.DB, now time.Time) (bool, error) {
+	s.mu.Lock()
+	last := !s.none
+	if !s.at.IsZero() && now.Sub(s.at) < vcsReportsEvery {
+		s.mu.Unlock()
+		return last, nil
+	}
+	s.at = now // also if it fails: not one try for each call
+	s.mu.Unlock()
+	has, err := HasVCSReports(db, now)
+	if err != nil {
+		return last, err
+	}
+	s.mu.Lock()
+	if has || s.at.Equal(now) { // a late "none" can be out of date
+		s.none = !has
+	}
+	s.mu.Unlock()
+	return has, nil
 }
 
 // PruneVCSReports deletes up to limit reports that do not count any more at now.

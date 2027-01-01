@@ -3,9 +3,11 @@ package proxy
 import (
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 )
 
 // AuthHooks provides extension points in the authentication lifecycle.
@@ -114,6 +116,12 @@ type AuthHooks struct {
 	// the audit trail, after it was decided and before it is answered. It
 	// must not block and cannot change the outcome.
 	IdentityDenied func(identityaudit.Denial)
+
+	// ReportedRepository calls use with the repository that was reported for a
+	// session, for the span of a call that does not name one (TAS-114). It must
+	// not block: it can call use later, from another goroutine, or never. Only
+	// the Microgateway sets it.
+	ReportedRepository func(session models.SessionKey, use func(vcsref.Reference))
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

@@ -802,6 +802,18 @@ func (c *SimpleEdgeClient) ValidateAccessToken(ctx context.Context, req *pb.Acce
 	return client.ValidateAccessToken(c.createAuthContext(ctx), req)
 }
 
+// LookupVCSReports asks the control plane on which repository sessions work
+// (TAS-114). ctx bounds the call.
+func (c *SimpleEdgeClient) LookupVCSReports(ctx context.Context, req *pb.VCSReportsRequest) (*pb.VCSReportsResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.LookupVCSReports(c.createAuthContext(ctx), req)
+}
+
 // ProvisionTokenClient asks the control plane to resolve a token client
 // (TAS-51): an App for an unbound client, or the App of a bound one this
 // edge does not hold. ctx bounds the call (the provisioning timeout).
