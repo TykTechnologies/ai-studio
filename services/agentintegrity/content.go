@@ -54,45 +54,61 @@ func ReadContent(ctx context.Context, db *gorm.DB, p Payloads, viewer agenttraci
 	if len(v.LastSpanID) == 0 {
 		return Content{State: ContentNone}, nil
 	}
-	res, err := p.GetPayload(ctx, viewer, v.LastAppID, v.LastSpanID, agenttracing.PayloadQuery{Part: agenttrace.PartRequest}, meta)
-	switch {
-	case errors.Is(err, agenttracing.ErrForbidden):
-		return Content{State: ContentForbidden}, nil
-	case errors.Is(err, agenttracing.ErrNotFound), errors.Is(err, agenttracing.ErrDisabled), errors.Is(err, agenttracing.ErrEnterpriseFeature):
-		return Content{State: ContentNone}, nil
-	case err != nil:
-		return Content{}, err
-	}
-	raw, err := json.Marshal(res)
-	if err != nil {
-		return Content{}, err
-	}
-	var payload struct {
-		Content  *string `json:"content"`
-		Encoding string  `json:"content_encoding"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return Content{}, err
-	}
-	if payload.Content == nil {
-		return Content{State: ContentNone}, nil
-	}
-	body := []byte(*payload.Content)
-	if payload.Encoding == "base64" {
-		if body, err = base64.StdEncoding.DecodeString(*payload.Content); err != nil {
-			return Content{}, fmt.Errorf("decode a captured request: %w", err)
-		}
+	c, err := readCaptured(ctx, p, viewer, meta, v.LastAppID, v.LastSpanID)
+	if err != nil || c.state != "" {
+		return Content{State: c.state}, err
 	}
 	keys, err := models.LedgerKeys(db.WithContext(ctx))
 	if err != nil {
 		return Content{}, err
 	}
 	if key := keys[v.KeyID]; key != nil {
-		if text, ok := find(key, body, kind, v); ok {
+		if text, ok := find(key, c.body, kind, v); ok {
 			return Content{State: ContentShown, Text: written(text)}, nil
 		}
 	}
 	return Content{State: ContentDiffers}, nil
+}
+
+// capturedRequest is the request of a call as agent tracing has it.
+type capturedRequest struct {
+	state string // why there is none, "" if there is one
+	body  []byte
+	cut   bool // it was shortened
+}
+
+func readCaptured(ctx context.Context, p Payloads, viewer agenttracing.Viewer, meta agenttracing.AccessMeta, appID uint, span []byte) (c capturedRequest, err error) {
+	res, err := p.GetPayload(ctx, viewer, appID, span, agenttracing.PayloadQuery{Part: agenttrace.PartRequest}, meta)
+	switch {
+	case errors.Is(err, agenttracing.ErrForbidden):
+		return capturedRequest{state: ContentForbidden}, nil
+	case errors.Is(err, agenttracing.ErrNotFound), errors.Is(err, agenttracing.ErrDisabled), errors.Is(err, agenttracing.ErrEnterpriseFeature):
+		return capturedRequest{state: ContentNone}, nil
+	case err != nil:
+		return c, err
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return c, err
+	}
+	var payload struct {
+		Content   *string `json:"content"`
+		Encoding  string  `json:"content_encoding"`
+		Truncated bool    `json:"truncated"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return c, err
+	}
+	if payload.Content == nil {
+		return capturedRequest{state: ContentNone}, nil
+	}
+	body := []byte(*payload.Content)
+	if payload.Encoding == "base64" {
+		if body, err = base64.StdEncoding.DecodeString(*payload.Content); err != nil {
+			return c, fmt.Errorf("decode a captured request: %w", err)
+		}
+	}
+	return capturedRequest{body: body, cut: payload.Truncated}, nil
 }
 
 // formats are the wire formats a request of an instruction file can have: its

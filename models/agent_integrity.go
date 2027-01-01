@@ -108,7 +108,8 @@ type IntegrityAlert struct {
 	VersionID uint          `json:"version_id" gorm:"not null;uniqueIndex:idx_integrity_alerts_version,priority:2"`
 	// PreviousVersionID is the approved version it differs from, NULL if none.
 	// An instruction file never has one: files of other directories and
-	// repositories have the same name.
+	// repositories have the same name. It is compared when it is read
+	// (agentintegrity.ReadFileContent).
 	PreviousVersionID *uint      `json:"previous_version_id,omitempty"`
 	Status            string     `json:"status" gorm:"size:16;not null;default:'open';index:idx_integrity_alerts_status,priority:1"`
 	Flags             []string   `json:"flags" gorm:"type:text;serializer:json"`

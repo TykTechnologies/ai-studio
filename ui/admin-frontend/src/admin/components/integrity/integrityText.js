@@ -56,3 +56,23 @@ export const NO_TEXT = {
     "There is no captured request with this version. Agent tracing did not capture its content, or it is no longer kept.",
   redacted_or_cut: "The captured request does not have this text in full: it was redacted or shortened when it was captured.",
 };
+
+/** Why the text of an instruction file is not compared with an earlier one. */
+export const NO_COMPARISON = {
+  only_changed_lines: "There is no comparison: the agent sent only the lines that changed, not the whole file.",
+  no_earlier_text:
+    "There is no comparison: this request has no earlier text of the file. Agents remove earlier texts when they compact a conversation, and a new session has none.",
+  redacted_or_cut: "There is no comparison: the captured request was redacted or shortened, so an earlier text may be missing or not complete.",
+  not_captured: "There is no comparison: the request in which the file changed was not captured, or is no longer kept.",
+};
+
+/** What a version is compared with. */
+export const comparedWith = (kind, previous) => {
+  if (kind !== "instruction_file") return "Compared with the approved version.";
+  const pasted = previous.maybe_pasted ? " The earlier text may be one that the user pasted, and not the file." : "";
+  return previous.approved
+    ? `Compared with the approved version of the file at the same path, from the same session.${pasted}`
+    : `Compared with an earlier text of the file from the same session. Nobody approved that text.${pasted}`;
+};
+export const changedInSession = (alert) =>
+  (alert.flags || []).some((f) => f === "changed_in_session" || f === "changed_maybe_pasted");
