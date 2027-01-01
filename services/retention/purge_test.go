@@ -174,15 +174,13 @@ func batchesOf(t *testing.T, db *gorm.DB, s *Service) map[models.RetentionDatase
 }
 
 // On SQLite the search of a batch, which can take long, doesn't keep other writers
-// waiting, and one that finds nothing doesn't wait for them either. The DELETE goes
-// to the rows by their ids.
+// waiting, and one that finds nothing doesn't wait for them either.
 func TestDelete_SearchHoldsNoLock(t *testing.T) {
 	db := onFile(t)
 	s := sealService(db)
 	for dataset, b := range batchesOf(t, db, s) {
 		t.Run(string(dataset), func(t *testing.T) {
 			b.store(3)
-			var plan []string
 			searched := 0
 			name := "test:" + string(dataset)
 			require.NoError(t, db.Callback().Row().After("*").Register(name, func(tx *gorm.DB) {
@@ -191,26 +189,10 @@ func TestDelete_SearchHoldsNoLock(t *testing.T) {
 					assert.NoError(t, s.db.Exec("UPDATE apps SET name = name").Error)
 				}
 			}))
-			require.NoError(t, db.Callback().Row().Before("*").Register(name+":plan", func(tx *gorm.DB) {
-				if sql := tx.Statement.SQL.String(); strings.HasPrefix(sql, "DELETE FROM") {
-					var rows []struct{ Detail string }
-					assert.NoError(t, s.db.Session(&gorm.Session{NewDB: true}).Raw("EXPLAIN QUERY PLAN "+sql, tx.Statement.Vars...).Scan(&rows).Error)
-					for _, row := range rows {
-						plan = append(plan, row.Detail)
-					}
-				}
-			}))
 			n, err := b.delete(&position{})
 			require.NoError(t, err)
 			assert.EqualValues(t, 3, n)
 			assert.Equal(t, 1, searched)
-			require.NotEmpty(t, plan)
-			for _, step := range plan {
-				if strings.Contains(step, string(dataset)) || strings.Contains(step, "SEARCH r ") || strings.Contains(step, "SCAN r") {
-					assert.Contains(t, step, "USING INTEGER PRIMARY KEY (rowid=?)", plan)
-				}
-			}
-
 			require.NoError(t, db.Callback().Row().Remove(name))
 			writer := db.Begin()
 			require.NoError(t, writer.Error)

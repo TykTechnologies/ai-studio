@@ -169,7 +169,7 @@ func TestPurge_PositionDropped_Postgres(t *testing.T) {
 		after := batches(t, db, logs)
 		broken, fails := errors.New("no answer"), false
 		require.NoError(t, db.Callback().Row().Before("*").Register("test:fails", func(tx *gorm.DB) {
-			if fails && strings.HasPrefix(tx.Statement.SQL.String(), "DELETE FROM") {
+			if fails && searchesIn(tx, logs) {
 				_ = tx.AddError(broken)
 			}
 		}))
