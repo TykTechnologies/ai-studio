@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -26,42 +25,15 @@ type repositories struct {
 	db  *gorm.DB
 	ids *lrucache.Cache[uint]
 
-	// reports says whether any report counts, as last read, and reportsAt when
-	// that was asked. Until the first answer, there can be some.
-	mu        sync.Mutex
-	reports   bool
-	reportsAt time.Time
+	reports models.VCSReportsSeen
 }
 
-// reportsEvery is how often a process looks whether there are any reports of
-// working copies. While there are none, storing calls costs no other query.
-const reportsEvery = 5 * time.Second
-
-// hasReports says whether there can be any. At most one caller every 5 seconds
-// asks the database; the others go by the last answer and don't wait for it.
-func (s *repositories) hasReports(now time.Time) (bool, error) {
-	s.mu.Lock()
-	last := s.reports
-	if !s.reportsAt.IsZero() && now.Sub(s.reportsAt) < reportsEvery {
-		s.mu.Unlock()
-		return last, nil
-	}
-	s.reportsAt = now // also if it fails: not one try for each call
-	s.mu.Unlock()
-	has, err := models.HasVCSReports(s.db, now)
-	if err != nil {
-		return last, err
-	}
-	s.mu.Lock()
-	if has || s.reportsAt.Equal(now) { // a late "none" can be out of date
-		s.reports = has
-	}
-	s.mu.Unlock()
-	return has, nil
-}
+// hasReports says whether there can be any reports of working copies. While there
+// are none, storing calls costs no other query.
+func (s *repositories) hasReports(now time.Time) (bool, error) { return s.reports.Any(s.db, now) }
 
 func newRepositories(db *gorm.DB) *repositories {
-	return &repositories{db: db, reports: true, ids: lrucache.New[uint](maxCachedRepositories)}
+	return &repositories{db: db, ids: lrucache.New[uint](maxCachedRepositories)}
 }
 
 // stamp sets the columns of records. When the repositories cannot be read or
@@ -107,15 +79,10 @@ func (s *repositories) stamp(records ...*models.LLMChatRecord) {
 // fromReports gives the calls of a session that did not say on what they worked
 // the working copy that tyk-ai reported for it (models.VCSReport).
 func (s *repositories) fromReports(records []*models.LLMChatRecord) {
-	session := func(rec *models.LLMChatRecord) (models.SessionKey, bool) {
-		key, ok := models.SessionKeyOf(rec)
-		// Only a signed-in user reports.
-		return key, ok && key.UserID != 0 && rec.VCS.Repository == "" && !rec.InteractionType.OwnCall()
-	}
 	var keys []models.SessionKey
 	seen := map[models.SessionKey]bool{}
 	for _, rec := range records {
-		if key, ok := session(rec); ok && !seen[key] {
+		if key, ok := models.ReportedSession(rec); ok && !seen[key] {
 			seen[key] = true
 			keys = append(keys, key)
 		}
@@ -134,7 +101,7 @@ func (s *repositories) fromReports(records []*models.LLMChatRecord) {
 			Msg("Reports of working copies not read; calls of these sessions may be stored without a repository")
 	}
 	for _, rec := range records {
-		if key, ok := session(rec); ok {
+		if key, ok := models.ReportedSession(rec); ok {
 			rec.VCS = reports[key]
 		}
 	}

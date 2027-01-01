@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref/vcsspan"
 )
 
 // Authentication methods (AuthIdentity.Method).
@@ -284,6 +285,26 @@ func withVCSReference(r *http.Request, agent agentident.Agent) *http.Request {
 		return r
 	}
 	return r.WithContext(vcsref.With(r.Context(), ref))
+}
+
+// reportedRepositoryOnSpan puts the repository that was reported for the call's
+// session on its span, when it is known, if the call names none. The call does not
+// wait. An answer that comes after the end of the span is lost.
+//
+// It goes nowhere else, above all not on the context: a usage record would then have
+// it as said by the call, and the control plane would not look for a newer report.
+func (cv *CredentialValidator) reportedRepositoryOnSpan(r *http.Request) {
+	st, id := hopFrom(r.Context()), AuthIdentityFromContext(r.Context())
+	if st == nil || !st.span.IsRecording() || id == nil || cv.authHooks == nil || cv.authHooks.ReportedRepository == nil {
+		return
+	}
+	// The session has the key that it has in the call's usage record.
+	rec := &models.LLMChatRecord{AppID: id.AppID, AnalyticsIdentity: models.NewAnalyticsIdentity(&id.IdentityContext)}
+	rec.VCS, _ = vcsref.From(r.Context())
+	if session, ok := models.ReportedSession(rec); ok {
+		span := st.span
+		cv.authHooks.ReportedRepository(session, func(ref vcsref.Reference) { span.SetAttributes(vcsspan.Attributes(ref)...) })
+	}
 }
 
 // withVCSHandoff puts the reference the outer hop handed off on the context.

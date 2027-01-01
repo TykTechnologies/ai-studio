@@ -71,6 +71,9 @@ type ServiceContainer struct {
 	// AccessTokens asks the control plane about MCP OAuth access tokens
 	// minted after the edge's last snapshot (C-H1); nil off an edge.
 	AccessTokens AccessTokenResolver
+	// ReportedRepositories knows what tyk-ai reported to the control plane
+	// (TAS-114); nil off an edge.
+	ReportedRepositories *ReportedRepositories
 
 	// Plugin management
 	PluginManager         *plugins.PluginManager

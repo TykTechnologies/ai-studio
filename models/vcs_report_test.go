@@ -170,3 +170,32 @@ func TestPurgeAgentTraceSession_VCSReports_Postgres(t *testing.T) {
 		assert.ElementsMatch(t, kept, left())
 	})
 }
+
+// Looking at a report gives the same answer as storing a call, and does not make it
+// last longer.
+func TestPeekVCSReports_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.AutoMigrate(&models.VCSReport{}))
+		now := time.Now().UTC().Truncate(time.Second)
+		mine, other := models.SessionKey{AppID: 1, UserID: 2, SessionID: "s"}, models.SessionKey{AppID: 1, UserID: 3, SessionID: "s"}
+		for k, repository := range map[models.SessionKey]string{mine: "https://github.com/acme/shop", other: "https://github.com/acme/site"} {
+			require.NoError(t, models.SaveVCSReport(db, models.VCSReport{AppID: k.AppID, UserID: k.UserID, SessionID: k.SessionID,
+				Type: "git", Repository: repository, Revision: "a1"}, now))
+		}
+		ends := now.Add(models.VCSReportLife)
+		for at, want := range map[time.Time]int{now: 1, ends.Add(-time.Hour): 1, ends: 0} {
+			got, err := models.PeekVCSReports(db, []models.SessionKey{mine, {AppID: 1, UserID: 4, SessionID: "s"}}, at)
+			require.NoError(t, err)
+			require.Len(t, got, want)
+			if want == 1 {
+				assert.Equal(t, "https://github.com/acme/shop", got[mine].Repository)
+				assert.Equal(t, "a1", got[mine].Revision)
+			}
+		}
+		var expires []time.Time
+		require.NoError(t, db.Model(&models.VCSReport{}).Pluck("expires_at", &expires).Error)
+		for _, at := range expires {
+			assert.True(t, ends.Equal(at), at)
+		}
+	})
+}
