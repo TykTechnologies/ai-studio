@@ -146,6 +146,7 @@ describe("The rules of the coding session in the trace header", () => {
 });
 
 describe("Open coding session in the drawer of a step", () => {
+  beforeEach(() => agentTracingService.spanIntegrityAlerts.mockResolvedValue({ data: [], total_count: 0 }));
   const call = (over = {}) => ({ id: 11, coding_session_id: 5, time: "2026-12-22T10:00:00Z", llm_id: 1, model: "m", vendor: "v", last: true, ...over });
   const answer = (data) => agentTracingService.spanCalls.mockResolvedValue({ data });
 

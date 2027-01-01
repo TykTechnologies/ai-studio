@@ -118,6 +118,11 @@ type IntegritySessionResponse struct {
 	// AgentSessionID the traced session, for readers of traces.
 	CodingSessionID *uint  `json:"coding_session_id,omitempty"`
 	AgentSessionID  string `json:"agent_session_id,omitempty"`
+	// AgentSpanID is the trace step of the call recorded for the session, and
+	// TraceMissingReason says why there is none. All three are for readers of
+	// traces, while agent tracing is on.
+	AgentSpanID        string                          `json:"agent_span_id,omitempty"`
+	TraceMissingReason agenttracing.TraceMissingReason `json:"trace_missing_reason,omitempty" swaggertype:"string" enums:"not_traced,expired,unavailable"`
 }
 
 // IntegrityLimitResponse is the alert that an App has too many changes.
@@ -503,18 +508,10 @@ func (a *API) integritySessionResponses(c *gin.Context, rows []models.IntegrityA
 		app, user uint
 		session   string
 	}
-	type spanKey struct {
-		app  uint
-		span string
-	}
 	var users, apps []uint
 	var keys []string
-	var spans [][]byte
 	for _, r := range rows {
 		users, apps, keys = append(users, r.UserID), append(apps, r.AppID), append(keys, r.SessionID)
-		if len(r.SpanID) > 0 {
-			spans = append(spans, r.SpanID)
-		}
 	}
 	names, err := a.integrityUsers(c, slices.Clone(users))
 	if err != nil {
@@ -532,19 +529,17 @@ func (a *API) integritySessionResponses(c *gin.Context, rows []models.IntegrityA
 			units[unitKey{u.AppID, u.UserID, u.ExternalKey}] = u.ID
 		}
 	}
-	traced := map[spanKey]string{}
-	if len(spans) > 0 && authz.Can(c, authz.Read("traces")) {
-		var found []models.AgentTraceSpan
-		if err := db.Select("app_id", "span_id", "session_id").Where("app_id IN ? AND span_id IN ?", apps, spans).Find(&found).Error; err != nil {
+	var traces map[int]agenttracing.CallTrace
+	if authz.Can(c, authz.Read("traces")) {
+		traces, err = a.traceLinks().AlertTraces(c.Request.Context(), agentTracingViewer(c), rows)
+		if err != nil && !errors.Is(err, agenttracing.ErrEnterpriseFeature) && !errors.Is(err, agenttracing.ErrDisabled) {
 			return nil, err
-		}
-		for _, s := range found {
-			traced[spanKey{s.AppID, string(s.SpanID)}] = s.SessionID
 		}
 	}
 	for i, r := range rows {
 		out[i] = IntegritySessionResponse{AppID: r.AppID, User: names.of(r.UserID), SessionID: r.SessionID, AgentType: agentgovernance.DisplayName(r.AgentType),
-			SeenAt: r.SeenAt, HidingPath: r.HidingPath, Confidence: r.Confidence, AgentSessionID: traced[spanKey{r.AppID, string(r.SpanID)}]}
+			SeenAt: r.SeenAt, HidingPath: r.HidingPath, Confidence: r.Confidence,
+			AgentSessionID: traces[i].SessionID, AgentSpanID: traces[i].SpanID, TraceMissingReason: traces[i].Missing}
 		if id := units[unitKey{r.AppID, r.UserID, r.SessionID}]; id != 0 {
 			out[i].CodingSessionID = &id
 		}

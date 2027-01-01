@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -29,6 +30,11 @@ func (s AgentTraceAppScope) apply(q *gorm.DB, column string) *gorm.DB {
 		return q.Where("1 = 0")
 	}
 	return q.Where(column+" IN ?", s.AppIDs)
+}
+
+// Has reports whether the App is in the scope.
+func (s AgentTraceAppScope) Has(appID uint) bool {
+	return s.AllApps || slices.Contains(s.AppIDs, appID)
 }
 
 // AgentTraceSessionFilter is the sessions list filter. Zero values do not

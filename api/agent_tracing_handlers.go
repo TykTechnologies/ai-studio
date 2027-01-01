@@ -62,6 +62,7 @@ func (a *API) registerAgentTracingRoutes(v1 *permRouter) {
 	g.GET("/spans/:span_id", authz.Read("traces"), a.getAgentSpan)
 	g.GET("/spans/:span_id/coding-calls", authz.Read("traces"), a.listAgentSpanCalls)
 	g.GET("/spans/:span_id/context-cost", authz.Read("traces"), a.getAgentSpanContextCost)
+	g.GET("/spans/:span_id/integrity-alerts", authz.Read("traces"), a.listAgentSpanIntegrityAlerts)
 	a.registerAgentTracingContentRoutes(g)
 	a.registerAgentTracingDevRoutes(g, devModeEnabled())
 }

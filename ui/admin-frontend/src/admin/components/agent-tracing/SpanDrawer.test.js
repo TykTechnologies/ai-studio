@@ -16,6 +16,7 @@ jest.mock("../../context/PermissionsContext", () => ({ usePermissions: jest.fn()
 beforeEach(() => {
   usePermissions.mockReturnValue({ can: () => false });
   agentTracingService.spanCalls.mockResolvedValue({ data: [], total_count: 0 });
+  agentTracingService.spanIntegrityAlerts.mockResolvedValue({ data: [], total_count: 0 });
 });
 
 const renderDrawer = () =>
