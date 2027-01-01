@@ -445,6 +445,28 @@ func TestRepositories_FromReports_Postgres(t *testing.T) {
 		assert.Equal(t, 1, queries)
 		require.NoError(t, db.Callback().Query().Remove("count_reports"))
 
+		// Nobody waits for the one who looks: that one can take long.
+		first, asked, answer := newRepositories(db), make(chan struct{}), make(chan struct{})
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("slow_reports", func(tx *gorm.DB) {
+			close(asked)
+			<-answer
+		}))
+		done := make(chan bool)
+		go func() {
+			has, _ := first.hasReports(time.Now())
+			done <- has
+		}()
+		<-asked
+		has, err := first.hasReports(time.Now())
+		require.NoError(t, err)
+		assert.True(t, has, "until the first answer there can be some")
+		close(answer)
+		assert.False(t, <-done)
+		has, err = first.hasReports(time.Now())
+		require.NoError(t, err)
+		assert.False(t, has)
+		require.NoError(t, db.Callback().Query().Remove("slow_reports"))
+
 		// Reports that cannot be read cost only the reference.
 		require.NoError(t, db.Migrator().DropTable(&models.VCSReport{}))
 		h.RecordChatRecord(context.Background(), call("s", ""))
