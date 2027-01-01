@@ -17,6 +17,7 @@ const dataset = (name, over = {}) => ({
   dataset: name,
   retention_days: null,
   days_in_effect: null,
+  confirm_below_days: null,
   minimum_days: 36,
   minimum_set_by: ["performance rollups"],
   warnings: [
@@ -30,7 +31,14 @@ const dataset = (name, over = {}) => ({
   updated_by_name: "",
   ...over,
 });
-const kept = (days, over = {}) => ({ retention_days: days, days_in_effect: days, updated_at: SEEN, updated_by_name: "Probe", ...over });
+const kept = (days, over = {}) => ({
+  retention_days: days,
+  days_in_effect: days,
+  confirm_below_days: days,
+  updated_at: SEEN,
+  updated_by_name: "Probe",
+  ...over,
+});
 const IDLE = {
   state: "idle",
   step: "",
@@ -281,7 +289,7 @@ describe("RetentionSettings", () => {
   });
 
   it("asks for a consent of its own for compliance events, also for a longer period", async () => {
-    await renderPage({ events: kept(30) });
+    await renderPage({ events: kept(30, { confirm_below_days: null }) });
     enter("Compliance events", "60");
     fireEvent.click(saveButton("Compliance events"));
     const dialog = await screen.findByRole("dialog");
