@@ -79,7 +79,7 @@ func TestE2E_BudgetDowngrade(t *testing.T) {
 
 	newer := startHubEdge(t, "edge-downgrade", s.addr)
 	s.push(t, newer.id)
-	p, _ := budgetSync(t, s)
+	p, old := budgetSync(t, s)
 	newer.applyBudgetSync(t, p)
 	assert.Equal(t, []string{model, model, cheap, cheap, cheap}, run(newer))
 	_, before := last()
@@ -91,4 +91,11 @@ func TestE2E_BudgetDowngrade(t *testing.T) {
 	var row models.EdgeInstance
 	require.NoError(t, s.db.First(&row, "edge_id = ?", newer.id).Error)
 	assert.True(t, row.HasCapability(models.EdgeCapabilityBudgetDowngrade))
+
+	// An edge from before the switch reads none of the new fields: it refuses from the
+	// amount on, and never asks for the cheaper model.
+	older := startHubEdge(t, "edge-before-downgrade", s.addr)
+	s.push(t, older.id)
+	older.applyBudgetSync(t, old)
+	assert.Equal(t, []string{model, model}, run(older))
 }

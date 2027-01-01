@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +36,10 @@ type logOnlyBudgetKey struct {
 	id    uint
 	// resetsAt keeps the hits of two budget periods apart.
 	resetsAt int64
-	// from and to are the models of a switch.
-	from, to string
-	refused  bool // by the vendor
+	// to is the cheaper model of a switch. The model asked for is not in the key:
+	// clients choose it freely.
+	to      string
+	refused bool // by the vendor
 }
 
 type logOnlyBudget struct {
@@ -85,7 +87,7 @@ func (l *logOnlyBudgets) noteOf(r *http.Request, app *models.App, llm *models.LL
 		appID: app.ID, llmID: llm.ID, vendor: string(llm.Vendor), reqID: filterRequestID(r), refused: refused,
 	}
 	if d != nil {
-		ev.from, ev.to = d.from, d.model
+		ev.from, ev.to = cutModelName(d.from), d.model
 	}
 	for _, refusal := range refusals {
 		ev.wouldBe = cmp.Or(refusal.Action, models.BudgetActionBlock)
@@ -95,7 +97,7 @@ func (l *logOnlyBudgets) noteOf(r *http.Request, app *models.App, llm *models.LL
 }
 
 func (l *logOnlyBudgets) hit(ev logOnlyBudgetEvent, resetsAt time.Time) {
-	key := logOnlyBudgetKey{ev.scope, ev.scopeID, resetsAt.Unix(), ev.from, ev.to, ev.refused != nil}
+	key := logOnlyBudgetKey{ev.scope, ev.scopeID, resetsAt.Unix(), ev.to, ev.refused != nil}
 	l.mu.Lock()
 	b, known := l.budgets[key]
 	if !known {
@@ -157,6 +159,16 @@ func (l *logOnlyBudgets) flush() {
 	}
 }
 
+// maxEventModel is how much of a model name that a client chose is recorded.
+const maxEventModel = 128
+
+func cutModelName(name string) string {
+	if len(name) <= maxEventModel {
+		return name
+	}
+	return strings.ToValidUTF8(name[:maxEventModel], "") + "…"
+}
+
 // logOnlyBudgetMetadata names the budget by its kind and id only.
 type logOnlyBudgetMetadata struct {
 	budget.LogOnlyHits
@@ -191,13 +203,15 @@ func (ev logOnlyBudgetEvent) record(hits int64) {
 // budgetDowngradeMetadata is the metadata of a budget.DowngradeEvent.
 type budgetDowngradeMetadata struct {
 	budget.LogOnlyHits
-	Action    string `json:"action"`
+	Action string `json:"action"`
+	// FromModel is the model that the last of the requests asked for.
 	FromModel string `json:"from_model"`
 	ToModel   string `json:"to_model"`
 	RequestID string `json:"request_id,omitempty"`
-	// VendorStatus and VendorError are of a budget.DowngradeRefusedEvent.
-	VendorStatus int    `json:"vendor_status,omitempty"`
-	VendorError  string `json:"vendor_error,omitempty"`
+	// These are of a budget.DowngradeRefusedEvent.
+	VendorStatus    int    `json:"vendor_status,omitempty"`
+	VendorErrorType string `json:"vendor_error_type,omitempty"`
+	VendorErrorCode string `json:"vendor_error_code,omitempty"`
 }
 
 func (ev logOnlyBudgetEvent) recordSwitch(hits int64) {
@@ -207,7 +221,7 @@ func (ev logOnlyBudgetEvent) recordSwitch(hits int64) {
 	}
 	event, description := budget.DowngradeEvent, "the "+ev.budget+" is used up: requests went on with a cheaper model"
 	if ev.refused != nil {
-		of.VendorStatus, of.VendorError = ev.refused.status, ev.refused.message
+		of.VendorStatus, of.VendorErrorType, of.VendorErrorCode = ev.refused.status, ev.refused.kind, ev.refused.code
 		event, description = budget.DowngradeRefusedEvent, "the "+ev.budget+" is used up and the cheaper model refused requests as invalid"
 	}
 	meta, err := json.Marshal(of)

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -104,7 +105,12 @@ func TestDowngrade_WhichModelServes(t *testing.T) {
 		"own model without a price":            {model: "unpriced", wants: []*budget.Refusal{project("small")}, served: "small"},
 		"own model not allowed":                {model: "gpt-4o", allowed: []string{"^small$"}, wants: []*budget.Refusal{project("small")}},
 		"own model cheaper":                    {model: "tiny", wants: []*budget.Refusal{project("small")}, served: "tiny"},
-		"own model cheaper on input only":      {model: "output-heavy", wants: []*budget.Refusal{project("small")}, served: "output-heavy"},
+		"own model cheaper on input only":      {model: "output-heavy", wants: []*budget.Refusal{project("small")}, served: "small"},
+		"own model cheaper on output only":     {model: "input-heavy", wants: []*budget.Refusal{project("small")}, served: "input-heavy"},
+		"own model the same on output only":    {model: "same-output", wants: []*budget.Refusal{project("small")}, served: "same-output"},
+		"own model without an output price":    {model: "no-output", wants: []*budget.Refusal{project("small")}, served: "small"},
+		"own model without an input price":     {model: "no-input", wants: []*budget.Refusal{project("small")}, served: "small"},
+		"without an output price":              {model: "gpt-4o", wants: []*budget.Refusal{project("no-output")}},
 		"own model at the same price":          {model: "same", wants: []*budget.Refusal{project("small")}, served: "small"},
 		"already the cheaper model":            {model: "small", wants: []*budget.Refusal{project("small")}, served: "small"},
 		"the cheapest of several":              {model: "gpt-4o", wants: []*budget.Refusal{project("small"), wants(models.BudgetScopeApp, 7, "tiny")}, served: "tiny"},
@@ -120,6 +126,10 @@ func TestDowngrade_WhichModelServes(t *testing.T) {
 			h.price(models.OPENAI, "same", 2, 1)
 			h.price(models.OPENAI, "tiny", 1, 0.5)
 			h.price(models.OPENAI, "output-heavy", 3, 0.5)
+			h.price(models.OPENAI, "input-heavy", 1, 9)
+			h.price(models.OPENAI, "same-output", 2, 0.5)
+			h.price(models.OPENAI, "no-output", 0, 0.5)
+			h.price(models.OPENAI, "no-input", 1, 0)
 			stub.logOnly = c.wants
 			resp, answer := h.post("/llm/rest/primary/v1/chat/completions", strings.Replace(failoverChatBody, "gpt-4o", c.model, 1))
 			if c.served == "" {
@@ -304,7 +314,7 @@ func TestDowngrade_UsedUpInBetween(t *testing.T) {
 }
 
 // A request that the cheaper model refuses as invalid gets the refusal of the
-// budget, and the administrator the vendor's error, without the caller's text.
+// budget, and the administrator the type and code of the vendor's error.
 func TestDowngrade_RefusedByCheaperModel(t *testing.T) {
 	t.Parallel()
 	const vendorError = `{"error":{"message":"This model's maximum context length is 8 tokens, not 'n'. Got \"my secret plan\"","type":"invalid_request_error","code":"context_length_exceeded"}}`
@@ -344,7 +354,7 @@ func TestDowngrade_RefusedByCheaperModel(t *testing.T) {
 			require.NoError(t, h.db.Where("event_type = ?", budget.DowngradeRefusedEvent).Order("id").Find(&evs).Error)
 			require.Len(t, evs, 2, "one for each budget")
 			assert.JSONEq(t, `{"budget_scope":"app","budget_id":7,"hits":1,"action":"downgrade","from_model":"gpt-4o","to_model":"small","vendor_status":400,`+
-				`"vendor_error":"This model's maximum context length is 8 tokens, not 'n'. Got …","request_id":"`+*evs[0].RequestID+`"}`, evs[0].Metadata)
+				`"vendor_error_type":"invalid_request_error","vendor_error_code":"context_length_exceeded","request_id":"`+*evs[0].RequestID+`"}`, evs[0].Metadata)
 			logs := h.proxyLogs()
 			require.Len(t, logs, 1)
 			assert.Equal(t, http.StatusForbidden, logs[0].ResponseCode)
@@ -429,21 +439,182 @@ func TestDowngrade_RefusedInVendorFormat(t *testing.T) {
 			h.complianceEvents()
 			var ev models.ComplianceEvent
 			require.NoError(t, h.db.Where("event_type = ?", budget.DowngradeRefusedEvent).Take(&ev).Error)
-			assert.Contains(t, ev.Metadata, `"vendor_error":"too long"`)
+			assert.Contains(t, ev.Metadata, `"vendor_error_type":"invalid_request_error"`)
+			assert.NotContains(t, ev.Metadata, "too long")
 		})
 	}
 }
 
-func TestVendorErrorText(t *testing.T) {
-	for body, want := range map[string]string{
-		`{"message":"The model returned: too long"}`:                                          "The model returned: too long",
-		`[{"error":{"message":"Invalid value at 'contents[0]' (text), \"a b\"","code":400}}]`: "Invalid value at 'contents[0]' (text), …",
-		`{"error":"no 'x y z' here"}`:                                                         "no …",
-		`{"error":{"message":"a\n b"}}`:                                                       "a b",
-		`<html>`:                                                                              "",
+// Only the type and code of a vendor's error are kept, and only if they look like it.
+func TestReadVendorError(t *testing.T) {
+	long := strings.Repeat("a", 1000)
+	for body, want := range map[string][2]string{
+		`{"error":{"message":"my secret plan","type":"invalid_request_error","code":"context_length_exceeded"}}`: {"invalid_request_error", "context_length_exceeded"},
+		`{"type":"error","error":{"type":"invalid_request_error","message":"my secret plan"}}`:                   {"invalid_request_error", ""},
+		`[{"error":{"message":"my secret plan","status":"INVALID_ARGUMENT","code":400}}]`:                        {"INVALID_ARGUMENT", "400"},
+		`{"error":{"type":"my secret plan","code":"/home/ann/secret"}}`:                                          {"", ""},
+		`{"error":{"type":"a\nb","code":{"my":"plan"}}}`:                                                         {"", ""},
+		`{"error":{"type":"` + long + `","code":null}}`:                                                          {long[:maxVendorCode], ""},
+		`{"error":"my secret plan"}`:                                                                             {"", ""},
+		`{"message":"my secret plan"}`:                                                                           {"", ""},
+		`<html>`:                                                                                                 {"", ""},
 	} {
-		got, invalid := vendorErrorText([]byte(body))
-		assert.Equal(t, want, got)
+		kind, code, invalid := readVendorError(http.Header{}, []byte(body))
+		assert.Equal(t, want, [2]string{kind, code}, body)
 		assert.True(t, invalid)
+	}
+	aws := http.Header{}
+	aws.Set("X-Amzn-ErrorType", "ValidationException:http://internal.amazon.com/coral/")
+	kind, _, _ := readVendorError(aws, []byte(`{"message":"my secret plan"}`))
+	assert.Equal(t, "ValidationException", kind)
+}
+
+// Nothing of the caller's text that a vendor repeats is stored.
+func TestDowngrade_VendorMessageIsNotStored(t *testing.T) {
+	t.Parallel()
+	h, _ := newDowngradeHarness(t, noFailover)
+	for _, message := range []string{`Malformed input: {\"my secret plan\": 1}`, `Invalid value: 'hunter2-password'`, `Invalid path /home/ann/secret/file.go`} {
+		h.primaryVendor.serveWith(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"` + message + `","type":"invalid_request_error"}}`))
+		})
+		resp, _ := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+		require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	}
+	h.proxy.logOnlyBudgets.flush()
+	h.complianceEvents()
+	var evs []models.ComplianceEvent
+	require.NoError(t, h.db.Find(&evs).Error)
+	require.NotEmpty(t, evs)
+	for _, ev := range evs {
+		for _, secret := range []string{"secret", "hunter2", "Invalid", "Malformed"} {
+			assert.NotContains(t, ev.Metadata+ev.Description, secret)
+		}
+	}
+}
+
+// The client chooses the model's name: however many it makes up, they leave one
+// event and one timer per budget and no price.
+func TestDowngrade_MadeUpModelNames(t *testing.T) {
+	t.Parallel()
+	h, _ := newDowngradeHarness(t, noFailover)
+	prices := func() (n int64) {
+		require.NoError(t, h.db.Unscoped().Model(&models.ModelPrice{}).Count(&n).Error)
+		return n
+	}
+	before := prices()
+	const requests = 20
+	for i := range requests {
+		name := fmt.Sprintf("made-up-%d", i)
+		if i%2 == 0 {
+			name += strings.Repeat("é", 50_000)
+		}
+		resp, answer := h.post("/llm/rest/primary/v1/chat/completions", strings.Replace(failoverChatBody, "gpt-4o", name, 1))
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", answer)
+	}
+	h.proxy.waitForAnalyzers()
+	h.proxy.logOnlyBudgets.mu.Lock()
+	assert.Len(t, h.proxy.logOnlyBudgets.budgets, 1)
+	h.proxy.logOnlyBudgets.mu.Unlock()
+	h.proxy.logOnlyBudgets.flush()
+	h.complianceEvents()
+	var evs []models.ComplianceEvent
+	require.NoError(t, h.db.Where("event_type = ?", budget.DowngradeEvent).Order("id").Find(&evs).Error)
+	require.Len(t, evs, 2, "the first one at once, the others together")
+	assert.Contains(t, evs[1].Metadata, fmt.Sprintf(`"hits":%d`, requests-1))
+	for _, ev := range evs {
+		assert.Less(t, len(ev.Metadata), 500)
+	}
+	assert.Equal(t, before, prices())
+}
+
+// skipStub notes which checks of the session cap count in the metrics.
+type skipStub struct {
+	downgradeStub
+	counts []bool
+}
+
+func (s *skipStub) CheckSessionCap(ctx context.Context, _ budget.Session) ([]*budget.Refusal, error) {
+	s.set(func() { s.counts = append(s.counts, budget.Counts(ctx)) })
+	return nil, nil
+}
+
+// The budgets are asked twice for a request, which counts once.
+func TestDowngrade_CountsOnce(t *testing.T) {
+	t.Parallel()
+	h, _ := newDowngradeHarness(t, noFailover)
+	stub := &skipStub{}
+	stub.logOnly = []*budget.Refusal{wants(models.BudgetScopeApp, 7, "small")}
+	h.proxy.budgetService = stub
+	resp, answer := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", answer)
+	assert.Equal(t, []bool{false, true}, stub.counts)
+}
+
+// The usage record has the model that answered and its price, wherever a vendor's
+// requests name the model, and also when the answer is streamed.
+func TestDowngrade_RecordedModelAndCost(t *testing.T) {
+	t.Parallel()
+	const (
+		openAI    = `{"id":"c","object":"chat.completion","created":1,"model":"small","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":6,"completion_tokens":5,"total_tokens":11}}`
+		openAISSE = `data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"small","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}` + "\n\n" +
+			`data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"small","choices":[],"usage":{"prompt_tokens":6,"completion_tokens":5,"total_tokens":11}}` + "\n\ndata: [DONE]\n\n"
+		anthropicSSE = "event: message_start\n" + `data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"small","content":[],"usage":{"input_tokens":6,"output_tokens":1}}}` + "\n\n" +
+			"event: content_block_start\n" + `data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n" +
+			"event: content_block_delta\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}` + "\n\n" +
+			"event: content_block_stop\n" + `data: {"type":"content_block_stop","index":0}` + "\n\n" +
+			"event: message_delta\n" + `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}` + "\n\n" +
+			"event: message_stop\n" + `data: {"type":"message_stop"}` + "\n\n"
+		gemini   = `{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":5,"totalTokenCount":11},"modelVersion":"small"}`
+		converse = `{"output":{"message":{"role":"assistant","content":[{"text":"hi"}]}},"stopReason":"end_turn","usage":{"inputTokens":6,"outputTokens":5,"totalTokens":11}}`
+		messages = `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`
+		contents = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+	)
+	for name, c := range map[string]struct {
+		vendor             models.Vendor
+		path, body, answer string
+		sse                bool
+		sent               string // the vendor's path
+	}{
+		"OpenAI":              {vendor: models.OPENAI, path: "/llm/rest/primary/v1/chat/completions", body: `{"model":"big","messages":[{"role":"user","content":"hi"}]}`, answer: openAI},
+		"OpenAI, streamed":    {vendor: models.OPENAI, path: "/llm/stream/primary/v1/chat/completions", body: `{"model":"big","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hi"}]}`, answer: openAISSE, sse: true},
+		"Anthropic, streamed": {vendor: models.ANTHROPIC, path: "/llm/call/primary/v1/messages", body: `{"model":"big","max_tokens":9,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, answer: anthropicSSE, sse: true},
+		"Gemini":              {vendor: models.GOOGLEAI, path: "/llm/call/primary/v1beta/models/big:generateContent", body: contents, answer: gemini, sent: "/models/small:generateContent"},
+		"Gemini, streamed":    {vendor: models.GOOGLEAI, path: "/llm/call/primary/v1beta/models/big:streamGenerateContent?alt=sse", body: contents, answer: "data: " + gemini + "\n\n", sse: true, sent: "/models/small:streamGenerateContent"},
+		"Bedrock":             {vendor: models.BEDROCK, path: "/llm/call/primary/model/big/converse", body: messages, answer: converse, sent: "/model/small/converse"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, stub := newDowngradeHarness(t, func(p, f *models.LLM) {
+				noFailover(p, f)
+				p.Vendor, p.DefaultModel = c.vendor, "big"
+				if c.vendor == models.BEDROCK {
+					p.Metadata = models.JSONMap{"aws_access_key_id": "AKIDTEST", "aws_secret_access_key": "secret", "aws_region": "us-east-1"}
+				}
+			})
+			h.price(c.vendor, "big", 10, 5)
+			if c.vendor != models.OPENAI {
+				h.price(c.vendor, "small", 2, 1)
+			}
+			stub.logOnly = []*budget.Refusal{wants(models.BudgetScopeApp, 7, "small")}
+			sent := make(chan string, 4)
+			h.primaryVendor.serveWith(func(w http.ResponseWriter, r *http.Request) {
+				sent <- r.URL.Path
+				w.Header().Set("Content-Type", "application/json")
+				if c.sse {
+					w.Header().Set("Content-Type", "text/event-stream")
+				}
+				_, _ = w.Write([]byte(c.answer))
+			})
+			resp, answer := h.post(c.path, c.body)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s", answer)
+			assert.Equal(t, "small", resp.Header.Get(hdrServedModel))
+			assert.Contains(t, <-sent, c.sent)
+			rec := waitForChatRecord(t, h)
+			assert.Equal(t, "small", rec.Name)
+			assert.Equal(t, 6, rec.PromptTokens)
+			assert.Equal(t, 5, rec.ResponseTokens)
+			assert.InDelta(t, (6*1+5*2)*10000, rec.Cost, 1e-6, "at the cheaper model's price")
+		})
 	}
 }

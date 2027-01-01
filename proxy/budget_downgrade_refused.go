@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,8 +28,8 @@ const maxVendorError = 1 << 20
 // vendorRefusal is a vendor's refusal of a request that was switched to a
 // cheaper model.
 type vendorRefusal struct {
-	status  int
-	message string // without the caller's text (vendorErrorText)
+	status     int
+	kind, code string // readVendorError
 }
 
 // refuseSwitched replaces resp, a vendor's answer to r, by the refusal of the
@@ -54,13 +55,13 @@ func (p *Proxy) refuseSwitched(w http.ResponseWriter, r *http.Request, llm *mode
 	plain := &http.Response{Header: resp.Header.Clone(), Body: io.NopCloser(bytes.NewReader(raw))}
 	decodeStream(plain)
 	body, _ := io.ReadAll(io.LimitReader(plain.Body, maxVendorError))
-	message, invalid := vendorErrorText(body)
+	kind, code, invalid := readVendorError(resp.Header, body)
 	if !invalid {
 		return
 	}
-	of := vendorRefusal{status: resp.StatusCode, message: message}
-	log.Warn().Ctx(r.Context()).Str("from_model", d.from).Str("to_model", d.model).
-		Int("vendor_status", of.status).Str("vendor_error", of.message).
+	of := vendorRefusal{status: resp.StatusCode, kind: kind, code: code}
+	log.Warn().Ctx(r.Context()).Str("from_model", cutModelName(d.from)).Str("to_model", d.model).
+		Int("vendor_status", of.status).Str("vendor_error_type", of.kind).Str("vendor_error_code", of.code).
 		Msg("the cheaper model of a used-up budget refused a request")
 	p.logOnlyBudgets.noteRefused(r, app, llm, d, of)
 	recordPolicyBlock(r.Context(), "budget", "budget")
@@ -105,16 +106,25 @@ func (h *heldResponse) Write(b []byte) (int, error) { return h.body.Write(b) }
 // though its status says that the request is invalid.
 var aboutAccount = regexp.MustCompile(`(?i)api[_ ]key|credit balance|billing|failed_precondition|authentication_error|permission`)
 
-// quoted finds what an error quotes, and plainName is what is no text there: the
-// name of a parameter, a model or a value.
-var quoted = regexp.MustCompile("(?:^|[\\s(\\[:=,])[\"'`“‘]([^\"'`”’]*)")
+// plainCode is what a vendor's error type or code looks like.
+var plainCode = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-var plainName = regexp.MustCompile(`^[\w.\[\]:/-]{0,64}$`)
+// maxVendorCode is how much of one is kept.
+const maxVendorCode = 64
 
-// vendorErrorText is the message of a vendor's error as an administrator may see
-// it: up to the first quote that can be of the caller's text. invalid is false
-// for an error about the key or the account.
-func vendorErrorText(body []byte) (message string, invalid bool) {
+// vendorCode is an error type or code as it may be stored, "" when it is not one:
+// it comes from outside, like the message.
+func vendorCode(s string) string {
+	if !plainCode.MatchString(s) {
+		return ""
+	}
+	return s[:min(len(s), maxVendorCode)]
+}
+
+// readVendorError reads the type and code of a vendor's error, never its message,
+// which can have the caller's text. invalid is false for an error about the key or
+// the account.
+func readVendorError(header http.Header, body []byte) (kind, code string, invalid bool) {
 	var answer struct {
 		Message string          `json:"message"` // Bedrock
 		Error   json.RawMessage `json:"error"`
@@ -123,7 +133,7 @@ func vendorErrorText(body []byte) (message string, invalid bool) {
 		Message string          `json:"message"`
 		Type    string          `json:"type"`
 		Status  string          `json:"status"`
-		Code    any             `json:"code"`
+		Code    json.RawMessage `json:"code"`
 		Details json.RawMessage `json:"details"`
 	}
 	list := []json.RawMessage{}
@@ -134,16 +144,12 @@ func vendorErrorText(body []byte) (message string, invalid bool) {
 	if json.Unmarshal(answer.Error, &in) != nil {
 		_ = json.Unmarshal(answer.Error, &in.Message) // a text
 	}
-	if in.Message == "" {
-		in.Message = answer.Message
+	about := fmt.Sprint(in.Type, " ", in.Status, " ", string(in.Code), " ", string(in.Details), " ", in.Message, " ", answer.Message)
+	// Bedrock names the type in a header, before a ":" and an address.
+	aws, _, _ := strings.Cut(header.Get("X-Amzn-Errortype"), ":")
+	code = string(in.Code) // a number
+	if text := ""; json.Unmarshal(in.Code, &text) == nil {
+		code = text
 	}
-	message = strings.Join(strings.Fields(in.Message), " ")
-	for _, m := range quoted.FindAllStringSubmatchIndex(message, -1) {
-		if !plainName.MatchString(message[m[2]:m[3]]) {
-			message = strings.TrimSpace(message[:m[0]]) + " …"
-			break
-		}
-	}
-	about := fmt.Sprint(in.Type, " ", in.Status, " ", in.Code, " ", string(in.Details), " ", message)
-	return boundDetail(message), !aboutAccount.MatchString(about)
+	return vendorCode(cmp.Or(in.Type, in.Status, aws)), vendorCode(code), !aboutAccount.MatchString(about)
 }

@@ -1,6 +1,10 @@
 package budget
 
-import "github.com/TykTechnologies/midsommar/v2/models"
+import (
+	"context"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
 
 // SessionCapData is one spend cap per coding session in a budget.sync event
 // (models.SessionCap).
@@ -32,3 +36,14 @@ type Session struct {
 	// known. It can only add a cap.
 	Autonomy string
 }
+
+type withoutCountKey struct{}
+
+// WithoutCount marks a check of the budgets before the one that decides about the
+// request, so that the metrics count the request once.
+func WithoutCount(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutCountKey{}, true)
+}
+
+// Counts reports whether a check counts in the metrics.
+func Counts(ctx context.Context) bool { return ctx.Value(withoutCountKey{}) == nil }

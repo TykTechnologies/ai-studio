@@ -236,7 +236,7 @@ func (s *DatabaseBudgetService) CheckSessionCap(ctx context.Context, of budget.S
 	}
 	if of.ID == "" || of.UserID == 0 {
 		switch {
-		case len(caps.Of(of)) == 0:
+		case len(caps.Of(of)) == 0, !budget.Counts(ctx):
 		case of.ID == "":
 			metrics.RecordSessionCapSkipped(ctx, "no_session")
 		default:

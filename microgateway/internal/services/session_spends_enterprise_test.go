@@ -483,6 +483,9 @@ func TestSessionCaps_NoSessionOrUser(t *testing.T) {
 		x.spend(s, 9)
 		assert.False(t, x.refused(s), "no "+name)
 		assert.Equal(t, before+1, counted("no_"+name), name)
+		_, err := x.svc.CheckSessionCap(budget.WithoutCount(context.Background()), s)
+		require.NoError(t, err)
+		assert.Equal(t, before+1, counted("no_"+name), "%s: a check before the one that decides", name)
 		s.ProjectID = 8
 		assert.False(t, x.refused(s))
 		assert.Equal(t, before+1, counted("no_"+name), "%s: no cap for it, so nothing is skipped", name)

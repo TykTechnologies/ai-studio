@@ -21,7 +21,8 @@ var Unspendable = math.Inf(1)
 const DowngradeEvent = "budget.downgrade"
 
 // DowngradeRefusedEvent is the compliance event about such requests that the
-// cheaper model did not take, so that they were refused. It has the vendor's error.
+// cheaper model did not take, so that they were refused. It has the status, type
+// and code of the vendor's error, not its message.
 const DowngradeRefusedEvent = "budget.downgrade_refused"
 
 // DowngradeSource is implemented by budget services whose budgets can want a

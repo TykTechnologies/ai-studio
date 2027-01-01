@@ -65,7 +65,10 @@ type BudgetOnExhaustion struct {
 	// cheaper model of the same LLM provider, up to the hard limit).
 	Action string `json:"action" enums:"block,downgrade"`
 	// Model is the cheaper model. It must be allowed on the LLM provider of a
-	// request, and have a price there; otherwise the request is refused.
+	// request, and have prices for output and input tokens there; otherwise the
+	// request is refused. A request keeps its own model if that is cheaper:
+	// its price per output token is lower, or the same with a lower one per
+	// input token. A model without both prices is never cheaper.
 	Model string `json:"model,omitempty"`
 	// HardLimit is the spend from which requests are refused. It must be higher
 	// than the budget or cap.

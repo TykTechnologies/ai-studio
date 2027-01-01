@@ -22,7 +22,7 @@ type IdentityBudgetChecker interface {
 // IdentityLogOnlyChecker is implemented by an IdentityBudgetChecker that
 // applies log-only mode, as budget.LogOnlyChecker is for the other budgets.
 type IdentityLogOnlyChecker interface {
-	CheckIdentityBudgetLogOnly(userID uint, agentType string) (logOnly []*budget.Refusal, err error)
+	CheckIdentityBudgetLogOnly(userID uint, agentType string) (passed []*budget.Refusal, err error)
 }
 
 // SessionCapChecker is implemented by budget services that cap the spend of a

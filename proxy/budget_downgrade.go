@@ -72,7 +72,7 @@ func (p *Proxy) downgrade(w http.ResponseWriter, r *http.Request, agent agentide
 		seen = withAgentCall(r, agent, match)
 	}
 	d := &downgraded{of: budgetSession(seen, app), from: own, model: own}
-	passed, err := p.askBudgets(seen, app, llm)
+	passed, err := p.askBudgets(seen.WithContext(budget.WithoutCount(seen.Context())), app, llm)
 	if err != nil {
 		return r
 	}
@@ -139,11 +139,11 @@ func (p *Proxy) checkDowngrades(r *http.Request, app *models.App, llm *models.LL
 }
 
 // cheaperModel is the model that refusals want for a request with the model own,
-// "" when own can stay as it is no dearer. Of several, it is the one with the
-// lowest price per output token, then per input token, then the first by name, so
-// that every gateway takes the same. The error is the refusal of a budget whose
-// model cannot serve on llm: it is not allowed there, or has no price, without
-// which its spend would never reach the hard limit.
+// "" when own can stay as it is cheaper. Models are compared by their price per
+// output token, then per input token. Of several at the same price it is the first
+// by name, so that every gateway takes the same. The error is the refusal of a
+// budget whose model cannot serve on llm: it is not allowed there, or has no
+// price, without which its spend would never reach the hard limit.
 func (p *Proxy) cheaperModel(llm *models.LLM, refusals []*budget.Refusal, own string) (string, error) {
 	var best *models.ModelPrice
 	var model string
@@ -155,26 +155,58 @@ func (p *Proxy) cheaperModel(llm *models.LLM, refusals []*budget.Refusal, own st
 		if price == nil || !modelmatch.Allowed(llm.AllowedModels, r.Model) {
 			return "", r
 		}
-		if best == nil || cmp.Or(cmp.Compare(price.CPT, best.CPT), cmp.Compare(price.CPIT, best.CPIT), strings.Compare(r.Model, model)) < 0 {
+		if best == nil || cmp.Or(comparePrices(price, best), strings.Compare(r.Model, model)) < 0 {
 			best, model = price, r.Model
 		}
 	}
 	if best == nil || model == own {
 		return "", nil
 	}
-	if o := p.priceOf(llm, own); o != nil && (best.CPT > o.CPT || best.CPIT > o.CPIT) {
+	if o := p.priceOf(llm, own); o != nil && comparePrices(o, best) < 0 {
 		return "", nil
 	}
 	return model, nil
 }
 
-// priceOf is the price a request with model is recorded at, nil for none.
+// comparePrices orders prices by output token, then by input token.
+func comparePrices(a, b *models.ModelPrice) int {
+	return cmp.Or(cmp.Compare(a.CPT, b.CPT), cmp.Compare(a.CPIT, b.CPIT))
+}
+
+// priceFinder is implemented by gateway services that look a price up without
+// storing anything for a model that has none.
+type priceFinder interface {
+	FindModelPrice(modelName, vendor string) (*models.ModelPrice, error)
+}
+
+// maxPricedName is longer than any model identifier: a Bedrock ARN has at most
+// 2048 characters.
+const maxPricedName = 2048
+
+// priceOf is the price a request with model is recorded at, as priceForExchange
+// finds it. It is nil when the price of an output or an input token is not known:
+// 0 would compare as the cheapest. The client chooses the name, so looking it up
+// stores nothing.
 func (p *Proxy) priceOf(llm *models.LLM, model string) *models.ModelPrice {
-	price, err := priceForExchange(p.gatewayService, model, "", string(llm.Vendor))
-	if err != nil || price == nil || unpriced(price) {
+	f, ok := p.gatewayService.(priceFinder)
+	if !ok || len(model) > maxPricedName {
 		return nil
 	}
-	return price
+	names := []string{model}
+	if llm.Vendor == models.BEDROCK {
+		names = append(names, bedrockVendor.PricingModelIDs(model)...)
+	}
+	for _, name := range names {
+		price, err := f.FindModelPrice(name, string(llm.Vendor))
+		if err != nil || price == nil || unpriced(price) {
+			continue
+		}
+		if price.CPT <= 0 || price.CPIT <= 0 {
+			return nil
+		}
+		return price
+	}
+	return nil
 }
 
 // budgetsAllow reports whether the budgets of app would serve model on llm, for a
