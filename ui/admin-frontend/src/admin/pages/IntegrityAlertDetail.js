@@ -84,7 +84,7 @@ const Sessions = ({ alert, catalog }) => {
       columns={columns}
       data={(data?.rows || []).map((s) => ({ ...s, id: `${s.app_id} ${s.user?.id} ${s.session_id}` }))}
       loading={!data}
-      emptyMessage="No sessions are kept. They are deleted once they are older than agent traces are kept."
+      emptyMessage="No sessions are kept. They are deleted when they are older than agent traces are kept, or when their traces are erased."
       pagination={{
         page,
         pageSize: size,

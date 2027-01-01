@@ -37,7 +37,7 @@ it("links to the alerts that have the call recorded, and says nothing of other c
   answer([alert, { ...alert, id: 8, kind: "instruction_file", display_server: "", display_name: "CLAUDE.md", status: "approved", flags: [], previous_version_id: null }], 120);
   await show();
   expect(agentTracingService.spanIntegrityAlerts).toHaveBeenCalledWith("aa", 3);
-  expect(screen.getByText("Changed tool or instruction file")).toBeInTheDocument();
+  expect(screen.getByText("Tool or instruction file with an alert")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "search" })).toHaveAttribute("href", "/admin/integrity-alerts/7");
   expect(screen.getByText("server docs · Changed since it was approved · Letters that are never shown")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "CLAUDE.md" })).toHaveAttribute("href", "/admin/integrity-alerts/8");

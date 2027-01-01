@@ -27,7 +27,7 @@ const Alerts = ({ spanId, appId }) => {
   if (failed) {
     return (
       <Typography variant="caption" color="text.secondary" component="div">
-        Could not look up alerts about changed tools or instruction files.
+        Could not look up alerts about tools and instruction files.
       </Typography>
     );
   }
@@ -35,7 +35,7 @@ const Alerts = ({ spanId, appId }) => {
   const { data, total_count: total } = list;
   return (
     <Alert severity={data.some((a) => a.status === "open") ? "warning" : "info"} sx={{ mb: 2 }}>
-      <AlertTitle>Changed tool or instruction file</AlertTitle>
+      <AlertTitle>Tool or instruction file with an alert</AlertTitle>
       <Box sx={{ maxHeight: 240, overflowY: "auto" }}>
         {data.map((a) => (
           <Box key={a.id} sx={{ mb: 1, wordBreak: "break-word" }}>
