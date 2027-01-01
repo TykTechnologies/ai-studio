@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -80,6 +81,22 @@ func TestPolicyMDMPack(t *testing.T) {
 	rules, err := toolrule.Verify(seed.Bundle, seed.Keys, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"eng", "3", "shell:rm *"}, []string{rules.PackID, rules.Version, rules.Rules[0].Rule})
+	// The hook in the files is for the pack's platform.
+	for platform, goos := range map[mdmpack.Platform]string{mdmpack.Linux: "linux", mdmpack.Windows: "windows"} {
+		files := &packBuilder{}
+		_, err = s.MDMPack(files, "eng", PolicyMDMPackInput{Version: "3", AgentType: models.AgentTypeCodex, Platform: platform, Confirmed: []string{models.AgentTypeCodex},
+			StudioURL: exampleStudio, SignInURL: exampleSignIn, Delivery: emit.Machine})
+		require.NoError(t, err)
+		require.Len(t, files.got[0].Files, 1)
+		var file struct {
+			Hooks map[string][]struct{ Hooks []struct{ Command string } }
+		}
+		require.NoError(t, toml.Unmarshal([]byte(files.got[0].Files[0].Content), &file))
+		assert.Contains(t, file.Hooks["PreToolUse"][0].Hooks[0].Command, toolrule.ProgramPath(goos))
+		for _, w := range files.got[0].Warnings {
+			assert.NotContains(t, w.Message, "use the machine pack for Windows")
+		}
+	}
 
 	var input *PolicyPackInputError
 	b.err = mdmpack.ErrNothing

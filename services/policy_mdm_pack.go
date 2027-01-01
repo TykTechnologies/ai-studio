@@ -42,7 +42,7 @@ func (s *PolicyPackService) MDMPack(packs mdmpack.Service, id string, in PolicyM
 	}
 	preview, err := s.Preview(id, PolicyPreviewInput{
 		Version: in.Version, ProjectID: in.ProjectID, AgentTypes: []string{in.AgentType},
-		Delivery: in.Delivery, StudioURL: in.StudioURL, SignInURL: in.SignInURL,
+		Delivery: in.Delivery, Platform: string(in.Platform), StudioURL: in.StudioURL, SignInURL: in.SignInURL,
 	})
 	if err != nil {
 		return nil, err

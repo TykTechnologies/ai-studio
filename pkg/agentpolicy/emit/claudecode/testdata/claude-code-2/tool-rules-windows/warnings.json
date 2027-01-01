@@ -1,0 +1,31 @@
+[
+  {
+    "code": "requires",
+    "message": "Locked MCP servers, permissions or a locked sandbox block every Claude Code mod that does not come from managed settings, also one that your organization turned on at claude.ai. Other plugins still work."
+  },
+  {
+    "code": "not_lockable",
+    "field": "sandbox.mode",
+    "message": "The policy locks this, but the user can still exclude commands from the sandbox (excludedCommands) and let it write to more paths."
+  },
+  {
+    "code": "requires",
+    "field": "sandbox.mode",
+    "message": "Claude Code then only starts where its sandbox works: not on native Windows, and on Linux and WSL2 only with bubblewrap and socat installed."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook runs tyk-ai by its full path and reads the rules that the machine pack installs. Install tyk-ai first, then run the pack's install script, then apply these settings. With a tyk-ai that does not have the hook command, the agent blocks every tool call. Without tyk-ai or the installed rules, it blocks every tool call too, because the policy has a rule that denies while the rules are unavailable. Each developer has to sign in once with tyk-ai login. Until then, the rules of the installed machine pack apply, without later changes, and AI Studio does not get the decisions."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The hook is only in the machine's files, not in the settings that AI Studio serves after sign-in. If this is the first tool rule of a policy in use, or the first time it logs MCP servers, make a new machine pack and install it on every machine. Until then, this does not apply there, or not fully."
+  },
+  {
+    "code": "requires",
+    "field": "tool_rules.rules",
+    "message": "The machine's files say that a call is blocked if the hook fails. If you add the first rule that denies while the rules are unavailable to a policy in use, install its new machine pack too. Until then, calls still run when the hook fails."
+  }
+]

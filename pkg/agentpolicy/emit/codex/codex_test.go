@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -243,6 +244,43 @@ func TestServed(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// For single settings Codex prefers the served value to the machine's. So
+// whatever the policy, nothing served may weaken the hooks that the machine has.
+func TestServed_LeavesTheMachinesHooks(t *testing.T) {
+	features := map[string]any{"hooks": true, "plugins": false}
+	const off = "\n[features]\nhooks = false\n"
+	escape := []string{"x'" + off, `x"` + off, "x'''" + off, "x\nallow_managed_hooks_only = false"}
+	emittest.EachServed(t, registry(t), inputs()[0], escape, func(t *testing.T, policy string, res *emit.Result) {
+		for _, f := range res.Files {
+			if f.Name != ServedRequirementsFile && f.Name != ServedConfigFile {
+				continue
+			}
+			var m map[string]any
+			require.NoError(t, toml.Unmarshal([]byte(f.Content), &m), policy)
+			set, _ := m["features"].(map[string]any)
+			for name, value := range set {
+				want, ok := features[name]
+				require.True(t, ok, "%s sets features.%s: can it weaken the machine's hooks? %s", f.Name, name, policy)
+				require.Equal(t, want, value, "features.%s in %s: %s", name, f.Name, policy)
+			}
+			if only, ok := m["allow_managed_hooks_only"]; ok {
+				require.Equal(t, true, only, "%s: %s", f.Name, policy)
+			}
+		}
+	})
+}
+
+func TestMachineFiles(t *testing.T) {
+	with, without := emittest.MachineFiles(t, registry(t), inputs()[0], RequirementsFile)
+	for name, content := range with {
+		assert.Contains(t, content, " hook codex", name)
+	}
+	for name, content := range without {
+		assert.NotContains(t, content, "tyk-ai hook", name)
+		assert.NotContains(t, content, "tyk-ai.exe", name)
+	}
+}
+
 func TestBundle(t *testing.T) {
 	const empty = `{"config_toml":{"enterprise_managed":[]},"requirements_toml":{"enterprise_managed":[]}}`
 	b, err := Bundle("", "", nil)
@@ -480,6 +518,188 @@ func TestHooks(t *testing.T) {
 	assert.Equal(t, map[string]any{"hooks": want}, r.files[ConfigFile])
 	r = mustCompile(t, emit.Machine, `"hooks":{"enforcement":"lock","commands":[]}`)
 	assert.Equal(t, map[string]any{"allow_managed_hooks_only": true}, r.files[RequirementsFile], "no hooks at all")
+}
+
+// The hook for tool rules is on the machine only, and stops calls on a failure
+// only if a rule says so.
+func TestToolHook(t *testing.T) {
+	const allow, deny = `{"id":"a","rule":"shell:rm *","outcome":"deny"}`, `{"id":"b","rule":"shell:rm *","outcome":"deny","on_unavailable":"deny"}`
+	const locked = `,"sandbox":{"enforcement":"lock","mode":"read_only"}`
+	rules := func(enforcement, rules string) string {
+		return `"tool_rules":{"enforcement":"` + enforcement + `","rules":[` + rules + `]}`
+	}
+	commands := map[string]string{"": "/opt/tyk-ai/tyk-ai hook codex", "macos": "/opt/tyk-ai/tyk-ai hook codex",
+		"windows": `$LASTEXITCODE = 1; & 'C:\Program Files\tyk-ai\tyk-ai.exe' hook codex; exit $LASTEXITCODE`}
+	for platform, command := range commands {
+		windows := platform == "windows"
+		program := map[bool]string{false: "/opt/tyk-ai/tyk-ai", true: `C:\Program Files\tyk-ai\tyk-ai.exe`}[windows]
+		assert.Equal(t, command, HookCommand(program, windows), platform)
+	}
+	for sections, want := range map[string]struct {
+		hook, block, noTerminal bool
+	}{
+		rules("lock", deny): {true, true, true}, rules("default", allow+","+deny): {true, true, true}, rules("lock", allow) + locked: {true, false, true},
+		rules("lock", `{"id":"a","rule":"shell:rm *","outcome":"deny","mode":"log_only"}`): {hook: true, noTerminal: true},
+		`"mcp":{"allow":[],"mode":"log_only"}`:                                             {hook: true}, rules("default", ""): {hook: true},
+		`"mcp":{"allow":[]}`: {}, `"permissions":{"deny":["shell:a"]}`: {},
+	} {
+		for platform, command := range commands {
+			for _, d := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
+				r := mustCompile(t, d, sections, func(in *emit.Input) { in.Platform = platform })
+				assert.Equal(t, want.block && d != emit.User, strings.Contains(r.messages, emit.FailsClosedLater), sections, d)
+				assert.Equal(t, want.hook && d != emit.User, strings.Contains(r.messages, emit.NewPackForHook), sections, d)
+				for name, f := range r.files {
+					at := fmt.Sprint(sections, platform, d, name)
+					if !want.hook || name != RequirementsFile {
+						assert.NotContains(t, f, "hooks", at)
+						continue
+					}
+					hook := func(block bool) []any {
+						h := map[string]any{"type": "command", "command": command, "timeout": int64(10)}
+						if block {
+							h["onFailure"] = "block"
+						}
+						return []any{map[string]any{"hooks": []any{h}}}
+					}
+					assert.Equal(t, map[string]any{"PreToolUse": hook(want.block), "SessionStart": hook(false)}, f["hooks"], at)
+					features := f["features"].(map[string]any)
+					assert.Equal(t, true, features["hooks"], at)
+					assert.Equal(t, want.noTerminal, features["unified_exec_tty"] == false, at)
+				}
+			}
+		}
+	}
+	assert.Equal(t, true, mustCompile(t, emit.Served, rules("lock", allow)).files[RequirementsFile]["allow_managed_hooks_only"])
+	assert.NotContains(t, mustCompile(t, emit.Machine, rules("default", allow)).files[RequirementsFile], "allow_managed_hooks_only")
+
+	has := func(code emit.WarningCode, sections string) bool {
+		return slices.Contains(mustCompile(t, emit.Machine, sections).warnings[emit.ToolRules], code)
+	}
+	for sandbox, want := range map[string]bool{
+		"": true, locked: false, `,"sandbox":{"mode":"read_only"}`: true, `,"sandbox":{"enforcement":"lock","mode":"off"}`: true,
+	} {
+		assert.Equal(t, want, has(emit.WarnNotEnforced, rules("lock", allow)+sandbox), sandbox)
+	}
+	for rule, want := range map[string]bool{
+		allow: false, `{"id":"q","rule":"shell:rm *","outcome":"ask"}`: true, `{"id":"q","rule":"shell:rm *","outcome":"ask","mode":"log_only"}`: false,
+	} {
+		assert.Equal(t, want, has(emit.WarnMayFail, rules("lock", rule)+locked), rule)
+	}
+}
+
+// With tool rules and a locked sandbox, the start-up files of the user's shell
+// are read-only.
+func TestStartupFiles(t *testing.T) {
+	const rules = `"tool_rules":{"rules":[{"id":"a","rule":"shell:rm *","outcome":"deny"}]}`
+	const workspace = `,"sandbox":{"enforcement":"lock","mode":"workspace_write"}`
+	// readOnly returns the paths of the workspace profile, but not those in the workspace.
+	readOnly := func(r result, file string) map[string]any {
+		permissions, _ := r.files[file]["permissions"].(map[string]any)
+		if profile, ok := permissions[ReadOnlyProfile].(map[string]any); ok {
+			fs, _ := profile["filesystem"].(map[string]any)
+			delete(fs, ":workspace_roots")
+			assert.Empty(t, fs, "nothing is writable there")
+		}
+		profile, _ := permissions[WorkspaceProfile].(map[string]any)
+		fs, _ := profile["filesystem"].(map[string]any)
+		delete(fs, ":workspace_roots")
+		return fs
+	}
+	all := map[string]any{}
+	for _, f := range startupFiles {
+		all["~/"+f] = "read"
+	}
+	without := func(names ...string) map[string]any {
+		m := maps.Clone(all)
+		for _, n := range names {
+			require.Contains(t, m, "~/"+n)
+			delete(m, "~/"+n)
+		}
+		return m
+	}
+	for _, name := range []string{".profile", ".bashrc", ".zshenv", ".zshenv.zwc"} {
+		assert.Contains(t, all, "~/"+name)
+	}
+	// Codex can leave an empty file in place of a missing one, and bash then does not read ~/.profile.
+	for _, name := range []string{".bash_profile", ".bash_login"} {
+		assert.NotContains(t, all, "~/"+name)
+	}
+
+	for sections, want := range map[string]bool{
+		rules + workspace: true,
+		rules:             false,
+		rules + `,"sandbox":{"mode":"workspace_write"}`:                               false,
+		rules + `,"sandbox":{"mode":"workspace_write","network":{"deny":["a.test"]}}`: false,
+		rules + `,"sandbox":{"enforcement":"lock","mode":"read_only"}`:                false,
+		rules + `,"sandbox":{"enforcement":"lock","mode":"off"}`:                      false,
+		`"tool_rules":{"enforcement":"lock","rules":[]}` + workspace:                  false,
+		`"mcp":{"allow":[],"mode":"log_only"}` + workspace:                            false,
+		`"permissions":{"deny":["read:/etc/shadow"]}` + workspace:                     false,
+	} {
+		for d, file := range map[emit.Delivery]string{emit.Machine: RequirementsFile, emit.Served: ServedRequirementsFile, emit.User: RequirementsFile} {
+			for _, platform := range []string{"", "linux", "macos", "windows"} {
+				r := mustCompile(t, d, sections, func(in *emit.Input) { in.Platform = platform })
+				if want && d != emit.User && platform != "windows" {
+					assert.Equal(t, all, readOnly(r, file), "%s %s %s", sections, d, platform)
+					assert.Contains(t, r.warnings["sandbox.mode"], emit.WarnMayFail)
+					assert.Contains(t, r.messages, "is a link")
+				} else {
+					assert.Empty(t, readOnly(r, file), "%s %s %s", sections, d, platform)
+					assert.NotContains(t, r.messages, "is a link")
+				}
+			}
+		}
+	}
+
+	// Codex does not start with a rule for a path that may not be read.
+	none := map[string]any{}
+	const oneUser, elsewhere = "does not start for a user whose home folder", "whose home folder is somewhere else"
+	for pattern, want := range map[string]map[string]any{
+		"~/.profile": without(".profile"), "~/.PROFILE": without(".profile"), "~/**/.profile": without(".profile"),
+		"~/.bash*": without(".bashrc"), "~/.zshenv/**": without(".zshenv"), "~/.zshenv*": without(".zshenv", ".zshenv.zwc"),
+		"~": none, "~/**": none, "~/*": none, "~/.*": none, "/home": none, "/home/**": none, "/home/*": none, "/home/*/**": none, "/Users/*/.*": none,
+		"/home/*/.profile": without(".profile"), "/home/**/.profile": without(".profile"), "/Users/**/.zlogin": without(".zlogin"),
+		strings.Repeat("**/", 300) + ".profile": all, "~/" + strings.Repeat("**/*/", 200) + ".profile": all, "/*/*/.profile": all,
+		"~/.ssh": all, "~/.ssh/**": all, "~/dotfiles/.profile": all, "~/*/.profile": all, "/etc/**": all, "/srv/.profile": all, "/homes/**": all,
+		"/home/*/.ssh/**": all, ".profile": all, "**/.profile": all, "/home/ann/**": all, "/root/**": all,
+	} {
+		r := mustCompile(t, emit.Machine, rules+workspace+`,"permissions":{"deny":["read:`+pattern+`"]}`)
+		got := readOnly(r, RequirementsFile)
+		if len(want) == 0 {
+			assert.Empty(t, got, pattern)
+		} else {
+			assert.Equal(t, want, got, pattern)
+		}
+		assert.Equal(t, slices.Contains([]string{"/home/ann/**", "/root/**"}, pattern), strings.Contains(r.messages, oneUser), pattern)
+		assert.Equal(t, strings.HasPrefix(pattern, "/") && len(want) < len(all), strings.Contains(r.messages, elsewhere), pattern)
+	}
+	// On a known system, only its own home folders and its own view of case count.
+	for pattern, want := range map[string]struct {
+		linux, macos map[string]any
+		one          string // the system with a warning about one user
+	}{
+		"/home/**": {none, all, ""}, "/home/*/.zshenv": {without(".zshenv"), all, ""}, "/Users/**": {all, none, ""}, "/Users/*/.zshenv": {all, without(".zshenv"), ""},
+		"~/.PROFILE": {all, without(".profile"), ""}, "/HOME/*/.profile": {all, all, ""}, "/users/*/.profile": {all, without(".profile"), ""},
+		"~/.profile": {without(".profile"), without(".profile"), ""},
+		"/root/**":   {all, all, "linux"}, "/var/root/**": {all, all, "macos"}, "/home/ann/**": {all, all, "linux"}, "/Users/ann/.zshenv": {all, all, "macos"}, "/users/ann": {all, all, "macos"},
+	} {
+		for platform, want := range map[string]struct {
+			files map[string]any
+			one   bool
+		}{"linux": {want.linux, want.one == "linux"}, "macos": {want.macos, want.one == "macos"}} {
+			r := mustCompile(t, emit.Machine, rules+workspace+`,"permissions":{"deny":["read:`+pattern+`"]}`, func(in *emit.Input) { in.Platform = platform })
+			at := platform + " " + pattern
+			if len(want.files) == 0 {
+				assert.Empty(t, readOnly(r, RequirementsFile), at)
+			} else {
+				assert.Equal(t, want.files, readOnly(r, RequirementsFile), at)
+			}
+			assert.Equal(t, want.one, strings.Contains(r.messages, oneUser), at)
+			assert.Equal(t, strings.HasPrefix(pattern, "/") && len(want.files) < len(all), strings.Contains(r.messages, elsewhere), at)
+		}
+	}
+	r := mustCompile(t, emit.Machine, rules+workspace+`,"permissions":{"deny":["read:~/.profile","read:~/.zlogin"]}`)
+	assert.Equal(t, without(".profile", ".zlogin"), readOnly(r, RequirementsFile), "more than one")
 }
 
 func TestTelemetry(t *testing.T) {

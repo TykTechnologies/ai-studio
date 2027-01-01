@@ -411,3 +411,29 @@ func TestScan_InvalidJSON(t *testing.T) {
 		assert.Equal(t, notJSON, scan([]byte(doc)), "%q", doc)
 	}
 }
+
+// Every setting is a field that the emitters know. A field that takes any
+// settings of the client could turn off what the policy or the machine locks, tool
+// rules above all: it would need checks when a policy is published.
+func TestPolicy_HasNoFreeFormSettings(t *testing.T) {
+	var walk func(path string, typ reflect.Type)
+	walk = func(path string, typ reflect.Type) {
+		switch typ.Kind() {
+		case reflect.Pointer:
+			walk(path, typ.Elem())
+		case reflect.Slice:
+			walk(path+"[]", typ.Elem())
+		case reflect.Struct:
+			for i := range typ.NumField() {
+				walk(path+"."+typ.Field(i).Name, typ.Field(i).Type)
+			}
+		case reflect.Map:
+			assert.Equal(t, ".Gateway.BaseURLs", path)
+		default:
+			assert.Contains(t, []reflect.Kind{reflect.String, reflect.Bool, reflect.Int}, typ.Kind(), path)
+		}
+	}
+	walk("", reflect.TypeFor[Policy]())
+	_, err := Parse([]byte(`{"schema_version":1,"extra_settings":{"disableAllHooks":true}}`))
+	assert.Error(t, err)
+}

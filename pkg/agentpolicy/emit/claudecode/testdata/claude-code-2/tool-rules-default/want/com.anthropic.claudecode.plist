@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>hooks</key>
+  <dict>
+    <key>PreToolUse</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>audit</string>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>args</key>
+            <array>
+              <string>hook</string>
+              <string>claude-code</string>
+            </array>
+            <key>command</key>
+            <string>/opt/tyk-ai/tyk-ai</string>
+            <key>onFailure</key>
+            <string>continue</string>
+            <key>timeout</key>
+            <integer>10</integer>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+    <key>SessionStart</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>args</key>
+            <array>
+              <string>hook</string>
+              <string>claude-code</string>
+            </array>
+            <key>command</key>
+            <string>/opt/tyk-ai/tyk-ai</string>
+            <key>timeout</key>
+            <integer>10</integer>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+  </dict>
+</dict>
+</plist>

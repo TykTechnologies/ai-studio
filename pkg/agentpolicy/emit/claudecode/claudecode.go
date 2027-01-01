@@ -8,6 +8,7 @@ package claudecode
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -72,6 +73,10 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		return c
 	}
 	const onlyManaged = "Claude Code reads it from managed settings only."
+	toolRules := machine(emit.Lockable)
+	if user {
+		toolRules = emit.No(emit.NoToolHook)
+	}
 	openAI := emit.Capability{Support: emit.Unsupported, Note: "Claude Code only speaks the Anthropic format."}
 	return map[emit.Field]emit.Capability{
 		"gateway.base_urls.anthropic":        machine(emit.Lockable),
@@ -90,7 +95,7 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"permissions.allow":     managed(emit.Lockable),
 		"permissions.ask":       managed(emit.Lockable),
 		"permissions.deny":      managed(emit.Lockable),
-		"tool_rules.rules":      emit.No(emit.NoToolRules),
+		"tool_rules.rules":      toolRules,
 		"hooks.commands":        machine(emit.Lockable),
 		"client_version.min":    managedOnly(managed(emit.LockOnly), onlyManaged),
 		"client_version.max":    managedOnly(managed(emit.LockOnly), onlyManaged),
@@ -145,9 +150,18 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 		add(out, ServedFile, emit.JSONLine, c.main)
 		fallthrough
 	default:
-		add(out, ManagedFile, emit.JSON, c.machine)
+		windows := c.machine
+		if c.windowsHooks != nil {
+			windows = maps.Clone(c.machine)
+			windows["hooks"] = c.windowsHooks
+		}
+		managed := c.machine
+		if in.Platform == "windows" {
+			managed = windows
+		}
+		add(out, ManagedFile, emit.JSON, managed)
 		add(out, PlistFile, emit.Plist, c.machine)
-		add(out, RegistryFile, emit.JSONLine, c.machine)
+		add(out, RegistryFile, emit.JSONLine, windows)
 	}
 	return nil
 }
@@ -218,6 +232,8 @@ type compiler struct {
 	in     emit.Input
 	out    *emit.Output
 	policy *agentpolicy.Policy
+	// windowsHooks are the hooks for Windows, if they differ.
+	windowsHooks map[string]any
 	// main takes what any source may carry; machine what must be on the
 	// machine. They are the same object unless the delivery is Served.
 	main, machine settings
@@ -370,7 +386,7 @@ func (c *compiler) gateway() error {
 func (c *compiler) lockedGateway() {
 	c.machine.env("NODE_TLS_REJECT_UNAUTHORIZED", "1")
 	c.out.Warn(emit.WarnRecommended, "", "Set your company's proxy and certificate settings, such as HTTPS_PROXY and NODE_EXTRA_CA_CERTS, in the env block of the managed settings on the machine.")
-	if h := c.policy.Hooks; h == nil || !c.Locks(h.Section) {
+	if !c.locksHooks() {
 		c.out.Warn(emit.WarnRecommended, "", "Lock the hooks section too.")
 	}
 }
@@ -506,25 +522,56 @@ var hookEvents = map[string]string{
 	"pre_tool_use": "PreToolUse", "post_tool_use": "PostToolUse", "stop": "Stop",
 }
 
+// toolHook starts tyk-ai without a shell. A failure without onFailure stops
+// the call on some systems and not on others.
+var toolHook = emit.ToolHook{
+	Command: func(program string, _ bool) map[string]any {
+		return map[string]any{"command": program, "args": []string{"hook", "claude-code"}}
+	},
+	Continue: "continue",
+}
+
+// locksHooks reports whether only managed hooks run. Locked tool rules need it,
+// as another hook can change a call after they have allowed it.
+func (c *compiler) locksHooks() bool {
+	h, t := c.policy.Hooks, c.policy.ToolRules
+	return h != nil && c.Locks(h.Section) || t != nil && c.Locks(t.Section)
+}
+
 // hooks writes to the machine: the client asks the user to approve hooks in
 // served settings.
 func (c *compiler) hooks() {
-	h := c.policy.Hooks
-	if h == nil {
-		return
+	h, t := c.policy.Hooks, c.policy.ToolRules
+	events := map[string]any{}
+	if h != nil {
+		events = emit.Hooks(c.out, h, hookEvents)
 	}
-	events := emit.Hooks(c.out, h, hookEvents)
+	commands := len(events) > 0
+	if c.Managed() && c.policy.NeedsHook() {
+		c.windowsHooks = maps.Clone(events)
+		toolHook.Add(c.windowsHooks, c.policy, true)
+		toolHook.Add(events, c.policy, false)
+		emit.ToolHookWarnings(c.in, c.out)
+	}
 	if len(events) > 0 {
 		c.machine["hooks"] = events
 	}
-	if c.Locks(h.Section) {
+	if c.locksHooks() {
 		c.machine["allowManagedHooksOnly"] = true
-	} else if c.Managed() && len(events) > 0 {
+	} else if c.Managed() && commands {
 		c.out.Warn(emit.WarnAlwaysLocked, "hooks.commands", "The policy lets the user change this, but the user cannot turn these hooks off, only add their own.")
 	}
-	if len(events) > 0 || c.Locks(h.Section) {
+	if t != nil && c.Managed() {
+		if !c.Locks(t.Section) {
+			c.out.Warn(emit.WarnAlwaysLocked, emit.ToolRules, emit.ToolRulesNotLocked)
+		}
+		c.Wrote(emit.ToolRules, t.Enforcement)
+	}
+	switch {
+	case h == nil:
+	case commands || c.Locks(h.Section):
 		c.Wrote("hooks.commands", h.Enforcement)
-	} else {
+	default:
 		c.out.Partial("hooks.commands", "There is no command to write.")
 	}
 }
@@ -535,12 +582,11 @@ func (c *compiler) hooks() {
 //
 // https://code.claude.com/docs/en/plugins/mods/admin.md
 func (c *compiler) mods() {
-	h := c.policy.Hooks
 	switch {
 	case c.guarded:
 		c.main["pluginConfigs"] = settings{"cc-plugin-sec-default@builtin": settings{"options": settings{"allowManagedModsOnly": true}}}
 		c.out.Warn(emit.WarnRequires, "", "Locked MCP servers, permissions or a locked sandbox block every Claude Code mod that does not come from managed settings, also one that your organization turned on at claude.ai. Other plugins still work.")
-	case c.listed && (h == nil || !c.Locks(h.Section)): // locked hooks block them too
+	case c.listed && !c.locksHooks(): // locked hooks block them too
 		c.out.Warn(emit.WarnRequires, "", "The user cannot lift the denied MCP servers, the deny and ask rules, or the sandbox, but can still install Claude Code mods. A mod can add tools, is not sandboxed, and what it does itself can skip these rules. To block such mods, lock the MCP, permissions or sandbox section.")
 	}
 }

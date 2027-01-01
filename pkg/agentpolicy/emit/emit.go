@@ -94,6 +94,10 @@ type Input struct {
 	Delivery Delivery `json:"delivery"`
 	// Project is the project the settings are for, "" for none.
 	Project string `json:"project,omitempty"`
+	// Platform is the operating system of the machines, "windows", "macos" or
+	// "linux" as in Warning.Platform, "" if it is not known. The settings are
+	// then for macOS and Linux where they differ, and a warning says so.
+	Platform string `json:"platform,omitempty"`
 	// AgentSlug is the agent type in URLs and on tyk-ai's command line
 	// (models.AgentTypeSlug), such as "claude-code".
 	AgentSlug string `json:"agent_slug,omitempty"`
