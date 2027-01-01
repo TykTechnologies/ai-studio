@@ -88,6 +88,7 @@ AI Studio doesn't send Copilot its settings, so each new version of the policy n
 
 - **Allow servers by URL or command.** Users choose the names, so any server can have an allowed name. If the list has URLs or commands too, Copilot ignores the names for servers of that kind.
 - **A name next to a URL or a command** isn't checked.
+- **A server denied by its name** can be added under another one. Deny its URL or command, or list the allowed servers.
 - **GitHub's own MCP server** can still be used by people who are signed in to GitHub. Copilot doesn't check it against the list.
 - **Variables:** an entry with a `$` in its URL or command is left out.
 
