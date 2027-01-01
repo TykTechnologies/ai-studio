@@ -7,7 +7,8 @@
 // the user's own setup has a script that starts the client with it.
 //
 // What the client does with each setting comes from its source, version 0.74.1,
-// and from runs of the real client on Linux.
+// and from runs of the real client on Linux. On Windows, it does not use the
+// administrator's settings files, only the rules.
 package gemini
 
 import (
@@ -154,12 +155,13 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	}
 	if len(c.main)+len(c.defaults) > 0 {
 		out.Warn(emit.WarnRequires, "", "Users can override what is in "+SettingsFile+" and "+DefaultsFile+": they can start Gemini CLI with other files by setting an environment variable. The rules in "+PoliciesFile+" also hold then.")
+		c.windows()
 	}
 	if len(c.rules) > 0 {
 		out.Warn(emit.WarnRequires, "", "Gemini CLI skips the policies folder, with a warning, unless it belongs to root and only root can write to it. On Windows, only administrators may have write access.")
 	}
 	if len(c.main)+len(c.defaults)+len(c.rules) > 0 {
-		out.Warn(emit.WarnRequires, "", "We tested the settings with Gemini CLI 0.74.1 on Linux. macOS and Windows are not checked.")
+		out.Warn(emit.WarnRequires, "", "We tested the settings with Gemini CLI 0.74.1 on Linux. On Windows, we tested settings.json and some of the rules. macOS is not checked.")
 	}
 	return nil
 }
@@ -205,6 +207,8 @@ type compiler struct {
 	// allowed are the only MCP servers that rules let the user call, nil for
 	// any.
 	allowed []string
+	// inFiles are the fields that are in main or defaults.
+	inFiles []emit.Warning
 	// launcher is an emit.Launcher.
 	launcher any
 }
@@ -215,6 +219,34 @@ func (c *compiler) file(s agentpolicy.Section) settings {
 		return c.defaults
 	}
 	return c.main
+}
+
+// setting is Wrote for a field in one of the settings files.
+func (c *compiler) setting(f emit.Field, want agentpolicy.Enforcement) {
+	c.Wrote(f, want)
+	c.notOnWindows(f, want, "It does not apply on Windows.")
+}
+
+// notOnWindows keeps what message says about f for windows.
+func (c *compiler) notOnWindows(f emit.Field, want agentpolicy.Enforcement, message string) {
+	code := emit.WarnRequires
+	if want == agentpolicy.Lock {
+		code = emit.WarnNotEnforced
+	}
+	c.inFiles = append(c.inFiles, emit.Warning{Code: code, Field: f, Message: message})
+}
+
+// windows warns about every setting in the administrator's files, which Gemini CLI
+// does not use there.
+func (c *compiler) windows() {
+	text := "On Windows, Gemini CLI does not use " + SettingsFile + " and " + DefaultsFile + ". So the yolo lock, the MCP servers the policy sets up and the telemetry settings do not apply there."
+	if len(c.rules) > 0 {
+		text += " The rules in " + PoliciesFile + " apply: what they deny, what they ask about, also in the yolo mode, and which MCP servers can be used."
+	}
+	c.out.WarnWindows(emit.WarnRequires, "", text)
+	for _, w := range c.inFiles {
+		c.out.WarnWindows(w.Code, w.Field, w.Message)
+	}
 }
 
 // variable reports whether the client would replace a part of text with a
@@ -266,7 +298,7 @@ func (c *compiler) gateway() error {
 	section := agentpolicy.Section{}
 	if cred != nil {
 		section = cred.Section
-		c.Wrote(credField, cred.Enforcement)
+		c.setting(credField, cred.Enforcement)
 	}
 	auth := c.file(section).object("security").object("auth")
 	auth["selectedType"] = apiKey
@@ -350,7 +382,7 @@ func (c *compiler) defaultModel() {
 		c.out.Warn(emit.WarnRequires, field, fmt.Sprintf("Gemini CLI can only use %q if the gateway offers a model of this name in the Google AI format. AI Studio cannot tell that from the name.", m.Default))
 	}
 	c.file(m.Section).object("model")["name"] = m.Default
-	c.Wrote(field, m.Enforcement)
+	c.setting(field, m.Enforcement)
 }
 
 func (c *compiler) telemetry() {
@@ -361,7 +393,7 @@ func (c *compiler) telemetry() {
 	}
 	s := c.file(t.Section).object("telemetry")
 	s["enabled"] = t.Enabled
-	c.Wrote(enabled, t.Enforcement)
+	c.setting(enabled, t.Enforcement)
 	if !t.Enabled {
 		const off = "It is left out, because the policy turns telemetry off."
 		if t.Endpoint != "" {
@@ -375,7 +407,7 @@ func (c *compiler) telemetry() {
 	// Without these, the client sends prompts.
 	s["logPrompts"], s["traces"] = t.LogPrompts, false
 	if t.LogPrompts {
-		c.Wrote(prompts, t.Enforcement)
+		c.setting(prompts, t.Enforcement)
 	} else {
 		sends := "Even with prompts turned off, the telemetry of Gemini CLI has its system instructions, which can contain text from the user's GEMINI.md"
 		if c.launcher != nil {
@@ -396,6 +428,6 @@ func (c *compiler) telemetry() {
 		c.out.Partial(endpoint, variableText)
 	default:
 		s["target"], s["otlpEndpoint"], s["otlpProtocol"] = "local", t.Endpoint, "http"
-		c.Wrote(endpoint, t.Enforcement)
+		c.setting(endpoint, t.Enforcement)
 	}
 }

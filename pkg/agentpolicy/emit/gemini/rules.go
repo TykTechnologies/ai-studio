@@ -61,6 +61,9 @@ var serverName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 const oddServer = "Gemini CLI changes this name in the names of the server's tools, so no rule matches them. Rules work for names of at most 25 letters, digits, dots, dashes and underscores that do not start with mcp_."
 
+// The rules hold on Windows, and the client's lists do not.
+const startsOnWindows = "On Windows, Gemini CLI can still start a server that the policy blocks. Its tools cannot be called."
+
 // mcp writes the servers to set up, and which others the user can use. The
 // client's lists of servers keep it from starting one, but the user can get
 // around them. The rules decide about the calls, and always hold.
@@ -100,7 +103,7 @@ func (c *compiler) mcp() {
 		required = append(required, s)
 	}
 	if required != nil {
-		c.Wrote(requiredField, m.Enforcement)
+		c.setting(requiredField, m.Enforcement)
 	}
 
 	if m.Allow != nil {
@@ -133,6 +136,7 @@ func (c *compiler) mcp() {
 		}
 		if len(c.allowed) > 0 { // to the client, an empty list is none
 			file.object("mcp")["allowed"] = c.allowed
+			c.notOnWindows(allowField, agentpolicy.Default, startsOnWindows)
 			c.out.Warn(emit.WarnMayFail, allowField, "Gemini CLI asks the user before every call of an allowed server's tool, also if they allowed it before, unless a permission rule allows the tool. Where nobody can answer, such as with gemini -p in CI, it refuses these calls.")
 		}
 		c.Wrote(allowField, m.Enforcement)
@@ -161,6 +165,7 @@ func (c *compiler) mcp() {
 	}
 	if names != nil {
 		file.object("mcp")["excluded"] = names
+		c.notOnWindows(denyField, agentpolicy.Default, startsOnWindows)
 	}
 	if wrote {
 		c.Wrote(denyField, m.Enforcement)
@@ -206,6 +211,17 @@ func (c *compiler) permissions() error {
 	if locked {
 		security := c.main.object("security")
 		security["disableYoloMode"], security["disableAlwaysAllow"] = true, true
+		// A warning can only be about a field that the policy sets.
+		field := emit.Field("permissions")
+		switch {
+		case p.Deny != nil:
+			field = "permissions.deny"
+		case p.Ask != nil:
+			field = "permissions.ask"
+		case p.Allow != nil:
+			field = "permissions.allow"
+		}
+		c.notOnWindows(field, agentpolicy.Lock, "On Windows, users can turn on the yolo mode and the answers that always allow something.")
 		if p.Allow == nil && p.Ask == nil && p.Deny == nil {
 			c.out.Partial("permissions", "The section sets no rule. The settings only turn off the ways to skip all questions, which the user can turn on again with an environment variable.")
 			return nil

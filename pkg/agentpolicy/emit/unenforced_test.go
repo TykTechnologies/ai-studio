@@ -119,7 +119,8 @@ func TestLockedEntries(t *testing.T) {
 						}
 						require.NoError(t, err)
 						open := slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool {
-							if w.Field != tc.field || w.Code != emit.WarnNotEnforced {
+							// What is different on one platform is in the tests of the emitter.
+							if w.Field != tc.field || w.Code != emit.WarnNotEnforced || w.Platform != "" {
 								return false
 							}
 							assert.Regexp(t, "can still (do|add)", w.Message)

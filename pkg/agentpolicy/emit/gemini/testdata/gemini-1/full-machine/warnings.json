@@ -5,11 +5,16 @@
   },
   {
     "code": "requires",
+    "platform": "windows",
+    "message": "On Windows, Gemini CLI does not use settings.json and system-defaults.json. So the yolo lock, the MCP servers the policy sets up and the telemetry settings do not apply there. The rules in policies/tyk.toml apply: what they deny, what they ask about, also in the yolo mode, and which MCP servers can be used."
+  },
+  {
+    "code": "requires",
     "message": "Gemini CLI skips the policies folder, with a warning, unless it belongs to root and only root can write to it. On Windows, only administrators may have write access."
   },
   {
     "code": "requires",
-    "message": "We tested the settings with Gemini CLI 0.74.1 on Linux. macOS and Windows are not checked."
+    "message": "We tested the settings with Gemini CLI 0.74.1 on Linux. On Windows, we tested settings.json and some of the rules. macOS is not checked."
   },
   {
     "code": "unsupported",
@@ -20,6 +25,12 @@
     "code": "requires",
     "field": "credential.mode",
     "message": "The settings only make Gemini CLI ask for a key instead of a Google login. Users get the key and the gateway's address from the setup in the Portal."
+  },
+  {
+    "code": "not_enforced",
+    "field": "credential.mode",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
   },
   {
     "code": "not_lockable",
@@ -77,9 +88,27 @@
     "message": "Gemini CLI asks the user before every call of an allowed server's tool, also if they allowed it before, unless a permission rule allows the tool. Where nobody can answer, such as with gemini -p in CI, it refuses these calls."
   },
   {
+    "code": "requires",
+    "field": "mcp.allow",
+    "platform": "windows",
+    "message": "On Windows, Gemini CLI can still start a server that the policy blocks. Its tools cannot be called."
+  },
+  {
     "code": "not_enforced",
     "field": "mcp.deny",
     "message": "The URL https://*.evil.example.com/mcp is only denied for the servers the policy sets up: the rules of Gemini CLI know a server only by its name, so the user can still add one that this entry forbids."
+  },
+  {
+    "code": "requires",
+    "field": "mcp.deny",
+    "platform": "windows",
+    "message": "On Windows, Gemini CLI can still start a server that the policy blocks. Its tools cannot be called."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.required",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
   },
   {
     "code": "not_lockable",
@@ -90,6 +119,12 @@
     "code": "not_enforced",
     "field": "models.allow",
     "message": "The agent has no such setting, so it can still do what the policy forbids here. Gemini CLI has no list of allowed models. The gateway enforces its own model list."
+  },
+  {
+    "code": "not_enforced",
+    "field": "models.default",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
   },
   {
     "code": "not_lockable",
@@ -133,6 +168,12 @@
   },
   {
     "code": "not_enforced",
+    "field": "permissions.deny",
+    "platform": "windows",
+    "message": "On Windows, users can turn on the yolo mode and the answers that always allow something."
+  },
+  {
+    "code": "not_enforced",
     "field": "sandbox.mode",
     "message": "The agent has no such setting, so it can still do what the policy forbids here. Gemini CLI has a sandbox of its own, but none of these modes and no rules for hosts."
   },
@@ -152,14 +193,32 @@
     "message": "Environment variables and flags of Gemini CLI win over these settings, also to turn telemetry off or prompts on."
   },
   {
+    "code": "not_enforced",
+    "field": "telemetry.enabled",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
+  },
+  {
     "code": "not_lockable",
     "field": "telemetry.enabled",
     "message": "The policy locks this, but the user can change it. Users can start Gemini CLI with other settings files by setting an environment variable."
   },
   {
+    "code": "not_enforced",
+    "field": "telemetry.endpoint",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
+  },
+  {
     "code": "not_lockable",
     "field": "telemetry.endpoint",
     "message": "The policy locks this, but the user can change it. Users can start Gemini CLI with other settings files by setting an environment variable."
+  },
+  {
+    "code": "not_enforced",
+    "field": "telemetry.log_prompts",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
   },
   {
     "code": "not_lockable",

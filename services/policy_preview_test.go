@@ -229,7 +229,7 @@ func TestPolicyConfirmation(t *testing.T) {
 		"off forbids nothing": {`{"schema_version":1,"sandbox":{"mode":"off","enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["shell:curl *"],"enforcement":"lock"}}`,
-			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{copilot, grok}},
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{copilot, geminiCLI, grok}},
 		"may not work": {`{"schema_version":1,"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, copilot, geminiCLI, grok, opencode}},
 		"may not work, without a lock": {`{"schema_version":1,"permissions":{"deny":["read:.env"]}}`,
@@ -321,21 +321,21 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			"codex":       {"mcp.allow": {notEnforced}},
 			"opencode":    {"mcp.allow": {notEnforced}},
 			"copilot":     {"mcp.allow": {notEnforced, notEnforced}},
-			"gemini_cli":  {"mcp.allow": {notEnforced, mayFail}},
+			"gemini_cli":  {"mcp.allow": {notEnforced, mayFail, requires}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://b.example.com/*"}]}`: {
 			"claude_code": {"mcp.allow": {notEnforced}},
 			"codex":       {"mcp.allow": {notEnforced, partial}},
 			"opencode":    {"mcp.allow": {notEnforced, partial}},
 			"copilot":     {"mcp.allow": {notEnforced, notEnforced}},
-			"gemini_cli":  {"mcp.allow": {notEnforced, partial, mayFail}},
+			"gemini_cli":  {"mcp.allow": {notEnforced, partial, mayFail, requires}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://b.example.com/*"},{"command":["c"]}]}`: {
 			"claude_code": {"mcp.allow": {partial}},
 			"codex":       {"mcp.allow": {notEnforced, partial, partial}},
 			"opencode":    {"mcp.allow": {notEnforced, partial, partial}},
 			"copilot":     {"mcp.allow": {partial, notEnforced}},
-			"gemini_cli":  {"mcp.allow": {notEnforced, partial, partial, mayFail}},
+			"gemini_cli":  {"mcp.allow": {notEnforced, partial, partial, mayFail, requires}},
 		},
 		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"url":"https://b.example.com/x"}]}`: {
 			"claude_code": {},
@@ -350,14 +350,14 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
 			"opencode":    {"mcp.allow": {partial}},
 			"copilot":     {"mcp.allow": {notEnforced}},
-			"gemini_cli":  {"mcp.allow": {partial}},
+			"gemini_cli":  {"mcp.allow": {partial}, "mcp.deny": {requires}},
 		},
 		`"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`: {
 			"claude_code": {"mcp.deny": {notEnforced}},
 			"codex":       {"mcp.deny": {notEnforced}},
 			"opencode":    {"mcp.deny": {notEnforced}},
 			"copilot":     {"mcp.deny": {notEnforced}},
-			"gemini_cli":  {"mcp.deny": {notEnforced}},
+			"gemini_cli":  {"mcp.deny": {notEnforced, requires}},
 		},
 		`"mcp":{"enforcement":"lock","deny":[{"url":"https://b.example.com/*"}]}`: {
 			"claude_code": {},
@@ -381,7 +381,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 		},
 		// Gemini CLI has no rule for some tools of a server (TestLockedEntries).
 		`"permissions":{"enforcement":"lock","ask":["shell:git push *"],"deny":["read:.env","mcp:jira/delete"]}`: {
-			"gemini_cli": {"permissions.ask": {requires, mayFail}, "permissions.deny": {notEnforced, partial}},
+			"gemini_cli": {"permissions.ask": {requires, mayFail}, "permissions.deny": {notEnforced, partial, notEnforced}},
 		},
 	} {
 		for agentType, want := range want {
@@ -698,7 +698,7 @@ func TestDefaultModelForEachAgent(t *testing.T) {
 				written := slices.ContainsFunc(res.Files, func(f emit.File) bool { return strings.Contains(f.Content, tc.model) })
 				var codes []emit.WarningCode
 				for _, w := range r.Warnings {
-					if w.Field == "models.default" {
+					if w.Field == "models.default" && w.Platform == "" {
 						codes = append(codes, w.Code)
 					}
 				}

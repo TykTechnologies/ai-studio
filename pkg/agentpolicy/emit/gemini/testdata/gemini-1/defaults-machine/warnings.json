@@ -5,11 +5,16 @@
   },
   {
     "code": "requires",
+    "platform": "windows",
+    "message": "On Windows, Gemini CLI does not use settings.json and system-defaults.json. So the yolo lock, the MCP servers the policy sets up and the telemetry settings do not apply there. The rules in policies/tyk.toml apply: what they deny, what they ask about, also in the yolo mode, and which MCP servers can be used."
+  },
+  {
+    "code": "requires",
     "message": "Gemini CLI skips the policies folder, with a warning, unless it belongs to root and only root can write to it. On Windows, only administrators may have write access."
   },
   {
     "code": "requires",
-    "message": "We tested the settings with Gemini CLI 0.74.1 on Linux. macOS and Windows are not checked."
+    "message": "We tested the settings with Gemini CLI 0.74.1 on Linux. On Windows, we tested settings.json and some of the rules. macOS is not checked."
   },
   {
     "code": "unsupported",
@@ -20,6 +25,12 @@
     "code": "requires",
     "field": "credential.mode",
     "message": "The settings only make Gemini CLI ask for a key instead of a Google login. Users get the key and the gateway's address from the setup in the Portal."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
   },
   {
     "code": "unsupported",
@@ -67,6 +78,12 @@
     "message": "Gemini CLI asks the user before every call of an allowed server's tool, also if they allowed it before, unless a permission rule allows the tool. Where nobody can answer, such as with gemini -p in CI, it refuses these calls."
   },
   {
+    "code": "requires",
+    "field": "mcp.allow",
+    "platform": "windows",
+    "message": "On Windows, Gemini CLI can still start a server that the policy blocks. Its tools cannot be called."
+  },
+  {
     "code": "always_locked",
     "field": "mcp.allow",
     "message": "The policy lets the user change this, but the agent only takes it as locked."
@@ -77,14 +94,32 @@
     "message": "The URL https://*.evil.example.com/mcp is only denied for the servers the policy sets up: the rules of Gemini CLI know a server only by its name, so the user can still add one that this entry forbids."
   },
   {
+    "code": "requires",
+    "field": "mcp.deny",
+    "platform": "windows",
+    "message": "On Windows, Gemini CLI can still start a server that the policy blocks. Its tools cannot be called."
+  },
+  {
     "code": "always_locked",
     "field": "mcp.deny",
     "message": "The policy lets the user change this, but the agent only takes it as locked."
   },
   {
+    "code": "requires",
+    "field": "mcp.required",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
+  },
+  {
     "code": "not_enforced",
     "field": "models.allow",
     "message": "The agent has no such setting, so it can still do what the policy forbids here. Gemini CLI has no list of allowed models. The gateway enforces its own model list."
+  },
+  {
+    "code": "requires",
+    "field": "models.default",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
   },
   {
     "code": "partial",
@@ -165,5 +200,23 @@
     "code": "requires",
     "field": "telemetry.enabled",
     "message": "Environment variables and flags of Gemini CLI win over these settings, also to turn telemetry off or prompts on."
+  },
+  {
+    "code": "requires",
+    "field": "telemetry.enabled",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
+  },
+  {
+    "code": "requires",
+    "field": "telemetry.endpoint",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
+  },
+  {
+    "code": "requires",
+    "field": "telemetry.log_prompts",
+    "platform": "windows",
+    "message": "It does not apply on Windows."
   }
 ]

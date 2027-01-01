@@ -50,9 +50,9 @@ type AgentPolicyReport struct {
 	Refused string `json:"refused,omitempty"`
 	// Warnings are the differences between the policy and what the agent does.
 	Warnings []emit.Warning `json:"warnings"`
-	// NotEnforced are those of Warnings about something that a locked section
-	// forbids: the agent can still do it (not_enforced), or the user can
-	// loosen it (not_lockable). Also those that say that a locked gateway or
+	// NotEnforced are those of Warnings about a locked section: the agent does not
+	// keep to something in it (not_enforced), or the user can loosen what it
+	// forbids (not_lockable). Also those that say that a locked gateway or
 	// credential is not locked (exposes).
 	NotEnforced []emit.Warning `json:"not_enforced"`
 	// MayFail are those of Warnings about a case in which the agent does not
@@ -103,7 +103,7 @@ func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
 		if w.Code == emit.WarnMayFail {
 			r.MayFail = append(r.MayFail, w)
 		}
-		if (w.Code == emit.WarnExposes || unenforced(w.Code) && emit.Restricts(w.Field, in.Policy)) && slices.Contains(locked, w.Field.Section()) {
+		if (w.Code == emit.WarnExposes || w.Code == emit.WarnNotEnforced || unenforced(w.Code) && emit.Restricts(w.Field, in.Policy)) && slices.Contains(locked, w.Field.Section()) {
 			r.NotEnforced = append(r.NotEnforced, w)
 		}
 	}

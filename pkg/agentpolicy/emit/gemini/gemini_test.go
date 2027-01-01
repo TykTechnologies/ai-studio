@@ -476,3 +476,51 @@ func TestTelemetry(t *testing.T) {
 	assert.Contains(t, mustCompile(t, emit.User, gw).raw[LauncherFile], quiet, "an administrator can have turned telemetry on")
 	assert.NotContains(t, mustCompile(t, emit.User, gw+`,"telemetry":{"enabled":true,"log_prompts":true}`).raw[LauncherFile], quiet)
 }
+
+// On Windows, nothing in the administrator's settings files applies. Each setting
+// says so, for Windows only, and one that is locked is not enforced there.
+func TestWindows(t *testing.T) {
+	all := func(lock string) string {
+		return `"credential":{` + lock + `"mode":"helper"},` + `"gateway":{"base_urls":{"google_ai":"https://gw/g"}},` +
+			`"models":{` + lock + `"default":"gemini-2.5-pro"},` +
+			`"telemetry":{` + lock + `"enabled":true,"endpoint":"https://otel.example.com","log_prompts":true},` +
+			`"mcp":{` + lock + `"allow":[{"name":"wiki"}],"deny":[{"name":"evil"}],"required":[{"name":"jira","url":"https://jira.example.com/mcp"}]},` +
+			`"permissions":{` + lock + `"deny":["shell:rm *"]}`
+	}
+	windows := func(d emit.Delivery, sections string) map[emit.Field]emit.WarningCode {
+		p, err := agentpolicy.Parse([]byte(`{"schema_version":1,` + sections + `}`))
+		require.NoError(t, err)
+		in := input(d)
+		in.Policy = p
+		res, err := registry(t).Compile(in)
+		require.NoError(t, err)
+		out := map[emit.Field]emit.WarningCode{}
+		for _, w := range res.Warnings {
+			if w.Platform == "windows" {
+				assert.NotContains(t, out, w.Field)
+				assert.Contains(t, strings.ToLower(w.Message), "on windows")
+				out[w.Field] = w.Code
+			} else {
+				assert.Empty(t, w.Platform)
+				assert.NotContains(t, w.Message, "On Windows, Gemini CLI does not use")
+			}
+		}
+		return out
+	}
+	const requires, notEnforced = emit.WarnRequires, emit.WarnNotEnforced
+	assert.Equal(t, map[emit.Field]emit.WarningCode{
+		"": requires, "permissions.deny": notEnforced, "credential.mode": notEnforced, "models.default": notEnforced, "mcp.required": notEnforced,
+		"telemetry.enabled": notEnforced, "telemetry.endpoint": notEnforced, "telemetry.log_prompts": notEnforced,
+		"mcp.allow": requires, "mcp.deny": requires, // the rules hold
+	}, windows(emit.Machine, all(`"enforcement":"lock",`)))
+	assert.Equal(t, map[emit.Field]emit.WarningCode{
+		"": requires, "credential.mode": requires, "models.default": requires, "mcp.required": requires,
+		"telemetry.enabled": requires, "telemetry.endpoint": requires, "telemetry.log_prompts": requires, "mcp.allow": requires, "mcp.deny": requires,
+	}, windows(emit.Machine, all("")))
+
+	assert.Empty(t, windows(emit.Machine, `"permissions":{"deny":["shell:rm *"]}`), "only rules")
+	for rules, field := range map[string]emit.Field{"": "permissions", `,"allow":["shell:ls"]`: "permissions.allow", `,"ask":["shell:ls"],"allow":["shell:ls"]`: "permissions.ask"} {
+		assert.Equal(t, map[emit.Field]emit.WarningCode{"": requires, field: notEnforced}, windows(emit.Machine, `"permissions":{"enforcement":"lock"`+rules+`}`))
+	}
+	assert.Empty(t, windows(emit.User, all("")), "the user's own file applies")
+}
