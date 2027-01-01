@@ -74,11 +74,11 @@ Most deployments serve traffic through [Microgateways](./edge-gateways.md); Stud
     *   If the current spending plus the estimated/actual cost of the request does *not* exceed the limit(s), the request is allowed to proceed.
     *   If the request *would* cause a budget limit to be exceeded, the request is refused with HTTP 403. The error says which budget is used up ([What the client gets](#what-the-client-gets)).
 
-To stop single coding sessions that run away, set a [spend cap per session](./coding-agent-session-caps.md) (Enterprise).
+In the Enterprise Edition you can also let requests go on with a [cheaper model](./budget-cheaper-model.md) up to a hard limit, and stop single coding sessions that run away with a [spend cap per session](./coding-agent-session-caps.md).
 
 ### What the client gets
 
-| Status | Code | Why |
+| Status | Code (OpenAI's format only) | Why |
 |---|---|---|
 | 403 | `budget_exceeded` | The budget is used up |
 | 403 | `app_inactive` | The App has been deactivated |
@@ -117,7 +117,7 @@ For example, from an OpenAI provider's address under `/llm/rest/`:
 
 There is no `Retry-After` header. Coding agents may retry before they show the message:
 
-- **Codex** retries for about 7 seconds.
+- **Codex** (0.180.0) retries for about 7 seconds.
 - **Claude Code** (2.1.358) tries other models first after a 403. After a 503, it retries for about 3 minutes.
 
 ### Streams cut short

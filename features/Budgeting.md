@@ -153,7 +153,7 @@ flowchart LR
 
 ## Behaviour of a budget (Enterprise, TAS-113, TAS-115)
 
-**User docs:** `docs/site/docs/budgeting.md#alerts`, `docs/site/docs/coding-agent-session-caps.md#switch-to-a-cheaper-model`.
+**User docs:** `docs/site/docs/budgeting.md#alerts`, `docs/site/docs/budget-cheaper-model.md`.
 
 `models.BudgetBehaviour` (table `budget_behaviours`, one row per scope and id) changes how a budget behaves; without a row it alerts at 80% and 100% and refuses. Scopes: `app`, `llm`, `team`, `project`, `project_member`, `identity`.
 
@@ -161,7 +161,7 @@ flowchart LR
 - **Mode:** `enforce` or `log_only`, not for teams and projects, which have an enforcement setting.
 - **On exhaustion:** `block`, or `downgrade` with a model and a hard limit. Session caps have it; for budgets it needs an Enterprise budget service that implements `budget.DowngradeSource`, else the API answers 409. The proxy changes the model on the native route, before the post-auth plugins (`proxy/budget_downgrade.go`), and asks the budgets again afterwards. Prices are compared by output token, then input token; a model without both prices is never cheaper and can't be the cheaper model. A 400, 413 or 422 of the vendor that says the request is invalid becomes the budget's refusal (`proxy/budget_downgrade_refused.go`), because the vendor's error says nothing about a budget or another model.
 - **Events:** compliance events `budget.downgrade` and `budget.downgrade_refused`, at most the vendor's status, error type and code, never its message. For a session cap, `session_cap` names it and `budget_scope` is empty.
-- **Edges** get the settings in the budget sync. One that predates them, or a Community build, refuses instead of switching; the API and the forms name it.
+- **Edges** get the settings in the budget sync. One that predates them refuses instead of switching, if it enforces that budget. A Community build enforces no budgets, so it serves requests also past the hard limit. The API and the forms name both.
 - **API:** `GET` and `PATCH .../budget-settings` (`api/budget_behaviour_handlers.go`). `applied: false` means the settings are only stored.
 
 ## Session caps (Enterprise, TAS-115)

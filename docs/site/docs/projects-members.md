@@ -224,7 +224,7 @@ An administrator can **pin** an App you built to a project for charging. Its req
 
 ## Refusals
 
-A refused request gets an error with a code that says why, in the format of the API you called (a spent budget is the exception, [below](#budget-refusals)):
+A refused request gets an error with a code that says why, in the format of the API you called. A spent budget has its code only in OpenAI's format ([below](#budget-refusals)):
 
 | Code | HTTP status | Why | What to do |
 |---|---|---|---|
@@ -258,6 +258,8 @@ An Anthropic model provider's native address and `/anthropic/` answer in Anthrop
 A spent budget is refused with 403 on every address, in the format of the API you called. The message starts with `Budget limit exceeded`, names the budget, and often says when the next period starts. The `budget_exceeded` code is only in OpenAI's format: on `/ai/...` and `/v1`, and on the native address of an OpenAI-compatible model provider. Elsewhere, treat a 403 whose message starts with `Budget limit exceeded` as `budget_exceeded`.
 
 On edge gateways, `project allocation` in the message is your allocation, and `user monthly budget` (or weekly, or daily) is a limit your administrator set on everything you spend. `session spend cap` means that one coding session has spent what a session may: start a new session.
+
+Instead of refusing, your administrator can let requests go on with a [cheaper model](./budget-cheaper-model.md). The response header `X-Tyk-Served-Model` then names it.
 
 For the body of each format, see [What the client gets](./budgeting.md#what-the-client-gets).
 
