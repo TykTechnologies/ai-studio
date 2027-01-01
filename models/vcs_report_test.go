@@ -106,45 +106,65 @@ func TestVCSReports_Postgres(t *testing.T) {
 	})
 }
 
-// Erasing a session deletes what was reported for it: under the id it has in its
-// trace, and under the one its usage records have. Reports of other sessions and
-// Apps stay.
+// Erasing a session deletes what was reported for it: under the ids it has in its
+// trace, for every user, as the trace has their calls too, and under the one its usage
+// records have, for the user they name. Other reports stay.
 func TestPurgeAgentTraceSession_VCSReports_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 		now := time.Now().UTC().Truncate(time.Second)
-		for _, r := range []models.VCSReport{
-			{AppID: 1, UserID: 2, SessionID: "declared"}, {AppID: 1, UserID: 3, SessionID: "declared"}, {AppID: 1, UserID: 2, SessionID: "own"},
-			{AppID: 1, UserID: 2, SessionID: "other"}, {AppID: 9, UserID: 2, SessionID: "declared"}, {AppID: 9, UserID: 2, SessionID: "own"},
-		} {
-			r.Type, r.Repository = "git", "https://github.com/acme/shop"
-			require.NoError(t, models.SaveVCSReport(db, r, now))
+		key := func(app, user uint, session string) models.SessionKey {
+			return models.SessionKey{AppID: app, UserID: user, SessionID: session}
+		}
+		erased := []models.SessionKey{
+			key(1, 2, "s-1"), key(1, 2, "declared"), key(1, 3, "declared"), // the ids in the trace
+			key(1, 2, "own"), key(1, 2, "deleted"), // those of the calls
+		}
+		kept := []models.SessionKey{
+			key(1, 3, "own"), // another user's session of the same name, not in the trace
+			key(1, 2, "other"), key(9, 2, "s-1"), key(9, 2, "declared"), key(9, 2, "own"),
+		}
+		all := append(append([]models.SessionKey{}, erased...), kept...)
+		for _, k := range all {
+			require.NoError(t, models.SaveVCSReport(db, models.VCSReport{AppID: k.AppID, UserID: k.UserID, SessionID: k.SessionID,
+				Type: "git", Repository: "https://github.com/acme/shop"}, now))
 		}
 		for id, external := range map[string]string{"s-1": "declared", "s-2": "other", "s-3": ""} {
 			require.NoError(t, db.Create(&models.AgentTraceSession{ID: id, AppID: 1, ExternalID: external, Source: "declared", Status: "closed",
 				StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
 		}
-		require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte("span-one"), TraceID: []byte("0123456789abcdef"), SessionID: "s-1",
-			Kind: "llm.inference", Status: "ok", StartTime: now}).Error)
-		call := func(app uint, span, session string) {
-			rec := &models.LLMChatRecord{AppID: app, TimeStamp: now}
-			rec.TraceSpanID, rec.SessionID = span, session
-			require.NoError(t, db.Create(rec).Error)
+		for _, span := range []string{"span-one", "span-two", "span-app"} {
+			require.NoError(t, db.Create(&models.AgentTraceSpan{AppID: 1, SpanID: []byte(span), TraceID: []byte("0123456789abcdef"), SessionID: "s-1",
+				Kind: "llm.inference", Status: "ok", StartTime: now}).Error)
 		}
-		call(1, hex.EncodeToString([]byte("span-one")), "own")
-		call(1, "", "other") // without a trace
-		left := func() (out []string) {
+		call := func(span string, k models.SessionKey) *models.LLMChatRecord {
+			rec := &models.LLMChatRecord{AppID: k.AppID, TimeStamp: now}
+			rec.SessionID = k.SessionID
+			if k.UserID != 0 {
+				rec.IdentityUserID = &k.UserID
+			}
+			if span != "" {
+				rec.TraceSpanID = hex.EncodeToString([]byte(span))
+			}
+			require.NoError(t, db.Create(rec).Error)
+			return rec
+		}
+		call("span-one", key(1, 2, "own"))
+		require.NoError(t, db.Delete(call("span-two", key(1, 2, "deleted"))).Error)
+		call("span-app", key(1, 0, "other")) // nobody signed in
+		call("", key(1, 3, "own"))           // without a trace
+		left := func() (out []models.SessionKey) {
 			t.Helper()
-			require.NoError(t, db.Model(&models.VCSReport{}).Order("app_id, session_id").Pluck("session_id", &out).Error)
+			require.NoError(t, db.Model(&models.VCSReport{}).Find(&out).Error)
 			return out
 		}
 
 		_, err := models.PurgeAgentTraceSession(db, 1, "s-3")
 		require.NoError(t, err)
-		assert.Len(t, left(), 6, "a session without an id of its own has no report")
+		assert.ElementsMatch(t, all, left(), "nothing was reported for s-3")
 
 		_, err = models.PurgeAgentTraceSession(db, 1, "s-1")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"other", "declared", "own"}, left())
+		assert.ElementsMatch(t, kept, left())
 	})
 }

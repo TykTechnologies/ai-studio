@@ -140,27 +140,43 @@ func DeleteUserVCSReports(db *gorm.DB, userID uint) error {
 }
 
 // deleteSessionVCSReports deletes the reports of an App's session, for an erasure.
-// sessions are the ids agent tracing has for it. A call can have had another for
-// its usage record, which is the one that counts for a report, so those of the
-// calls with spans are looked up. The reports of every user with the id go: a
-// trace names the owner of the credential, and a report who signed in.
+//
+// sessions are the ids that agent tracing has for it. It finds a session by App and
+// declared id and not by user, so it has the calls of every user with that id, and
+// all of them are erased: so are the reports of every user with it.
+//
+// A call can have another session id in its usage record, which is the one that
+// counts for a report. Those of the calls with spans are looked up. There the record
+// says whose session it is, and only that user's report goes.
 func deleteSessionVCSReports(db *gorm.DB, appID uint, sessions []string, spans [][]byte) (int64, error) {
-	ids := slices.Clone(sessions)
+	byUser := map[uint][]string{}
 	for chunk := range slices.Chunk(spans, purgeChunk) {
-		var of []string
-		if err := db.Model(&LLMChatRecord{}).Where("app_id = ? AND trace_span_id IN ? AND trace_span_id <> '' AND session_id <> ''", appID, hexSpanIDs(chunk)).
-			Distinct().Pluck("session_id", &of).Error; err != nil {
+		var calls []struct {
+			IdentityUserID uint
+			SessionID      string
+		}
+		// Deleted records too, as for the proxy logs.
+		if err := db.Unscoped().Model(&LLMChatRecord{}).Distinct("identity_user_id", "session_id").
+			Where("app_id = ? AND trace_span_id IN ? AND trace_span_id <> '' AND session_id <> '' AND identity_user_id IS NOT NULL", appID, hexSpanIDs(chunk)).
+			Find(&calls).Error; err != nil {
 			return 0, err
 		}
-		ids = append(ids, of...)
+		for _, c := range calls {
+			byUser[c.IdentityUserID] = append(byUser[c.IdentityUserID], c.SessionID)
+		}
 	}
-	slices.Sort(ids)
-	var total int64
-	for chunk := range slices.Chunk(slices.Compact(ids), purgeChunk) {
-		res := db.Where("app_id = ? AND session_id IN ?", appID, chunk).Delete(&VCSReport{})
-		total += res.RowsAffected
-		if res.Error != nil {
-			return total, res.Error
+	res := db.Where("app_id = ? AND session_id IN ?", appID, sessions).Delete(&VCSReport{})
+	total := res.RowsAffected
+	if res.Error != nil {
+		return total, res.Error
+	}
+	for user, ids := range byUser {
+		for chunk := range slices.Chunk(ids, purgeChunk) {
+			res := db.Where("app_id = ? AND user_id = ? AND session_id IN ?", appID, user, chunk).Delete(&VCSReport{})
+			total += res.RowsAffected
+			if res.Error != nil {
+				return total, res.Error
+			}
 		}
 	}
 	return total, nil
