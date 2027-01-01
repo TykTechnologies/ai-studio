@@ -16,7 +16,8 @@ import (
 // does not have is the count of a sealed day: that is checkDay's.
 
 const (
-	// deleteBatch is how many records one statement deletes.
+	// deleteBatch is how many records one statement deletes, if the disk is fast
+	// enough (batchSize).
 	deleteBatch = 1000
 	// reportTime is how long a report that began before a day was sealed may
 	// still read the day's records.
@@ -175,7 +176,7 @@ func (s *Service) deleteSealedBatch(ctx context.Context, day time.Time, p *posit
 			WHERE ? AND r.id <= s.through_id AND ? AND ? AND ? ORDER BY r.time_stamp, r.id LIMIT ?
 		) AND ? RETURNING deleted_at IS NULL AS counted, `+returningRow(tx),
 			day, models.TimeRange(tx, "r.time_stamp", day, next), inSummary(tx, before),
-			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), p.after(tx, "r"), deleteBatch,
+			s.expired(tx, models.RetentionChatRecords, next, limits.Minimum), p.after(tx, "r"), s.batchSize(deleteBatch),
 			models.TimeRange(tx, "time_stamp", day, next)).Scan(&deleted).Error
 		if err != nil {
 			return 0, err
@@ -216,7 +217,7 @@ func (s *Service) deleteEventsBatch(ctx context.Context, dataset models.Retentio
 	var deleted []deletedRow
 	n, err := s.batch(ctx, run, func(tx *gorm.DB) (int64, error) {
 		err := tx.Raw("DELETE FROM ? WHERE id IN (SELECT id FROM ? WHERE ? AND ? AND ? AND ? ORDER BY time_stamp, id LIMIT ?) AND ? AND ? RETURNING "+returningRow(tx),
-			table, table, happened, stored, s.expired(tx, dataset, cutoff, limits.Minimum), p.after(tx, string(dataset)), deleteBatch, happened, stored).Scan(&deleted).Error
+			table, table, happened, stored, s.expired(tx, dataset, cutoff, limits.Minimum), p.after(tx, string(dataset)), s.batchSize(deleteBatch), happened, stored).Scan(&deleted).Error
 		return int64(len(deleted)), err
 	})
 	if err == nil {
