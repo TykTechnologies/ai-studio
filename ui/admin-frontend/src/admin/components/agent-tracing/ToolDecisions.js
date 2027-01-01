@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
 import { Alert, Box, Button, Chip, Collapse, Link, Stack, Typography } from "@mui/material";
 import agentTracingService from "../../services/agentTracingService";
 import { usePermissions } from "../../context/PermissionsContext";
@@ -7,7 +8,7 @@ import { isEnterpriseFeature } from "../../utils/apiErrors";
 import { formatTime } from "../coding-agents/format";
 import { LOG_ONLY_TEXT, gapText, outcomeColor, outcomeLabel } from "../coding-agents/toolDecisionText";
 import { useSessionDetail } from "./SessionDetailContext";
-import { MATCH_TEXT, NO_DECISIONS, indexDecisions } from "./toolDecisionModel";
+import { MATCH_TEXT, MISSING_TEXT, NO_DECISIONS, indexDecisions } from "./toolDecisionModel";
 
 // What tool rules decided about the calls of a trace (TAS-138): at the step, at
 // the turn, and all of them in the summary. Nothing shows without the right to
@@ -94,11 +95,17 @@ export const StepDecisions = ({ span }) => {
   );
 };
 
+const DecisionLog = () => (
+  <Link component={RouterLink} variant="caption" to="/admin/tool-decisions">
+    Tool decisions
+  </Link>
+);
+
 /** All decisions of the trace, also those that have no place in the views. */
 export const ToolDecisionSummary = () => {
   const { decisions, index, dispatch } = useSessionDetail();
   const [open, setOpen] = useState(false);
-  const { all, hasMore, failed } = decisions;
+  const { all, hasMore, missing, failed } = decisions;
   if (failed) {
     return (
       <Alert severity="warning" sx={{ mb: 1 }}>
@@ -106,7 +113,15 @@ export const ToolDecisionSummary = () => {
       </Alert>
     );
   }
-  if (!all.length) return null;
+  if (!all.length) {
+    return (
+      Object.hasOwn(MISSING_TEXT, missing) && (
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0, mb: 1 }}>
+          {MISSING_TEXT[missing]} There can be some under <DecisionLog />.
+        </Typography>
+      )
+    );
+  }
   const count = (match) => all.filter((d) => d.match === match).length;
   const places = [
     [count("step"), "at a step"],
@@ -127,6 +142,9 @@ export const ToolDecisionSummary = () => {
           {open ? "Hide" : "Show"}
         </Button>
       </Stack>
+      <Typography variant="caption" color="text.secondary" component="p" sx={{ m: 0 }}>
+        There can be more than are matched here: see <DecisionLog />.
+      </Typography>
       <Collapse in={open} unmountOnExit>
         <Typography variant="caption" color="text.secondary" component="p" sx={{ m: 0 }}>
           What tool rules denied or asked about, or would have. Decisions are placed by the IDs that the developer&apos;s

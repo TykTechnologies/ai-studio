@@ -33,45 +33,80 @@ type TraceDecision struct {
 	TraceID []byte // the turn, nil for DecisionInSession
 }
 
+// NoDecisionsReason says why a trace has no decisions. None of them says that
+// tool rules decided nothing.
+type NoDecisionsReason string
+
+const (
+	NoCodingSession NoDecisionsReason = "no_coding_session" // no coding agent made its calls
+	// NoSignedInUser: the calls name no user, as with an App key that several
+	// people share.
+	NoSignedInUser NoDecisionsReason = "no_user"
+	// NoDecisionsFound: none is stored with the App, user, session and agent type.
+	NoDecisionsFound NoDecisionsReason = "not_found"
+)
+
+// TraceDecisions is the decisions of a trace, oldest first.
+type TraceDecisions struct {
+	Rows []TraceDecision
+	// More is set when there are others: Rows has only the latest.
+	More bool
+	// Missing is only there without Rows.
+	Missing NoDecisionsReason
+}
+
 // ToolDecisions returns what tool rules denied, asked about or would have, in
-// the coding sessions of a trace session, oldest first. more is set when there
-// are others: only the latest are returned.
+// the coding sessions of a trace session.
 //
 // The client chooses a decision's IDs, so they only count within the App, user,
 // session and agent type it is of. Its time is never used for a match.
-func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (out []TraceDecision, more bool, err error) {
+func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (out TraceDecisions, err error) {
 	db, scope, err := l.open(ctx, v)
 	if err != nil {
-		return nil, false, err
+		return out, err
 	}
 	sess, err := models.GetAgentTraceSession(db, scope, sessionID)
 	if err != nil {
-		return nil, false, notFound(err)
+		return out, notFound(err)
 	}
 	units, total, err := models.TraceCodingSessions(db, scope, sess.AppID, sess.ID, 0, maxDecisionSources)
-	if err != nil || len(units) == 0 {
-		return nil, false, err
+	if err != nil {
+		return out, err
+	}
+	if len(units) == 0 {
+		out.Missing = NoCodingSession
+		return out, nil
 	}
 	sources := make([]models.DecisionSession, len(units))
 	unitOf := make(map[models.DecisionSession]uint, len(units))
-	started := units[0].StartedAt
+	started, known := units[0].StartedAt, false
 	for i, u := range units {
 		sources[i] = models.DecisionSession{
 			SessionKey: models.SessionKey{AppID: u.AppID, UserID: u.UserID, SessionID: u.ExternalKey},
 			AgentType:  models.DeclaredAgentTypeID(u.AgentType),
 		}
 		unitOf[sources[i]] = u.ID
+		known = known || u.UserID != 0
 		if u.StartedAt.Before(started) {
 			started = u.StartedAt
 		}
 	}
 	rows, err := models.SessionToolDecisions(db, sources, started, maxTraceDecisions+1)
 	if err != nil {
-		return nil, false, err
+		return out, err
 	}
-	more = total > int64(len(units))
+	switch {
+	case len(rows) > 0:
+	case known:
+		out.Missing = NoDecisionsFound
+		return out, nil
+	default:
+		out.Missing = NoSignedInUser
+		return out, nil
+	}
+	out.More = total > int64(len(units))
 	if len(rows) > maxTraceDecisions {
-		rows, more = rows[:maxTraceDecisions], true
+		rows, out.More = rows[:maxTraceDecisions], true
 	}
 	slices.Reverse(rows)
 
@@ -86,7 +121,7 @@ func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (o
 	}
 	steps, err := models.TraceToolSteps(db, sess.AppID, sess.ID, calls)
 	if err != nil {
-		return nil, false, err
+		return out, err
 	}
 	var askers [][]byte
 	for _, s := range steps {
@@ -94,11 +129,11 @@ func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (o
 	}
 	asked, err := models.TraceCallOwners(db, scope, sess.AppID, sess.ID, askers)
 	if err != nil {
-		return nil, false, err
+		return out, err
 	}
 	found, err := models.TraceTurns(db, scope, sess.AppID, sess.ID, turns)
 	if err != nil {
-		return nil, false, err
+		return out, err
 	}
 
 	type key struct {
@@ -127,15 +162,15 @@ func (l Links) ToolDecisions(ctx context.Context, v Viewer, sessionID string) (o
 		}
 	}
 
-	out = make([]TraceDecision, len(rows))
+	out.Rows = make([]TraceDecision, len(rows))
 	for i, d := range rows {
 		unit := unitOf[models.DecisionSession{SessionKey: models.SessionKey{AppID: d.AppID, UserID: d.UserID, SessionID: d.SessionID}, AgentType: d.AgentType}]
-		out[i] = TraceDecision{ToolDecision: d, Match: DecisionInSession}
+		out.Rows[i] = TraceDecision{ToolDecision: d, Match: DecisionInSession}
 		if s := stepOf[key{unit, d.ToolCallID}]; s.SpanID != nil {
-			out[i].Match, out[i].SpanID, out[i].TraceID = DecisionAtStep, s.SpanID, s.TraceID
+			out.Rows[i].Match, out.Rows[i].SpanID, out.Rows[i].TraceID = DecisionAtStep, s.SpanID, s.TraceID
 		} else if turn := turnOf[key{unit, strings.ToLower(d.TurnID)}]; turn != nil {
-			out[i].Match, out[i].TraceID = DecisionInTurn, turn
+			out.Rows[i].Match, out.Rows[i].TraceID = DecisionInTurn, turn
 		}
 	}
-	return out, more, nil
+	return out, nil
 }

@@ -93,5 +93,5 @@ func TestAgentTraceToolDecisions_Empty(t *testing.T) {
 	f.trace(1)
 	w := apitest.PerformAuthRequest(api.router, "GET", "/api/v1/agent-tracing/sessions/"+testSessionID+"/tool-decisions", nil, admin.APIKey)
 	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
-	assert.JSONEq(t, `{"data":[],"has_more":false}`, w.Body.String())
+	assert.JSONEq(t, `{"data":[],"has_more":false,"missing_reason":"not_found"}`, w.Body.String())
 }

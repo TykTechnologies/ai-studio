@@ -133,7 +133,7 @@ const TimelineView = ({ height = 520 }) => {
   const overview = turnsInView > ZOOM_OPEN_TURNS;
   // The decisions that belong to a turn but to no known step have a row of
   // their own: nothing says when in the turn they were made.
-  const turnDecisions = useMemo(() => decisionSegments(windows, decisions.byTurn), [windows, decisions]);
+  const turnDecisions = useMemo(() => decisionSegments(windows, decisions.byTurn, detail.traces), [windows, decisions, detail.traces]);
   const shown = useMemo(() => {
     const list = overview ? overviewRows(rows, view, windows, isProblem) : fit ? rows : visibleTimelineRows(rows, view);
     const segments = turnDecisions.filter((g) => g.to >= view.from && g.from <= view.to);

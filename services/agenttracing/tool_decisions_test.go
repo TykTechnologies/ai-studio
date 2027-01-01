@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/agenttracing"
+	"github.com/TykTechnologies/midsommar/v2/services/toolrules"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -40,7 +41,7 @@ type decisionFixture struct {
 
 func eachDecisionDB(t *testing.T, fn func(f *decisionFixture)) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		require.NoError(t, db.AutoMigrate(append(append(models.AnalyticsModels(), models.AgentTraceModels()...), &models.ToolDecision{})...))
+		require.NoError(t, db.AutoMigrate(append(append(models.AnalyticsModels(), models.AgentTraceModels()...), &models.ToolDecision{}, &models.ToolDecisionSettings{}, &models.ComplianceEvent{})...))
 		if db.Name() == "postgres" {
 			require.NoError(t, db.Exec("CREATE TABLE tool_decisions_test PARTITION OF tool_decisions DEFAULT").Error)
 		}
@@ -110,21 +111,22 @@ func (f *decisionFixture) decide(w whose, rule, toolCall, turn string, change ..
 	f.create(d)
 }
 
-func (f *decisionFixture) read(trace string) ([]agenttracing.TraceDecision, bool) {
+func (f *decisionFixture) read(trace string) agenttracing.TraceDecisions {
 	f.Helper()
 	l := agenttracing.Links{DB: f.db, Service: runningTracing{}}
-	out, more, err := l.ToolDecisions(context.Background(), agenttracing.Viewer{AllApps: true}, trace)
+	out, err := l.ToolDecisions(context.Background(), agenttracing.Viewer{AllApps: true}, trace)
 	require.NoError(f, err)
-	return out, more
+	return out
 }
 
 // places says where each decision is, by its rule.
 func (f *decisionFixture) places(trace string) map[string]string {
 	f.Helper()
 	out := map[string]string{}
-	rows, more := f.read(trace)
-	assert.False(f, more)
-	for _, d := range rows {
+	got := f.read(trace)
+	assert.False(f, got.More)
+	assert.Equal(f, len(got.Rows) == 0, got.Missing != "", "why there are none")
+	for _, d := range got.Rows {
 		place := string(d.Match)
 		if d.SpanID != nil {
 			place += fmt.Sprint(" span ", d.SpanID[7])
@@ -146,6 +148,8 @@ func TestToolDecisions_MatchLevels(t *testing.T) {
 		f.create(&models.AgentTraceSpanLink{AppID: 1, SpanID: spanID(4), SpanStart: decisionT0, LinkedTraceID: traceID(2), LinkedSpanID: spanID(3),
 			LinkType: "caused_by", Confidence: "exact", Rule: "tool_call_id"})
 		f.step(1, decisionTrace, 5, 2, 9, "toolu_4") // nobody is known to have asked for it
+		f.create(&models.AgentTraceSpanLink{AppID: 1, SpanID: spanID(5), SpanStart: decisionT0, LinkedTraceID: traceID(2), LinkedSpanID: spanID(3),
+			LinkType: "candidate", Confidence: "weak", Rule: "mcp_name_args"})
 
 		f.decide(dev, "step", "toolu_1", turn1)
 		f.decide(dev, "step without a turn", "toolu_1", "")
@@ -181,7 +185,7 @@ func TestToolDecisions_MatchLevels(t *testing.T) {
 		f.decide(dev, "clock behind", "", turn2, func(d *models.ToolDecision) { d.DecidedAt = decisionT0.Add(-20 * time.Hour) })
 		want["late"], want["clock behind"] = "step span 2 turn 1", "turn turn 2"
 		assert.Equal(t, want, f.places(decisionTrace))
-		rows, _ := f.read(decisionTrace)
+		rows := f.read(decisionTrace).Rows
 		assert.Equal(t, "clock behind", rows[0].RuleID, "the oldest first")
 		assert.Equal(t, "late", rows[len(rows)-1].RuleID)
 	})
@@ -242,6 +246,7 @@ func TestToolDecisions_UnknownUser(t *testing.T) {
 		f.decide(dev, "named", "", turn1)
 		f.decide(nobody, "unnamed", "", turn1)
 		assert.Empty(t, f.places(decisionTrace))
+		assert.Equal(t, agenttracing.NoSignedInUser, f.read(decisionTrace).Missing)
 
 		f.call(dev, decisionTrace, 2, 2, turn2)
 		f.step(1, decisionTrace, 3, 2, 2, "toolu_2")
@@ -266,14 +271,38 @@ func TestToolDecisions_OtherTrace(t *testing.T) {
 	})
 }
 
+// A decision is matched by the App, user and agent that it was stored with. With
+// those of another sign-in it is not, though its IDs are the same.
+func TestToolDecisions_StoredWithAnotherSignIn(t *testing.T) {
+	eachDecisionDB(t, func(f *decisionFixture) {
+		store := func(rule string, as toolrules.Client) {
+			f.Helper()
+			d := &toolrules.Decision{ID: "decision-stored-" + rule, DecidedAt: decisionT0, SessionID: "s", ToolCallID: "toolu_1", TurnID: turn1,
+				ToolKind: "shell", PackID: "eng", PackVersion: "1", RuleID: rule, Outcome: "deny", Mode: "enforce"}
+			got, err := toolrules.Save(f.db, as, []*toolrules.Decision{d}, decisionT0.Add(time.Hour))
+			require.NoError(f, err)
+			require.Equal(f, 1, got.Stored)
+		}
+		f.call(dev, decisionTrace, 1, 1, turn1)
+		f.step(1, decisionTrace, 2, 1, 1, "toolu_1")
+		store("other-app", toolrules.Client{AppID: 2, UserID: 7, AgentType: claude})
+		store("other-user", toolrules.Client{AppID: 1, UserID: 8, AgentType: claude})
+		assert.Empty(t, f.places(decisionTrace))
+		assert.Equal(t, agenttracing.NoDecisionsFound, f.read(decisionTrace).Missing)
+		store("same", toolrules.Client{AppID: 1, UserID: 7, AgentType: claude})
+		assert.Equal(t, map[string]string{"same": "step span 2 turn 1"}, f.places(decisionTrace))
+	})
+}
+
 func TestToolDecisions_LatestOfMany(t *testing.T) {
 	eachDecisionDB(t, func(f *decisionFixture) {
 		f.call(dev, decisionTrace, 1, 1, turn1)
 		for i := range 501 {
 			f.decide(dev, fmt.Sprint(i), "", turn1)
 		}
-		rows, more := f.read(decisionTrace)
-		assert.True(t, more)
+		got := f.read(decisionTrace)
+		rows := got.Rows
+		assert.True(t, got.More)
 		require.Len(t, rows, 500)
 		assert.Equal(t, []string{"1", "500"}, []string{rows[0].RuleID, rows[499].RuleID})
 	})
@@ -281,10 +310,12 @@ func TestToolDecisions_LatestOfMany(t *testing.T) {
 
 func TestToolDecisions_ScopeAndState(t *testing.T) {
 	eachDecisionDB(t, func(f *decisionFixture) {
+		assert.Equal(t, agenttracing.NoCodingSession, f.read(decisionTrace).Missing)
 		f.call(dev, decisionTrace, 1, 1, turn1)
+		assert.Equal(t, agenttracing.NoDecisionsFound, f.read(decisionTrace).Missing)
 		f.decide(dev, "r", "", turn1)
 		read := func(s agenttracing.Service, v agenttracing.Viewer, id string) error {
-			out, _, err := agenttracing.Links{DB: f.db, Service: s}.ToolDecisions(context.Background(), v, id)
+			out, err := agenttracing.Links{DB: f.db, Service: s}.ToolDecisions(context.Background(), v, id)
 			if err != nil {
 				assert.Empty(t, out)
 			}

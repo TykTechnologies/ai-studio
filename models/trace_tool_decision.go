@@ -109,7 +109,7 @@ type TraceCallOwner struct {
 }
 
 // TraceCallOwners returns which coding sessions made the given model calls of a
-// trace session. The span's own user has to be the session's too.
+// trace session. The span's user has to be the session's too (spanUserSQL).
 func TraceCallOwners(db *gorm.DB, scope AgentTraceAppScope, appID uint, sessionID string, spanIDs [][]byte) ([]TraceCallOwner, error) {
 	if len(spanIDs) == 0 {
 		return nil, nil
@@ -145,6 +145,9 @@ func TraceTurns(db *gorm.DB, scope AgentTraceAppScope, appID uint, sessionID str
 	return out, err
 }
 
-// spanUserSQL is the condition that the user of a usage record (r) is that of
-// its span (s).
+// spanUserSQL is the condition that the user who made a call, whom its usage
+// record (r) has, is the user of its span (s), which is the owner of the App. The
+// two differ for an App key that is used by others. They do not for an agent's
+// sign-in, which is only accepted with an App of the same user
+// (SignInAppRefusal), and all tool decisions come with such a sign-in.
 const spanUserSQL = `s.user_id = r.identity_user_id`

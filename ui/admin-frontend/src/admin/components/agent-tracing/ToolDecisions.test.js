@@ -11,7 +11,7 @@ import SpanDrawer from "./SpanDrawer";
 import TimelineView from "./TimelineView";
 import { ToolDecisionSummary, useToolDecisions } from "./ToolDecisions";
 import TranscriptView from "./TranscriptView";
-import { decisionsText } from "./toolDecisionModel";
+import { decisionSegments, decisionsText } from "./toolDecisionModel";
 import { SESSION_ID, detail, ids, spans } from "./testFixture";
 
 jest.mock("../../services/agentTracingService");
@@ -56,6 +56,7 @@ it("lists every decision with how it was matched", async () => {
   show();
   const box = await screen.findByRole("region", { name: "Tool rule decisions" });
   expect(box).toHaveTextContent("1 at a step · 1 in a turn, step not known · 1 in the coding session only");
+  expect(box).toHaveTextContent("There can be more than are matched here: see Tool decisions.");
   fireEvent.click(within(box).getByRole("button", { name: "Show" }));
   const rows = within(box).getAllByTestId("tool-decision");
   expect(rows[0]).toHaveTextContent("DenyRule no-env (eng, version 2)");
@@ -87,6 +88,23 @@ it("shows nothing when there are none or the licence has none", async () => {
   agentTracingService.toolDecisions.mockRejectedValue({ response: { status: 402 } });
   show();
   await waitFor(() => expect(agentTracingService.toolDecisions).toHaveBeenCalledWith(SESSION_ID));
+  expect(screen.queryByText(/tool rule/i)).not.toBeInTheDocument();
+});
+
+it.each([
+  ["no_user", /cannot be matched to this trace, as its model calls name no signed-in user/],
+  ["not_found", /No decisions of tool rules were matched to this trace/],
+])("says why none are matched, and that there can be some: %s", async (reason, text) => {
+  agentTracingService.toolDecisions.mockResolvedValue({ data: [], has_more: false, missing_reason: reason });
+  show();
+  expect(await screen.findByText(text)).toHaveTextContent("There can be some under Tool decisions.");
+  expect(screen.getByRole("link", { name: "Tool decisions" })).toHaveAttribute("href", "/admin/tool-decisions");
+});
+
+it("says nothing about an agent that is no coding agent", async () => {
+  agentTracingService.toolDecisions.mockResolvedValue({ data: [], has_more: false, missing_reason: "no_coding_session" });
+  show();
+  await waitFor(() => expect(agentTracingService.toolDecisions).toHaveBeenCalled());
   expect(screen.queryByText(/tool rule/i)).not.toBeInTheDocument();
 });
 
@@ -136,4 +154,9 @@ it("shows them in the drawer of their step only", async () => {
 
 it("counts equal outcomes", () => {
   expect(decisionsText([three[0], three[0], three[1]])).toBe("2 × Deny, Would deny");
+});
+
+it("numbers a turn as the transcript does, whatever range is selected", () => {
+  const byTurn = new Map([["c", three]]);
+  expect(decisionSegments([{ traceId: "b" }, { traceId: "c" }], byTurn, [{ trace_id: "c", turn_index: 2 }])).toEqual([{ traceId: "c", index: 2, decisions: three }]);
 });

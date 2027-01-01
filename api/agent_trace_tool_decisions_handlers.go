@@ -45,11 +45,14 @@ type AgentTraceToolDecisionList struct {
 	Data []AgentTraceToolDecision `json:"data"`
 	// HasMore is set when there are more: Data has the latest 500.
 	HasMore bool `json:"has_more"`
+	// MissingReason is only there when Data is empty. None of its values says that
+	// tool rules decided nothing.
+	MissingReason agenttracing.NoDecisionsReason `json:"missing_reason,omitempty" swaggertype:"string" enums:"no_coding_session,no_user,not_found"`
 }
 
 // listAgentTraceToolDecisions godoc
 // @Summary List what tool rules decided in an agent session (Enterprise)
-// @Description What tool rules denied or asked about in the coding sessions of the trace, or would have (mode log_only), oldest first. match says how near a decision could be placed: step (the step has its tool call ID), turn (the turn has its turn ID) or session (only the coding session is the same). Decisions match by the IDs that the client reported, within one App, user, session and agent type, never by time. These IDs are no proof. Needs permission to read tool decisions as well as traces.
+// @Description What tool rules denied or asked about in the coding sessions of the trace, or would have (mode log_only), oldest first. match says how near a decision could be placed: step (the step has its tool call ID), turn (the turn has its turn ID) or session (only the coding session is the same). Decisions match by the IDs that the client reported, within one App, user, session and agent type, never by time. These IDs are no proof. missing_reason says why there are none: no_coding_session, no_user (the model calls name no signed-in user, as with a shared App key) or not_found. Needs permission to read tool decisions as well as traces.
 // @Tags agent-tracing
 // @Produce json
 // @Param session_id path string true "Session id (UUID)"
@@ -70,13 +73,13 @@ func (a *API) listAgentTraceToolDecisions(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), decisionsTimeout)
 	defer cancel()
-	rows, more, err := a.traceLinks().ToolDecisions(ctx, agentTracingViewer(c), id)
+	found, err := a.traceLinks().ToolDecisions(ctx, agentTracingViewer(c), id)
 	if err != nil && ctx.Err() != nil {
 		agentTracingError(c, http.StatusServiceUnavailable, "Service Unavailable", "The search for tool decisions took too long")
 		return
 	}
-	out := AgentTraceToolDecisionList{Data: make([]AgentTraceToolDecision, len(rows)), HasMore: more}
-	for i, d := range rows {
+	out := AgentTraceToolDecisionList{Data: make([]AgentTraceToolDecision, len(found.Rows)), HasMore: found.More, MissingReason: found.Missing}
+	for i, d := range found.Rows {
 		out.Data[i] = AgentTraceToolDecision{Match: d.Match, SpanID: hexOrNull(d.SpanID), TraceID: hexOrNull(d.TraceID),
 			DecidedAt: d.DecidedAt, AgentType: d.AgentType, ToolKind: d.ToolKind, MCPServer: d.MCPServer, Tool: d.Tool,
 			PackID: d.PackID, PackVersion: d.PackVersion, RuleID: d.RuleID, Outcome: d.Outcome, Mode: d.Mode, Gap: d.Gap}

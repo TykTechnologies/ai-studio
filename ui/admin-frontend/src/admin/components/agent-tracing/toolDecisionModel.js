@@ -9,7 +9,16 @@ export const MATCH_TEXT = {
   session: "Same coding session only: the step and the turn are not known",
 };
 
-export const indexDecisions = ({ data = [], has_more: hasMore = false } = {}) => {
+// Why a trace has none. Nothing here may say that tool rules decided nothing. An
+// agent that is not a coding agent (no_coding_session) has none to expect.
+export const MISSING_TEXT = {
+  no_user:
+    "Decisions of tool rules cannot be matched to this trace, as its model calls name no signed-in user. That is so with an App key that several people share.",
+  not_found:
+    "No decisions of tool rules were matched to this trace. They only match if the developer signed in to the agent through AI Studio and its model calls used the same App.",
+};
+
+export const indexDecisions = ({ data = [], has_more: hasMore = false, missing_reason: missing = null } = {}) => {
   const byStep = new Map();
   const byTurn = new Map();
   const add = (map, key, d) => map.set(key, [...(map.get(key) || []), d]);
@@ -17,7 +26,7 @@ export const indexDecisions = ({ data = [], has_more: hasMore = false } = {}) =>
     if (d.match === "step") add(byStep, d.span_id, d);
     if (d.match === "turn") add(byTurn, d.trace_id, d);
   }
-  return { all: data, hasMore, byStep, byTurn, failed: false };
+  return { all: data, hasMore, byStep, byTurn, missing, failed: false };
 };
 
 export const NO_DECISIONS = indexDecisions();
@@ -29,6 +38,10 @@ export const decisionsText = (decisions) => {
   return [...counts].map(([label, n]) => (n > 1 ? `${n} × ${label}` : label)).join(", ");
 };
 
-/** The turns (timelineModel's turnWindows) that have decisions. */
-export const decisionSegments = (windows, byTurn) =>
-  windows.map((w, index) => ({ ...w, index, decisions: byTurn.get(w.traceId) })).filter((w) => w.decisions);
+/** The turns (timelineModel's turnWindows) that have decisions, numbered as in the transcript. */
+export const decisionSegments = (windows, byTurn, traces = []) => {
+  const numbers = new Map(traces.map((t) => [t.trace_id, t.turn_index]));
+  return windows
+    .map((w, i) => ({ ...w, index: numbers.get(w.traceId) ?? i, decisions: byTurn.get(w.traceId) }))
+    .filter((w) => w.decisions);
+};
