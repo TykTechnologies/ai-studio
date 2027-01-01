@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -212,6 +213,50 @@ func TestHook_StudioResult(t *testing.T) {
 	}
 }
 
+const largeDecision = `{"id":"%016d","decided_at":"2026-01-02T03:04:05Z","session_id":"%s","tool_kind":"shell"}` + "\n"
+
+// TestHook_FullQueue: the hook only adds to a full queue, since it can be ended
+// at any moment. It starts a sync, which makes room if nothing could be uploaded,
+// also when nobody is signed in.
+func TestHook_FullQueue(t *testing.T) {
+	f := newHookFixture(t)
+	f.seed()
+	f.signIn()
+	require.NoError(t, f.sync())
+	f.now = f.now.Add(syncPause + time.Second)
+	f.started = nil
+	f.calls("make")
+	assert.Empty(t, f.started, "the last sync is not long ago")
+	queue := filepath.Join(f.queueDir(), "queue.jsonl")
+	var lines strings.Builder
+	made := 0
+	for ; lines.Len() <= 4<<20; made++ {
+		fmt.Fprintf(&lines, largeDecision, made, strings.Repeat("s", 4000))
+	}
+	require.NoError(t, os.WriteFile(queue, []byte(lines.String()), 0o600))
+
+	f.calls("make")
+	raw, err := os.ReadFile(queue)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(string(raw), lines.String()), "the hook does not rewrite it")
+	assert.Greater(t, len(raw), lines.Len())
+	assert.Len(t, f.started, 1, "a sync is due")
+	code, _, errOut := f.run("", "logout", "--agent", "codex", "--studio", f.studio.URL)
+	require.Zero(t, code, errOut)
+	require.Error(t, f.sync(), "nobody is signed in")
+	info, err := os.Stat(queue)
+	require.NoError(t, err)
+	assert.Less(t, info.Size(), int64(4<<20))
+	f.started = nil
+	f.calls("make")
+	assert.Empty(t, f.started, "not for each call")
+
+	f.signIn()
+	require.NoError(t, f.sync())
+	require.Len(t, f.dropped["ann"], 1)
+	assert.Equal(t, made+2, len(f.stored)+f.dropped["ann"][0], "stored, or counted as lost")
+}
+
 // TestHook_NotStudioForDays: the queue keeps its limit when nothing is stored
 // for long. What does not fit is counted, and Studio gets the rest and the count.
 func TestHook_NotStudioForDays(t *testing.T) {
@@ -225,7 +270,7 @@ func TestHook_NotStudioForDays(t *testing.T) {
 	fill := func() {                  // replaces the queue
 		var lines strings.Builder
 		for lines.Len() < limit-4200 {
-			fmt.Fprintf(&lines, `{"id":"%016d","decided_at":"2026-01-02T03:04:05Z","session_id":"%s","tool_kind":"shell"}`+"\n", made, long)
+			fmt.Fprintf(&lines, largeDecision, made, long)
 			made++
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "queue.jsonl"), []byte(lines.String()), 0o600))

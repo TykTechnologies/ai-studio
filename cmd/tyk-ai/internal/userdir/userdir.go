@@ -97,7 +97,12 @@ func WriteFileMode(path string, data []byte, mode fs.FileMode) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return retry(busy, func() error { return os.Rename(f.Name(), path) })
+	return Rename(f.Name(), path)
+}
+
+// Rename gives the file from the name to, in place of the one that has it.
+func Rename(from, to string) error {
+	return retry(busy, func() error { return os.Rename(from, to) })
 }
 
 // ReadFile reads a file that WriteFile may be replacing.
