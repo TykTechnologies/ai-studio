@@ -53,7 +53,7 @@ In a policy, `--agent` is `claude-code` or `codex`. The command names one agent,
 - **The revision is that of the start.** It doesn't change when the agent commits. It is read again when the session is resumed.
 - **A session that moves to another repository** still counts for the first one until it is resumed. Only headers can say it for each call.
 - **Calls that AI Studio stores before the report arrives have no repository.** These can be the first calls of a session, or all of a very short one.
-- **The report is not in [traces](#in-traces).**
+- **In traces, a report is only on the spans of Microgateways,** and not on every call: see [In traces](#in-traces).
 - **A report that doesn't arrive is lost.** `tyk-ai` tries for up to 3 minutes. The session then has no repository, and the developer sees no error.
 - **A report counts until at least 7 days after the session's last call,** and for 8 days if the session has no call. The retention settings for traces and usage records don't shorten this time. After that, the session's calls have no repository until it is resumed. Only the newest 1,000 reports of a user count in each App.
 - **Erasing a session deletes its report.** This applies when you [delete the session's trace](./agent-tracing.md#retention-sampling-and-purge), by its ID or for an end user. The report stays if the session has no trace, or if other people's calls in the session stay. It also stays if the trace has another ID for the session than the agent and no stored calls that name a user, for example because of [sampling](./agent-tracing.md#retention-sampling-and-purge). A report that arrives after the erasure is stored. Usage records keep their repository.
@@ -251,7 +251,20 @@ Some details of these daily sums:
 
 ## In traces
 
-The gateway's request span has the repository and the revision as [`vcs.repository.url.full` and `vcs.ref.head.revision`](./observability.md#coding-agents-on-spans). They come only from the headers of the call: a repository that `tyk-ai` [reported](#report-it-with-tyk-ai-enterprise) is not in traces. They are never metric labels. A token inside the path would be in the span too ([Limits](#how-addresses-are-stored)).
+The gateway's request span has the repository and the revision as [`vcs.repository.url.full` and `vcs.ref.head.revision`](./observability.md#coding-agents-on-spans). They are never metric labels. A token inside the path would be in the span too ([Limits](#how-addresses-are-stored)).
+
+If a call names no repository in its headers, a Microgateway asks AI Studio for the one that `tyk-ai` [reported](#report-it-with-tyk-ai-enterprise) for the session. The call doesn't wait for the answer. AI Studio's own gateway doesn't do this: its spans have only what is in the headers.
+
+**When a reported repository is missing or out of date on a span:**
+
+- **The call ended before the answer came.** This can happen on the first call of a session, and when the Microgateway hasn't asked for a minute.
+- **The report came after the call.** The spans have it at most about 30 seconds after the report. If the session gets another report, the earlier one stays on new spans for up to 60 seconds.
+- **The Microgateway can't reach AI Studio,** or one of the two has a version without this feature.
+- **AI Studio exports agent traces.** See below.
+
+**With [agent trace export](./agent-tracing.md#opentelemetry-export) on, the exported spans of captured calls have no repository,** neither from the headers nor from a report. AI Studio then exports the span of each of these calls, and the Microgateway leaves out its own. To get the repository, set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on the Microgateway. It then also exports its own span, which has the repository. So there are two spans for one call, in the same trace. The Microgateway's span has an ID of its own and a link to the one from AI Studio. If both go to the same collector, each call appears twice there, so don't add up calls, tokens or cost over both.
+
+**After an [erasure](#report-it-with-tyk-ai-enterprise),** a Microgateway can still put the repository on new spans for up to 60 seconds. Spans that are already exported stay in your tracing system. Delete them there.
 
 ## See also
 
