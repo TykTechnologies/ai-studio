@@ -69,6 +69,7 @@ export default defineConfig({
           { text: 'SSO Integration', link: '/docs/sso' }, // New
           { text: 'Secrets Management', link: '/docs/secrets' }, // Keep secrets
           { text: 'Budget Control', link: '/docs/budgeting' }, // New
+          { text: 'A Cheaper Model When a Budget Is Used Up (Enterprise)', link: '/docs/budget-cheaper-model' }, // TAS-115
           { text: 'Projects (Enterprise)', link: '/docs/projects-admin' }, // Billable budget codes: administrator guide (TAS-78/79/80)
           { text: 'Projects for Members (Enterprise)', link: '/docs/projects-members' }, // Invites, project keys, personal key, X-Tyk-Project (TAS-79)
           { text: 'How Spend Is Attributed', link: '/docs/spend-attribution' }, // Teams and projects (TAS-80)
@@ -109,9 +110,17 @@ export default defineConfig({
           { text: 'Sign In from Coding Tools (Enterprise)', link: '/docs/coding-agent-sign-in' }, // TAS-122
           { text: 'Install tyk-ai', link: '/docs/tyk-ai-install' }, // Sign-in helper; the Portal links this page
           { text: 'Coding Agent Policies', link: '/docs/coding-agent-policies' }, // TAS-100, TAS-102
+          { text: 'Integrity Alerts (Enterprise)', link: '/docs/coding-agent-integrity-alerts' }, // TAS-110, TAS-111
+          { text: 'Tool Rules (Enterprise)', link: '/docs/coding-agent-tool-rules' }, // TAS-109
+          { text: "Tool Rules on Developers' Machines (Enterprise)", link: '/docs/coding-agent-tool-rules-machines' }, // TAS-109
+          { text: 'Vendor Usage (Enterprise)', link: '/docs/coding-agent-vendor-usage' }, // TAS-112
+          { text: 'Bypass Findings (Enterprise)', link: '/docs/coding-agent-bypass-findings' }, // TAS-112
           { text: 'Context Ledger (Enterprise)', link: '/docs/context-ledger' }, // TAS-103
           { text: 'Taxonomies and Classifier Model (Enterprise)', link: '/docs/context-ledger-taxonomies' }, // TAS-104
-          { text: 'Context Cost and Insights (Enterprise)', link: '/docs/coding-agent-context-cost' } // TAS-105, TAS-106
+          { text: 'Context Cost and Insights (Enterprise)', link: '/docs/coding-agent-context-cost' }, // TAS-105, TAS-106
+          { text: 'Developer Costs (Enterprise)', link: '/docs/coding-agent-developer-costs' }, // TAS-116
+          { text: 'Cost by Repository', link: '/docs/coding-agent-repository-cost' }, // TAS-114
+          { text: 'Spend Caps per Coding Session (Enterprise)', link: '/docs/coding-agent-session-caps' } // TAS-115
         ]
       },
       {
