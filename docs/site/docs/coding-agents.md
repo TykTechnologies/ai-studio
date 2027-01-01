@@ -19,8 +19,12 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 | Codex | `codex` | Yes | From 0.160.0 |
 | OpenCode | `opencode` | Yes | From 1.18.0 |
 | Goose | `goose` | No | Yes |
+| GitHub Copilot CLI | `copilot` | Yes | From 1.0.129 |
+| Gemini CLI | `gemini_cli` | Yes | None: it sends no session ID |
 
-An older version is still recognized, but AI Studio doesn't read its session headers. We checked these headers with Claude Code 2.1.304 and 2.1.355, Codex 0.160.1 and 0.179.0, OpenCode 1.18.23, 1.19.6 and 2.6.6, and Goose 1.64.0.
+An older version is still recognized, but AI Studio doesn't read its session headers. We checked these headers with Claude Code 2.1.304 and 2.1.355, Codex 0.160.1 and 0.179.0, OpenCode 1.18.23, 1.19.6 and 2.6.6, Goose 1.64.0, and Copilot CLI 1.0.129. Gemini CLI was checked with 0.74.1. Calls of Copilot in VS Code are not recognized yet.
+
+**If you added an agent type of your own for Copilot CLI or Gemini CLI,** it gets no more calls: they now count for the built-in type. Set your version rules and assign your policies there. Only a type with a wildcard, such as `copilot*`, still names other clients that match.
 
 ### What you see for each agent
 
@@ -163,7 +167,7 @@ You can filter by agent type, agent type source and session ID. Two more filters
 
 | Status | Meaning | You can change | You can delete |
 |---|---|---|---|
-| **Built-in** | Comes with AI Studio: the four recognized agents, and `generic` for other tools that [sign in](./coding-agent-sign-in.md) | The version rules | No |
+| **Built-in** | Comes with AI Studio: the recognized agents, Grok Build, and `generic` for other tools that [sign in](./coding-agent-sign-in.md) | The version rules | No |
 | **Custom** | Added by an administrator | Everything but the ID | Yes |
 | **Discovered** | Seen in calls only | Everything but the ID, which makes it custom | Yes |
 
@@ -227,6 +231,7 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 - [Sign In from Coding Tools](./coding-agent-sign-in.md) (Enterprise)
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md)
 - [Coding Agent Policies](./coding-agent-policies.md)
+- [GitHub Copilot](./coding-agent-copilot.md) and [Gemini CLI](./coding-agent-gemini-cli.md) with AI Studio
 - [Integrity Alerts](./coding-agent-integrity-alerts.md) (Enterprise): changed tool definitions, and tools and instruction files that hide text
 - [Cost by Repository](./coding-agent-repository-cost.md)
 - [Developer Costs](./coding-agent-developer-costs.md) (Enterprise): what coding agents cost per person and team, with seats

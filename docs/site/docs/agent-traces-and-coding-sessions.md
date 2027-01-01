@@ -201,7 +201,7 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 | **OpenCode turns** | Coding sessions has none. In a trace, each trace ID that OpenCode sends is a turn, so there can be more turns than prompts: 2 prompts with one background sub-agent gave 4 |
 | **Codex sub-agents** | Coding sessions marks their calls as **Sub-agent**, in the turn of the user's prompt. The trace shows them under the main agent, in a turn of their own |
 | **Codex's name** | `codex` in Coding sessions, `codex_cli` in traces |
-| **GitHub Copilot and Goose** | By default, only Coding sessions reads their own session IDs (`X-Client-Session-Id` and `Agent-Session-Id`) |
+| **GitHub Copilot and Goose** | By default, only Coding sessions reads their own session IDs (`X-Client-Session-Id` and `Agent-Session-Id`). You can [change that for Copilot](./coding-agent-copilot.md#in-analytics) |
 | **Claude Code turns** | Nearly the same as **Turns** under [Context cost](./coding-agent-context-cost.md#look-at-a-session), with [a few exceptions](./agent-tracing.md#turns-of-claude-code). In the list of calls, compaction and side requests have no turn |
 
 ## Integrity alerts in a trace
