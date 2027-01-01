@@ -148,14 +148,11 @@ The next pass tries again within ten minutes, so first check whether the failure
 
 ### A day needs a repair
 
-The message names the day, how many records were added up, how many of them were deleted, and how many are left. **Nothing more is deleted for that day,** but other days go on. Don't delete the remaining records yourself.
+The records of the day don't match the total that AI Studio made of them. The message names the day, how many records were added up, how many of them were deleted, and how many are left. **Nothing more is deleted for that day,** but other days go on.
 
-| The message ends with | Meaning | What to do |
-|---|---|---|
-| `something else removed records of the day. Reports are right` | Something other than AI Studio deleted records, for example a clean-up job of your own | Stop that job. Contact support to release the day |
-| `ids of records were given out again. Reports leave the new records with those ids out` | Records have IDs that were used before, for example after a single table was restored. They are in no report | Contact support |
-| `records that were deleted may have come back, from a backup` | A backup of the table was restored. Reports may count some of the restored records twice, see [Backups](#backups) | Contact support |
-| `the day was sealed with a total that is too low. Reports show less than was used` | The day was added up without all of its records | Contact support |
+Don't delete the remaining records yourself. [Repair a day of chat records](./data-retention-repair.md) explains what each message means, how to check it, and how to release the day.
+
+**If the message ends with `the day was sealed with a total that is too low`, act the same day.** Once another record of that day arrives late, the total can't be repaired any more.
 
 If the message says `was not sealed … The next pass tries again`, there is nothing to do. Records changed while the day was being added up.
 
