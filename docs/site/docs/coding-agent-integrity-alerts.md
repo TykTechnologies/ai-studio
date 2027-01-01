@@ -137,7 +137,7 @@ AI Studio also stores the namespace for both, and the agent type for a tool defi
 **The texts are neither sent nor stored for this.** Without the ledger's key, nobody can check a guess against a hash.
 
 - **An open alert about a change to something approved** stays until you approve the version, also after 90 days. The exception is an instruction file that was only ever seen as text that may be pasted. Its alert is deleted 90 days after the version was last seen.
-- **If you delete a user,** the alerts and sessions stay, with the user's ID only.
+- **If you delete a user,** the alerts and sessions stay, with the user's ID only. This doesn't remove an end user that a client named in its calls, which can be the same person: erase the end user for that.
 - **[Erasing an end user](./agent-tracing.md#privacy-and-erasure)** in agent tracing also removes their sessions here. If agent tracing is off in AI Studio, there is no erasure. The person is then not stored for new sessions, but stays in older ones until those expire. If tracing is off on a Microgateway, it doesn't know an end user that only the client names, so an erasure can't find those sessions by that person. A Microgateway that isn't upgraded yet doesn't say for whom a call was made. An erasure finds its sessions only by session and call.
 
 ### Who sees what

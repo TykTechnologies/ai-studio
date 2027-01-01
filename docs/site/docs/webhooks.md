@@ -74,7 +74,7 @@ Targets subscribe with glob patterns:
 | `guardrail.alert.*` | every [guardrail alert](./guardrails.md#alerts-log-and-raise-event) (`guardrail.alert.<name>`) |
 | `guardrail.outcome.*` | every [guardrail outcome event](./guardrails.md#outcome-events-blocked-quarantined-softened-by-the-judge): `guardrail.outcome.blocked`, `.quarantined` and `.judge_softened` |
 | `cost.anomaly.*` | every [spend anomaly event](./spend-anomaly-events.md): `cost.anomaly.opened`, `.escalated`, `.status_changed` and `.resolved` |
-| `agent.governance.*` | every event of coding-agent governance, such as `agent.governance.integrity_alert.opened`: a tool definition or instruction file [needs an administrator's look](./coding-agent-integrity-alerts.md) |
+| `agent.governance.*` | every event of coding-agent governance, such as `agent.governance.integrity_alert.opened`: a tool definition or instruction file [needs an administrator's look](./coding-agent-integrity-alerts.md), and `agent.governance.bypass_finding.opened`: somebody seems to use a coding agent [without the gateway or its policy](./coding-agent-bypass-findings.md) |
 | `budget.team.*` | every team budget alert: `budget.team.threshold` and `.over_allocated` |
 | `budget.project.*` | every project budget alert: `budget.project.threshold`, `.member_threshold` and `.over_allocated` |
 | `budget.identity.*` | every alert on the [budget of a user or agent type](./budgeting.md#budgets-per-user-and-per-agent-type-enterprise): `budget.identity.threshold` |

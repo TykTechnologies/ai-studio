@@ -187,7 +187,7 @@ If several match, the whole name wins, then the longest beginning.
 
 ### Version rules
 
-Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of versions you don't accept. **Flagged calls are not stopped.** The flag is on the calls of a coding session and in the [proxy logs](#proxy-logs) (`agent_version_flag` in the API: `below_min` or `blocked`).
+Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of versions you don't accept. **Flagged calls are not stopped.** The flag is on the calls of a coding session and in the [proxy logs](#proxy-logs) (`agent_version_flag` in the API: `below_min` or `blocked`). If the call has a verified user, for example from a sign-in, it also opens a [bypass finding](./coding-agent-bypass-findings.md) (Enterprise).
 
 - A new rule takes up to a minute to apply. Earlier calls are not flagged.
 - A pre-release suffix is ignored for the minimum: `2.1.0-beta` counts as `2.1.0`.
@@ -230,6 +230,7 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 - [Cost by Repository](./coding-agent-repository-cost.md)
 - [Developer Costs](./coding-agent-developer-costs.md) (Enterprise): what coding agents cost per person and team, with seats
 - [Vendor Usage](./coding-agent-vendor-usage.md) (Enterprise): import what vendors report about agents that don't use AI Studio
+- [Bypass Findings](./coding-agent-bypass-findings.md) (Enterprise): who seems to use a coding agent without the gateway or its policy
 - [Context Cost and Insights](./coding-agent-context-cost.md) (Enterprise): what the context of a session cost, and where money was probably wasted
 - [Context Ledger](./context-ledger.md) (Enterprise): what the context of a session was made of
 - [Agent Call Tracing](./agent-tracing.md) (Enterprise): what happened inside a session

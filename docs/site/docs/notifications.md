@@ -23,7 +23,7 @@ The Notification System aims to:
 
 Examples of events that might trigger notifications include:
 
-*   **[Budget Control](./llm-management.md#budget-control-system):**
+*   **[Budget Control](./llm-management.md#budget-control):**
     *   Approaching spending limit threshold (80% and 100% of the budget, unless you [choose others](./budgeting.md#alerts)).
     *   Reaching or exceeding spending limit.
 *   **[User Management](./user-management.md):**
@@ -37,6 +37,8 @@ Examples of events that might trigger notifications include:
     *   **Unexpected agent type**: an agent type that a project does not expect called its models. Sent to administrators who have notifications on and to the project's Leads, once per agent type and day.
 *   **[Integrity alerts](./coding-agent-integrity-alerts.md#notifications)** (Enterprise):
     *   A coding agent was given a tool definition or instruction file that needs a look. Sent to administrators who have notifications on, at most 10 an hour each, and one more that counts the rest.
+*   **[Bypass findings](./coding-agent-bypass-findings.md#notifications)** (Enterprise):
+    *   Somebody seems to use a coding agent without the gateway or its policy. Sent to the same administrators, with a limit of its own of 10 an hour each.
 *   **System Health & Errors:**
     *   Significant system errors or failures.
     *   Service degradation alerts.
