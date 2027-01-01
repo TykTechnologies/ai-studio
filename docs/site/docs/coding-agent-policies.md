@@ -339,7 +339,13 @@ AI Studio 2.3 has neither policies nor the sign-in for coding agents. Two steps 
 2. Publish it, and download its [files for managed machines](#files-for-managed-machines) with **All on the machine**, for each agent and platform.
 3. Save the pack and the JSON of your policies outside AI Studio. For the JSON, open **Edit policy** and copy it, or use `GET /policy-packs/{id}/versions/{version}`. You need the JSON when you upgrade again.
 
-**Before you go back, back up the database of 2.4 too,** and keep `TYK_AI_SECRET_KEY`. That makes it easier to [upgrade again](#upgrade-to-2-4-again).
+**Before you go back, while 2.4 is still running:**
+
+1. Back up the database of 2.4 too, and keep `TYK_AI_SECRET_KEY`. That makes it easier to [upgrade again](#upgrade-to-2-4-again).
+2. If a policy has tool rules, let the machines send the decisions that wait there. Each user closes the agent and runs `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`, which can take a few minutes. Everything is sent when there is no `queue.jsonl` and no `sending.jsonl` left in the folder below and its subfolders. If there is, run it again. On an account that several users share, each of them has to sign in and do this.
+   - Linux: `~/.config/tyk-ai/rules`
+   - macOS: `~/Library/Application Support/tyk-ai/rules`
+   - Windows: `%LocalAppData%\tyk-ai\rules`
 
 **After you go back, agents that sign in through AI Studio stop working.** They don't run without a policy:
 
@@ -373,12 +379,13 @@ Your policies and sign-ins aren't in the database of 2.3, and the fallback pack 
 
 1. Upgrade. Add your policies again from the JSON you saved, and assign them.
 2. Make new [files for managed machines](#files-for-managed-machines) and install them over the fallback pack. Don't use files you made before you went back.
-3. Users remove the variable with the key of their App, and sign in again: with the agent's own sign-in, and with `tyk-ai login` if the policy uses `tyk-ai` or has tool rules.
-4. If the policy has tool rules, check one machine: as the user, run `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`. This can take a few minutes. If it ends without a message, the machine has the new rules.
+3. **If several users share one account of a machine,** close the agents there and delete the `tyk-ai/rules` folder of that account (the one you looked into [before you went back](#if-you-go-back-to-ai-studio-2-3)), before anyone signs in. Otherwise, decisions that still wait there can be shown under another user's name, because users can get a new internal number with the other database. The folder has only these decisions and the rules that `tyk-ai` fetched, which it fetches again.
+4. Users remove the variable with the key of their App, and sign in again: with the agent's own sign-in, and with `tyk-ai login` if the policy uses `tyk-ai` or has tool rules.
+5. If the policy has tool rules, check one machine: as the user, run `tyk-ai hook --sync claude-code` or `tyk-ai hook --sync codex`. This can take a few minutes. If it ends without a message, the machine has the new rules.
 
-**With tool rules, the files have to be new.** AI Studio signs the rules, and the files tell the machine which key to trust. The database of 2.3 has no such key, so 2.4 makes a new one. A machine with older files doesn't know it and refuses the new rules: the check in step 4 says `the signature of the tool rules is not valid`. Until you install the new files, the tool rules of the fallback pack still apply there, but new and changed rules don't arrive.
+**With tool rules, the files have to be new.** AI Studio signs the rules, and the files tell the machine which key to trust. The database of 2.3 has no such key, so 2.4 makes a new one. A machine with older files doesn't know it and refuses the new rules: the check in step 5 says `the signature of the tool rules is not valid`. Until you install the new files, the tool rules of the fallback pack still apply there, but new and changed rules don't arrive.
 
-**If you have the backup of the 2.4 database,** you can restore it instead, with the same `TYK_AI_SECRET_KEY`. Your policies and the signing key are in it, so the machines accept the tool rules even with older files. Steps 2 and 3 still apply: the fallback pack makes the agents use the key of an App.
+**If you have the backup of the 2.4 database,** you can restore it instead, with the same `TYK_AI_SECRET_KEY`. Your policies and the signing key are in it, so the machines accept the tool rules even with older files. Steps 2 to 5 still apply: the fallback pack makes the agents use the key of an App.
 
 **With that backup, everything you changed in 2.3 is undone.** Before you let users back in, repeat what protects access:
 
@@ -386,7 +393,7 @@ Your policies and sign-ins aren't in the database of 2.3, and the fallback pack 
 - **Users that you removed or blocked in 2.3 have access again.** Remove or block them again.
 - **Users, Apps and keys that you made in 2.3 are gone.**
 
-**Decisions that wait on the machines** are [sent after the next `tyk-ai login`](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio), up to the limit of the queue. Those older than the retention time are dropped. This is only certain for users who are in the database that you upgrade or restore. If you have to create a user again, for example one who was added after the backup for 2.3, the earlier decisions may never arrive, or may be shown for another user who signs in on the same account of that machine.
+**Decisions that wait on the machines** are [sent after the next `tyk-ai login`](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio), up to the limit of the queue. Those older than the retention time are dropped. Users you have to create again, for example because they were added after the backup for 2.3, can get a new internal number. Their earlier decisions then stay on the machine.
 
 #### Protect the App keys
 
@@ -397,7 +404,7 @@ Unlike a sign-in, such a key doesn't expire by itself.
 - **Give each user an App of their own,** with only the models they need and a budget.
 - **If a key gets out, or a file that has one,** deactivate the credential of that App at once, and give the user a new App.
 
-**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. Tool rules were tried with both agents, with the fallback pack, before and after `tyk-ai logout`, also with the date of `tyk-ai` eight days ahead, and after the upgrade to 2.4 again with the old and with new files. With a restored backup of 2.4, only the fetching of the tool rules was tried, with Claude Code. A sign-in to the vendor was tried only up to its start. macOS, Windows and OpenCode were not tested.
+**What was tested:** Claude Code 2.1.358 and Codex 0.180.0 on Linux, with AI Studio 2.3.3 and its embedded gateway in place of 2.4, and a test server in place of the model vendor. For open sessions, only the settings came from 2.3.3; that the gateway refuses their requests was seen with new sessions. Both ways were tried with settings from AI Studio, with all settings on the machine, and with `tyk-ai`. Tool rules were tried with both agents, with the fallback pack, before and after `tyk-ai logout`, also with the date of `tyk-ai` eight days ahead, and after the upgrade to 2.4 again with the old and with new files. With a restored backup of 2.4, only the fetching of the tool rules was tried, with Claude Code. Sending the decisions before going back, and deleting the folder on a shared account, were tried with Claude Code too. A sign-in to the vendor was tried only up to its start. macOS, Windows and OpenCode were not tested.
 
 ## Set up Claude Code
 
