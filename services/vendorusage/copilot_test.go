@@ -135,6 +135,48 @@ func TestCopilot_FeaturesOnly(t *testing.T) {
 	}
 }
 
+// GitHub has two names for the cloud agent, and can drop the earlier one.
+func TestCopilot_CloudAgentNames(t *testing.T) {
+	links, file := copilotFixtures(t)
+	_, ben, _ := strings.Cut(file.Response.BodyText, "\n")
+	const coding, cloud = `"used_copilot_coding_agent":false,`, `"used_copilot_cloud_agent":false,`
+	ben = strings.Replace(ben, `"used_copilot_code_review_active":true`, `"used_copilot_code_review_active":false`, 1)
+	require.Equal(t, 1, strings.Count(ben, coding))
+	require.Equal(t, 1, strings.Count(ben, cloud))
+	for name, c := range map[string]struct {
+		coding, cloud string
+		used          bool
+		err           string
+	}{
+		"only the earlier, used":     {coding: `"used_copilot_coding_agent":true,`, used: true},
+		"only the earlier, not used": {coding: coding},
+		"only the new, used":         {cloud: `"used_copilot_cloud_agent":true,`, used: true},
+		"only the new, not used":     {cloud: cloud},
+		"both, used":                 {coding: `"used_copilot_coding_agent":true,`, cloud: `"used_copilot_cloud_agent":true,`, used: true},
+		"neither":                    {err: "used_copilot_cloud_agent is missing"},
+		"the new of another type":    {coding: `"used_copilot_coding_agent":true,`, cloud: `"used_copilot_cloud_agent":"yes",`, err: "used_copilot_cloud_agent has another type"},
+		"the new null":               {coding: `"used_copilot_coding_agent":true,`, cloud: `"used_copilot_cloud_agent":null,`, err: "used_copilot_cloud_agent is null"},
+		"the earlier null":           {coding: `"used_copilot_coding_agent":null,`, cloud: cloud, err: "used_copilot_coding_agent is null"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := file
+			f.Response.BodyText = strings.NewReplacer(coding, c.coding, cloud, c.cloud).Replace(ben)
+			rows, _, _, err := fetchGitHub(t, always(links), always(f))
+			if c.err != "" {
+				require.ErrorContains(t, err, c.err)
+				return
+			}
+			require.NoError(t, err)
+			if !c.used {
+				assert.Empty(t, rows)
+				return
+			}
+			require.Len(t, rows, 1)
+			assert.Equal(t, "copilot_cloud_agent", rows[0].Product)
+		})
+	}
+}
+
 func TestCopilot_EmptyDay(t *testing.T) {
 	rows, _, n, err := fetchGitHub(t, always(loadFixture(t, "github-copilot/users-1-day-empty.json")), nil)
 	require.NoError(t, err)
