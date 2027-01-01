@@ -165,7 +165,7 @@ AI Studio never guesses by time. What to expect:
 - **Deleted usage records** make a match less exact. If some of the trace's are gone, a decision can be placed at the session only, or not be shown.
 - **A decision can arrive late,** because developers' machines send them in the background. Reload the page to see new ones.
 - **A decision never contains the command, the path or the arguments.** What the trace shows of them comes from [content capture](./agent-tracing.md#content-capture).
-- **Before the first sign-in:** decisions made before the first sign-in are recorded for whoever signs in next for that agent on that OS account, which on a shared account may be someone else.
+- **Before the first sign-in:** decisions made before the first sign-in are recorded for whoever signs in next for that agent on that OS account, which on a shared account may be someone else. This also applies after a sign-out, until someone signs in again.
 
 ### When a trace shows no decisions
 
