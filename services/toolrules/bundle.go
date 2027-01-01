@@ -101,7 +101,7 @@ func (s *Bundles) bundle(agentType string, projectID *uint, userID uint) (*Signe
 			return nil, fmt.Errorf("policy pack %q version %s: %w", a.PackID, a.PackVersion, err)
 		}
 		if policy, err = agentpolicy.Parse([]byte(v.Content)); err != nil {
-			return nil, fmt.Errorf("policy pack %q version %s: %w", a.PackID, a.PackVersion, err)
+			return nil, fmt.Errorf("policy pack %q version %s: %w", a.PackID, a.PackVersion, agentpolicy.LogError(err))
 		}
 	}
 	raw, err := sign(keys, key, policy)

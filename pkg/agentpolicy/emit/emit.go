@@ -657,16 +657,29 @@ func refused(agentType string, unenforced []Warning, d Delivery, enforcement map
 		refuses[f] = r == mustEnforce && d != User && enforcement[f] == agentpolicy.Lock && has(f)
 	}
 	var entries []string
+	var fields []Field
 	for _, w := range unenforced {
 		if refuses[w.Field] {
+			if !slices.Contains(fields, w.Field) {
+				fields = append(fields, w.Field)
+			}
 			entries = append(entries, fmt.Sprintf("%s: %s", w.Field, strings.TrimSuffix(w.Message, ".")))
 		}
 	}
 	if len(entries) == 0 {
 		return nil
 	}
-	return fmt.Errorf("the policy locks entries that %s cannot enforce. %s. Rewrite these entries, do not lock their section, or assign a separate pack to this agent type", agentType, strings.Join(entries, ". "))
+	return &UnenforcedError{fields, fmt.Sprintf("the policy locks entries that %s cannot enforce. %s. Rewrite these entries, do not lock their section, or assign a separate pack to this agent type", agentType, strings.Join(entries, ". "))}
 }
+
+// UnenforcedError: the policy locks entries that the agent does not enforce.
+// Its text quotes them, so it is not for a log: that gets the Fields.
+type UnenforcedError struct {
+	Fields []Field
+	text   string
+}
+
+func (e *UnenforcedError) Error() string { return e.text }
 
 // expected is how a field must be written: as the policy says, unless the
 // agent only knows one way.

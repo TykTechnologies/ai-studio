@@ -408,7 +408,7 @@ func (a *API) policyInForceResponse(v models.PolicyPackVersion) PolicyPackVersio
 	preview, err := a.previewPolicy(v.PackID, services.PolicyPreviewInput{Version: v.Version})
 	if err != nil {
 		// It is in force all the same.
-		slog.Error("the agents' settings for a published policy could not be checked", "pack_id", v.PackID, "pack_version", v.Version, "error", err)
+		slog.Error("the agents' settings for a published policy could not be checked", "pack_id", v.PackID, "pack_version", v.Version, "error", agentpolicy.LogError(err))
 		return out
 	}
 	out.Note = preview.Note

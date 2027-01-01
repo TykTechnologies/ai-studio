@@ -10,6 +10,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -276,6 +277,16 @@ type ValidationError struct{ Problems []string }
 
 func (e *ValidationError) Error() string {
 	return "invalid agent policy: " + strings.Join(e.Problems, "; ")
+}
+
+// LogError returns err for a log. A ValidationError quotes the policy, which
+// more people would read there than are allowed to, so its text is left out.
+func LogError(err error) error {
+	var invalid *ValidationError
+	if errors.As(err, &invalid) {
+		return errors.New("the policy is not valid; its preview in AI Studio shows why")
+	}
+	return err
 }
 
 // maxProblems is how many problems a ValidationError lists. A document can
