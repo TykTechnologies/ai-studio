@@ -42,7 +42,7 @@ type responsesSlot struct {
 	role llms.ChatMessageType
 	text string
 	set  func(string)
-	// tool names the tool behind a tool result.
+	// tool names the tool behind a tool result, or marks a developer message.
 	tool scripting.MessageTool
 	// owner is the object holding the text, for an item's text fields.
 	owner map[string]any
@@ -164,11 +164,16 @@ func responsesItemSlots(item map[string]any, names map[string]string) ([]respons
 		if err != nil {
 			return nil, err
 		}
+		mark := scripting.MessageTool{Developer: role == "developer"}
 		switch c := item["content"].(type) {
 		case string:
-			return []responsesSlot{{role: r, text: c, set: func(s string) { item["content"] = s }}}, nil
+			return []responsesSlot{{role: r, text: c, set: func(s string) { item["content"] = s }, tool: mark}}, nil
 		case []any:
-			return responsesContentSlot(item, c, r)
+			slots, err := responsesContentSlot(item, c, r)
+			for i := range slots {
+				slots[i].tool = mark
+			}
+			return slots, err
 		default:
 			return nil, errors.New("content must be a string or an array")
 		}
@@ -510,8 +515,8 @@ func (e *OpenAIResponsesMessageExtractor) ExtractMessages(_ *http.Request, body 
 	return out, nil
 }
 
-// messageTools names the tool behind each message ExtractMessages returns;
-// nil when the body cannot be read.
+// messageTools names the tool behind each message ExtractMessages returns,
+// and marks the developer messages; nil when the body cannot be read.
 func (e *OpenAIResponsesMessageExtractor) messageTools(body []byte) []scripting.MessageTool {
 	_, slots, err := responsesSlots(body)
 	if err != nil {

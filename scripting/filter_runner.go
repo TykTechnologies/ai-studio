@@ -1210,6 +1210,11 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 			role = guardrails.RoleTool
 		}
 		cands[i] = candidate{role: role, message: i, turn: turn}
+		if named && input.MessageTools[i].Developer {
+			// In scope as user text, like a chat developer message
+			// (segments.Unit.Developer).
+			cands[i].role, cands[i].developer = guardrails.RoleUser, true
+		}
 		switch {
 		case role == guardrails.RoleTool:
 			cands[i].kind = guardrails.KindToolResult
@@ -1229,9 +1234,10 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 		c := cands[i]
 		text := messageText(input.Messages[i])
 		switch {
-		case c.role == guardrails.RoleSystem && text != "":
+		case (c.role == guardrails.RoleSystem || c.developer) && text != "":
+			// A tool call's goal is the user's, never the app's.
 			system = append(system, text)
-		case c.role == guardrails.RoleUser && strings.TrimSpace(text) != "":
+		case c.role == guardrails.RoleUser && !c.developer && strings.TrimSpace(text) != "":
 			lastUser = text
 		}
 		if !in {
@@ -1319,7 +1325,7 @@ func (sel *selection) addResponseToolCalls(input *ScriptInput, cfg guardrails.Co
 func bodySelection(units []segments.Unit, cfg guardrails.Config) selection {
 	cands := make([]candidate, len(units))
 	for i, u := range units {
-		cands[i] = candidate{role: u.Role, kind: u.Kind, message: u.Message, turn: u.Turn}
+		cands[i] = candidate{role: u.Role, kind: u.Kind, message: u.Message, turn: u.Turn, developer: u.Developer}
 	}
 	in := selectInScope(cands, cfg)
 	sel := selection{mode: modeBody, roleSpan: map[string][2]int{}}
@@ -1533,6 +1539,8 @@ func payloadSelection(role, text string) selection {
 type candidate struct {
 	role, kind    string
 	message, turn int
+	// developer marks an OpenAI developer message, whose role here is user.
+	developer bool
 }
 
 // selectInScope reports for each candidate whether the guardrail scans it.
@@ -1547,13 +1555,14 @@ type candidate struct {
 //
 // With it off, selection is by role as before: tool results only under
 // all_messages, and last_user is the user text of the last message that has
-// any.
+// any, with the developer messages sent in its turn or later: those never take
+// the place of the user's own message.
 func selectInScope(cands []candidate, cfg guardrails.Config) []bool {
 	scanTools := cfg.ScansToolResults()
-	lastMessage, currentTurn := -1, -1
+	lastMessage, lastTurn, currentTurn := -1, -1, -1
 	for _, c := range cands {
-		if c.role == guardrails.RoleUser {
-			lastMessage = max(lastMessage, c.message)
+		if c.role == guardrails.RoleUser && !c.developer {
+			lastMessage, lastTurn = max(lastMessage, c.message), max(lastTurn, c.turn)
 		}
 		if c.role != guardrails.RoleAssistant {
 			currentTurn = max(currentTurn, c.turn)
@@ -1575,8 +1584,11 @@ func selectInScope(cands []candidate, cfg guardrails.Config) []bool {
 			in[i] = cfg.Scope == guardrails.ScopeAllMessages
 		case cfg.Scope == guardrails.ScopeLastUser:
 			current := c.message == lastMessage
-			if scanTools {
+			switch {
+			case scanTools:
 				current = c.turn == currentTurn
+			case c.developer:
+				current = c.turn >= lastTurn
 			}
 			in[i] = c.role == guardrails.RoleUser && current
 		case cfg.Scope == guardrails.ScopeAllUser:
