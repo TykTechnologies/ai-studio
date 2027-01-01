@@ -105,6 +105,19 @@ A `read:` rule with this setting also blocks every search in a folder with the a
 3. Change the rules that do what you want to **Enforce**.
 4. Turn on **Block when a check fails** only for the few rules where a call that couldn't be checked must not go on.
 
+### Only record the lists of MCP servers
+
+The section **MCP servers** of a policy has its own lists of [allowed and denied servers](./coding-agent-policies.md#mcp-servers). To see what they would stop before they do, set **What the allowed and denied servers do** to **Only recorded, nothing is blocked**. In JSON, that is `"mode": "log_only"` in `mcp`.
+
+**The lists then block nothing,** also not what they blocked before. The hook records each call of a tool whose server would not have been allowed. In the [decision log](#the-decision-log), it has the outcome **Would deny** and the rule `_mcp`.
+
+- **Install [new files](./coding-agent-tool-rules-machines.md#when-you-need-new-files) on every machine when you change this setting.** Files that you installed before can still enforce the lists.
+- **Each developer has to sign in once with `tyk-ai login`.** Until then, the lists in the installed files count, and AI Studio gets no records.
+- **List servers by their names where you can.** The hook sees only the name of a server. If a decision depends on a URL or a command, the call is recorded as not fully checked.
+- **Only calls are recorded.** A server that the agent starts and never calls doesn't show up.
+- **Not in OpenCode.** There, the lists are then neither enforced nor recorded.
+- **Servers that the policy sets up for everyone** are still set up.
+
 ## The decision log
 
 **Agents > Tool decisions** lists what the rules decided about each call, as the developers' machines reported it. New decisions [arrive with a delay](./coding-agent-tool-rules-machines.md#when-decisions-reach-ai-studio), at the start of a session and then about once an hour. You can filter by time, user, agent type, session, policy, rule, outcome and check. If a search over a long time ends with an error after 20 seconds, choose a shorter time or add a filter.

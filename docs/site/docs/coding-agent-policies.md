@@ -89,6 +89,7 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 - **An allowed server** has a name, a URL or a command, or a name together with a URL or a command. With both, both must match, as far as the agent checks them: [Claude Code checks only the URL or the command](#claude-code). If the policy is for both agents, give the name and the URL or command: Codex allows a server only by its name.
 - **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
 - **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
+- **To try the lists first,** set `"mode": "log_only"`. They then [block nothing and are only recorded](./coding-agent-tool-rules.md#only-record-the-lists-of-mcp-servers) (Claude Code and Codex).
 
 ### Sign-in in the Community Edition
 
