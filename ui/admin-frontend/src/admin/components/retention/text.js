@@ -36,6 +36,6 @@ export const goesOn = (stored, run) => run.method === "late" || stored.days_in_e
 /** The warnings that apply to a period of that many days. */
 export const warningsFor = (warnings, days) => warnings.filter((w) => w.below_days === 0 || days < w.below_days);
 
-/** Whether the server asks for a confirmation of that period; without confirm_below_days it does for each. */
+/** Whether the server asks for a confirmation of that period; it does for each when confirm_below_days is null, or missing as from an older replica. */
 export const needsConfirmation = (stored, days) =>
-  days !== null && (stored.confirm_below_days === null || days < stored.confirm_below_days);
+  days !== null && (stored.confirm_below_days == null || days < stored.confirm_below_days);

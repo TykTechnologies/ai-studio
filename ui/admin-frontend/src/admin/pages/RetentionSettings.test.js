@@ -302,6 +302,14 @@ describe("RetentionSettings", () => {
     );
   });
 
+  it("asks when the server doesn't say which periods need it", async () => {
+    await renderPage({ logs: kept(90, { confirm_below_days: undefined }) });
+    enter("Proxy logs", "120");
+    fireEvent.click(saveButton("Proxy logs"));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(apiClient.put).not.toHaveBeenCalled();
+  });
+
   it("saves nothing when it can't say what would be deleted", async () => {
     await renderPage({ preview: failure(500, "the request could not be completed") });
     enter("Proxy logs", "90");
