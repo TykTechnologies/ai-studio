@@ -20,7 +20,7 @@ In **Filters**, add a filter and choose **Guardrail** as the filter type. The fo
 | Provider | Which engine classifies the text. See [Providers](#providers). |
 | On detection | `block` refuses the request (or stops the response); `redact` rewrites the matched text before it reaches the vendor (requests only; on a response filter it only logs, see [Redaction](#redaction)); `quarantine` (requests only) replaces the whole flagged message or tool result with a placeholder and lets the request continue; `log` lets it through; `alert` (**Log and raise event**) lets it through and also raises a named event that webhooks can subscribe to, see [Alerts](#alerts-log-and-raise-event). All five record a compliance event. |
 | Detectors | What the provider looks for. For the built-in library these are categories; for external providers they are the provider's own detector names, with a threshold where the provider scores. |
-| Messages to inspect | On LLM requests: the user text of the current turn (`last_user`), all user messages (default), system and user messages, or every message. Tool results are inspected under every choice unless tool-result scanning is off (then only under every message); see [Tool results](#tool-results). Chat messages and tool calls always inspect the whole text. |
+| Messages to inspect | On LLM requests: the user text of the current turn (`last_user`), all user messages (default), system and user messages, or every message. Tool results are inspected under every choice unless tool-result scanning is off (then only under every message); see [Tool results](#tool-results). On OpenAI's Chat Completions and Responses APIs, a `developer` message counts as a user message here. Chat messages and tool calls always inspect the whole text. |
 | Tool results | Scan tool results (default on) and, optionally, a separate action for them. Unset, a tool result gets the filter's action, except that `block` becomes `quarantine`. |
 | Tool calls | Scan the arguments of the tools the model asks to run (default off), with an action of `block` or `log`; see [Tool calls](#tool-calls). |
 | Tool definitions | Requests only: scan the tools a request offers the model (default off), with an action of `remove`, `block` or `log`; see [Tool definitions](#tool-definitions). |
@@ -185,7 +185,7 @@ Unset, the action is `remove` on a filter whose action is `block` or `quarantine
 
 A guardrail can only scan the definitions that an agent sends. Not every agent sends those of its MCP tools:
 
-| Agent | Definitions of MCP tools | Scanned |
+| Agent | Definitions of MCP tools | Definitions scanned |
 |---|---|---|
 | Codex, with a model for which it uses its `exec` tool, such as `gpt-5.6-luna` | Not sent. The request has only the MCP server's name and its instructions, and the model can still call the tools | No |
 | Codex, with a model without `exec`, such as `gpt-5.4` | All, in every request | Yes |
@@ -195,6 +195,8 @@ A guardrail can only scan the definitions that an agent sends. Not every agent s
 What the agents send was tested with Codex CLI 0.180.0 (`gpt-5.6-luna` and `gpt-5.4`) and Claude Code 2.1.358. The row about searching was not tested with these versions. Other versions and models can differ.
 
 If Codex prints a definition that it didn't send before, that text is scanned as a [tool result](#tool-results), not as a tool definition. But Codex can also call a tool without printing its definition.
+
+With a model for which it uses its `exec` tool, Codex sends the MCP server's name and instructions in a `developer` message. That counts as user text, so with the default for **Messages to inspect** it is scanned, but as a message and not as a tool definition. With `last_user`, it is scanned only as long as it belongs to the current turn, not each time Codex sends the history again. To scan it in every request, keep the default.
 
 So for Codex, don't rely on this scan to find a poisoned MCP tool. Allow only MCP servers that you have checked, with the [`mcp` section of a policy](./coding-agent-policies.md#mcp-servers). Give each one its name and its URL or command: with the name alone, Codex allows any remote server that has this name.
 

@@ -629,7 +629,9 @@ the Chat Completions one, which found no `messages` and screened an empty
 prompt. In body order, `instructions` is a system message; each
 `prompt.variables` value a user message (by name); a string `input` a user
 message; and each input item one message: a message item's text parts joined
-(role user, assistant, or system for `system`/`developer`), a `*_call_output`
+(role user, assistant, or system for `system`/`developer`; a `developer`
+message is also marked `MessageTool.Developer`, and guardrail scopes count it
+as user text, as on Chat Completions), a `*_call_output`
 item's output as a tool message, and a `function_call`'s arguments (a
 `custom_tool_call`'s input) as an assistant message. Built-in items are read
 from a table of their text fields (`responsesItemTextFields`), one message
