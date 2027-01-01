@@ -155,6 +155,11 @@ func TestFilterNavByPermission(t *testing.T) {
 	require.NotNil(t, find(full, "rate-limiting"))
 	assert.Equal(t, "/admin/rate-limiting", find(full, "rate-limiting").Path)
 
+	// Data retention as well (TAS-108), in both editions.
+	assert.Nil(t, find(nav, "retention"))
+	require.NotNil(t, find(full, "retention"))
+	assert.Equal(t, "/admin/retention", find(full, "retention").Path)
+
 	// Token authentication (TAS-51): full administrators, Enterprise only.
 	ent := filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), func(it NavItem) bool {
 		return it.Permission == "" || it.Permission == string(authz.FullAdmin)
