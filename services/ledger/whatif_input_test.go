@@ -383,6 +383,25 @@ func TestJudgeInputs_OneIDInManyCalls(t *testing.T) {
 	assert.Fail(t, "one id takes longer", "%s, and %s with others", one, other)
 }
 
+// What else the App does is not read, so it cannot use up the limit.
+func TestWhatIfInput_OtherSpans(t *testing.T) {
+	h, c, at := oneCall(t, "Bash")
+	old := maxRuleBlocks
+	maxRuleBlocks = 5
+	t.Cleanup(func() { maxRuleBlocks = old })
+	for i := range 2 * maxRuleBlocks { // around it
+		c.add(1, fmt.Sprint("other-", i), "t0Bash", at.Add(time.Duration(i+1)*time.Minute), input(`{"command":"git push"}`))
+	}
+	c.add(1, "a-req-1", "t0Bash", at.Add(5*time.Minute), input(`{"command":"git push"}`))
+	h.work()
+	for _, m := range c.whatIf(theDay(), "shell:git push", "mcp:jira/*") {
+		assert.Empty(t, m.Incomplete)
+		assert.Equal(t, []int64{1, 0}, []int64{m.CheckedCalls, m.NotEvaluable})
+	}
+	assert.Equal(t, int64(1), c.whatIf(theDay(), "shell:git push")[0].Matched)
+	assert.Equal(t, []string{"00000011", "00000011"}, c.read[1])
+}
+
 // Each read writes an audit record for each of its sessions, so one has few sessions.
 func TestJudgeInputs_BySession(t *testing.T) {
 	db := pgtest.OpenSQLite(t)

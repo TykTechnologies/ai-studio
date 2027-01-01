@@ -1,9 +1,12 @@
 package ledger
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,8 +155,8 @@ func TestWhatIfRule_Incomplete(t *testing.T) {
 		h := newHub(t, pgtest.OpenSQLite(t))
 		g := h.session("a")
 		g.at = today().Add(time.Hour)
-		for range 4 { // each in another window
-			g.at = g.at.Add(2 * ruleWindow)
+		for range 4 {
+			g.at = g.at.Add(30 * time.Minute)
 			g.call(user("go"), asksFor("mcp__jira__delete_issue"))
 		}
 		return h, g
@@ -266,6 +269,85 @@ func TestWhatIfRule_LimitOfAScope_Postgres(t *testing.T) {
 		m := whatIf(t, db, theDay(func(s *models.WhatIfScope) { s.ProjectID = &none }), toolRuleOf("mcp:jira/*")).Levers[0].Matches
 		require.NotNil(t, m)
 		assert.Equal(t, []int64{4, 4}, []int64{m.CheckedCalls, m.Matched})
+	})
+}
+
+// Each call counts once, however many are read at a time: also those of one moment, of one
+// request, and with an id that does not say when they were.
+func TestWhatIfRule_Pages_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		h := newHub(t, db)
+		old := rulePage
+		t.Cleanup(func() { rulePage = old })
+		asked := map[string][]string{}
+		for _, session := range []string{"a", "b"} {
+			g := h.session(session)
+			g.at = today().Add(-7 * time.Minute) // two days
+			for i := range 12 {
+				g.call(user("go"), asksFor(fmt.Sprint("mcp__jira__", session, i)))
+			}
+			rows, ids := named(g), map[string][]byte{}
+			require.Len(t, rows.calls, 12)
+			for i := range rows.calls {
+				c, r := &rows.calls[i], &rows.records[i]
+				c.CalledAt = rows.calls[i/4*4].CalledAt
+				c.OutputTokens, r.ResponseTokens = int64(i+1), i+1
+				if i%4 == 2 { // of the request of the call before it
+					c.RequestID, r.RequestID = rows.calls[i-1].RequestID, rows.records[i-1].RequestID
+				}
+				id := sha256.Sum256([]byte(fmt.Sprint(session, i))) // at any time
+				switch i % 3 {
+				case 1: // as from a clock that is some days wrong
+					id = [32]byte(slices.Concat(c.CallID[:16], id[:16]))
+					binary.BigEndian.PutUint32(id[:4], binary.BigEndian.Uint32(id[:4])+uint32(10000*(6-i)))
+				case 2:
+					continue
+				}
+				ids[string(c.CallID)] = id[:16]
+			}
+			renamed := func(id []byte) []byte {
+				if to := ids[string(id)]; to != nil {
+					return to
+				}
+				return id
+			}
+			for i := range rows.calls {
+				c := &rows.calls[i]
+				c.CallID, c.ParentCallID, c.StaticCallID = renamed(c.CallID), renamed(c.ParentCallID), renamed(c.StaticCallID)
+			}
+			for i := range rows.blocks {
+				b := &rows.blocks[i]
+				b.CallID = renamed(b.CallID)
+				b.CalledAt = rows.calls[slices.IndexFunc(rows.calls, func(c models.LedgerCall) bool { return bytes.Equal(c.CallID, b.CallID) })].CalledAt
+			}
+			h.put(rows)
+			for i := range rows.records {
+				asked[session] = append(asked[session], fmt.Sprint(rows.records[i].ID, " mcp__jira__", session, i))
+			}
+		}
+		h.work()
+		var rollups []uint
+		want := map[uint][]string{}
+		for _, session := range []string{"a", "b"} {
+			rollup, _ := h.stored(session)
+			rollups = append(rollups, rollup.ID)
+			want[rollup.ID] = asked[session]
+		}
+		both := theDay(func(s *models.WhatIfScope) { from := yesterday(); s.From = &from })
+		for name, scope := range map[string]models.WhatIfScope{"period": both, "sessions": {SessionRollupIDs: rollups}} {
+			for _, rulePage = range []int{1, 2, 3, 4, 5, 7, 24, 5000} {
+				m := whatIf(t, db, scope, toolRuleOf("mcp:jira/*")).Levers[0].Matches
+				require.NotNil(t, m)
+				assert.Equal(t, []int64{24, 24, 24}, []int64{m.Calls, m.CheckedCalls, m.Matched}, "%s, pages of %d", name, rulePage)
+				assert.Empty(t, m.Incomplete)
+				for id, calls := range matched(m) {
+					assert.ElementsMatch(t, want[id], calls, "%s, pages of %d", name, rulePage)
+				}
+				for _, s := range m.Sessions {
+					assert.True(t, slices.IsSortedFunc(s.Calls, func(a, b models.WhatIfMatchedCall) int { return b.At.Compare(a.At) }), "newest first")
+				}
+			}
+		}
 	})
 }
 

@@ -190,7 +190,7 @@ type inputKey struct {
 // judgeInputs fills in the verdicts of tools. No input is kept.
 func (c *ruleScan) judgeInputs(tools []*askedTool) error {
 	wanted := map[inputKey][]*askedTool{}
-	apps := map[uint][2]time.Time{}
+	apps := map[uint][]*askedTool{}
 	for _, tool := range tools {
 		for _, rule := range c.rules {
 			if !rule.readsInput() {
@@ -214,17 +214,10 @@ func (c *ruleScan) judgeInputs(tools []*askedTool) error {
 		}
 		k := inputKey{tool.call.AppID, tool.call.KeyID, tool.ref, string(tool.span), ownName(tool.name)}
 		wanted[k] = append(wanted[k], tool)
-		at, seen := apps[tool.call.AppID]
-		if !seen || tool.call.CalledAt.Before(at[0]) {
-			at[0] = tool.call.CalledAt
-		}
-		if tool.call.CalledAt.After(at[1]) {
-			at[1] = tool.call.CalledAt
-		}
-		apps[tool.call.AppID] = at
+		apps[tool.call.AppID] = append(apps[tool.call.AppID], tool)
 	}
-	for app, at := range apps {
-		if err := c.judgeApp(app, at[0], at[1].Add(inputSlack), wanted); err != nil {
+	for app, some := range apps {
+		if err := c.judgeApp(app, some, wanted); err != nil {
 			return err
 		}
 	}
@@ -240,15 +233,38 @@ func (t *askedTool) needsInput() bool {
 	return false
 }
 
-func (c *ruleScan) judgeApp(app uint, from, to time.Time, wanted map[inputKey][]*askedTool) error {
-	var rows []models.AgentTraceSpan
-	if err := c.db.Select("span_id", "session_id", "parent_span_id", "tool_name", "tool_call_ids").
-		Where("app_id = ? AND kind = ? AND start_time >= ? AND start_time <= ?", app, clientTool, from, to).
-		Order("start_time, span_id").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
-		return err
+// spansOf are the spans of tools, and of what else the same model calls asked for.
+func (c *ruleScan) spansOf(app uint, tools []*askedTool) (out []models.AgentTraceSpan, err error) {
+	byTime := slices.SortedFunc(slices.Values(tools), func(a, b *askedTool) int { return a.call.CalledAt.Compare(b.call.CalledAt) })
+	for some := range slices.Chunk(byTime, 500) {
+		calls := map[string]bool{}
+		for _, tool := range some {
+			calls[string(tool.span)] = true
+		}
+		parents := make([][]byte, 0, len(calls))
+		for span := range calls {
+			parents = append(parents, []byte(span))
+		}
+		var rows []models.AgentTraceSpan
+		// No index has the parent. The one by App, kind and time leaves few to look at.
+		if err := c.db.Select("span_id", "session_id", "parent_span_id", "tool_name", "tool_call_ids").
+			Where("app_id = ? AND kind = ? AND start_time >= ? AND start_time <= ? AND parent_span_id IN ?", app, clientTool,
+				some[0].call.CalledAt, some[len(some)-1].call.CalledAt.Add(inputSlack), parents).
+			Order("start_time, span_id").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		if len(rows) == maxRuleBlocks {
+			return nil, errRowLimit
+		}
+		out = append(out, rows...)
 	}
-	if len(rows) == maxRuleBlocks {
-		return errRowLimit
+	return out, nil
+}
+
+func (c *ruleScan) judgeApp(app uint, asked []*askedTool, wanted map[inputKey][]*askedTool) error {
+	rows, err := c.spansOf(app, asked)
+	if err != nil {
+		return err
 	}
 	of := map[string][]*askedTool{} // by span
 	var spans []*models.AgentTraceSpan

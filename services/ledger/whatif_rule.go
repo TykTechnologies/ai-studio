@@ -34,14 +34,13 @@ type ruleLimit struct {
 
 var ruleLimits = ruleLimit{500_000, 5 * time.Minute}
 
-const (
-	// ruleWindow is how much of a period is read at a time. The index by time on
-	// Postgres (BRIN) finds a window, and does not sort.
-	ruleWindow = 15 * time.Minute
-	// ruleSlack is how long before its chat record a call can have started.
-	ruleSlack = time.Hour
-	// maxRuleBlocks are the tool calls in one read.
-	maxRuleBlocks = 200_000
+// ruleSlack is how long before its chat record a call can have started.
+const ruleSlack = time.Hour
+
+// Except in tests.
+var (
+	rulePage      = 5_000   // model calls that are read and judged at a time
+	maxRuleBlocks = 200_000 // tool calls in one read
 )
 
 // toolRule is LeverToolRule.
@@ -214,9 +213,14 @@ func (r *ruleRun) add(key models.SessionKey, record *models.LLMChatRecord, tool 
 		r.unclear[j.reason]++
 		s.NotEvaluable++
 	}
-	if len(s.Calls) < maxWhatIfItems {
-		s.Calls = append(s.Calls, models.WhatIfMatchedCall{RecordID: record.ID, At: record.TimeStamp.UTC(), Tool: tool.name, NotEvaluable: j.verdict == ruleUnclear})
+	at := record.TimeStamp.UTC()
+	if len(s.Calls) == maxWhatIfItems && !at.After(s.Calls[maxWhatIfItems-1].At) {
+		return
 	}
+	// The newest, newest first. Mostly they come in that order.
+	s.Calls = append(s.Calls, models.WhatIfMatchedCall{RecordID: record.ID, At: at, Tool: tool.name, NotEvaluable: j.verdict == ruleUnclear})
+	slices.SortStableFunc(s.Calls, func(a, b models.WhatIfMatchedCall) int { return b.At.Compare(a.At) })
+	s.Calls = s.Calls[:min(len(s.Calls), maxWhatIfItems)]
 }
 
 // ruleScan reads the tool calls of a scope for its rules, newest first.
@@ -383,7 +387,7 @@ func sessionOf(r *models.LedgerSessionRollup) models.SessionKey {
 func (c *ruleScan) sessions(s *whatIfScope, kept time.Time) error {
 	c.in = func(*models.LLMChatRecord) bool { return true }
 	for i := range s.chosen {
-		if err := c.read(ofSession(c.db, requestOf(sessionOf(&s.chosen[i]))).Where("called_at >= ?", kept)); err != nil {
+		if err := c.read(ofSession(c.db, requestOf(sessionOf(&s.chosen[i]))).Where("called_at >= ?", kept), "called_at", "call_id"); err != nil {
 			return err
 		}
 	}
@@ -403,14 +407,18 @@ func (c *ruleScan) period(s *whatIfScope, kept time.Time) error {
 	if soon := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 2); to.After(soon) {
 		to = soon
 	}
-	for ; from.Before(to); to = to.Add(-ruleWindow) {
-		start := to.Add(-ruleWindow)
+	// A day at a time, which is a partition on Postgres, and by id in it: there is an
+	// index for that order and none for the time. An id says when its call was, but
+	// nothing depends on that.
+	for from.Before(to) {
+		start := to.Add(-1).Truncate(24 * time.Hour)
 		if start.Before(from) {
 			start = from
 		}
-		if err := c.read(f.ledgerCalls(c.db).Where("called_at >= ? AND called_at < ?", start, to)); err != nil {
+		if err := c.read(f.ledgerCalls(c.db).Where("called_at >= ? AND called_at < ?", start, to), "call_id", "called_at"); err != nil {
 			return err
 		}
+		to = start
 	}
 	return nil
 }
@@ -435,22 +443,43 @@ func (f *TotalsFilter) ledgerCalls(db *gorm.DB) *gorm.DB {
 		strings.Join(of, " AND ")+")", args...)
 }
 
-// read gives the rules the tool calls of the model calls that q selects.
-func (c *ruleScan) read(q *gorm.DB) error {
-	var calls []models.LedgerCall
-	if err := q.Select("call_id", "called_at", "request_id", "app_id", "user_id", "session_id", "llm_id",
-		"key_id", "uncached_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens").
-		Order("called_at DESC, call_id DESC").Limit(c.left + 1).Find(&calls).Error; err != nil || len(calls) == 0 {
-		return err
+// callColumns are those of a LedgerCall that the rules need.
+var callColumns = []string{"call_id", "called_at", "request_id", "app_id", "user_id", "session_id", "llm_id",
+	"key_id", "uncached_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens"}
+
+// read gives the rules the tool calls of the model calls that q selects, a page at a
+// time. by are the columns of the primary key, in the order to read in, last first.
+func (c *ruleScan) read(q *gorm.DB, by ...string) error {
+	q = q.Select(callColumns).Order(by[0] + " DESC, " + by[1] + " DESC").Session(&gorm.Session{})
+	for page := q; ; {
+		var calls []models.LedgerCall
+		size := min(rulePage, c.left+1)
+		if err := page.Limit(size).Find(&calls).Error; err != nil || len(calls) == 0 {
+			return err
+		}
+		more, over := len(calls) == size, len(calls) > c.left
+		calls = calls[:min(len(calls), c.left)]
+		c.left -= len(calls)
+		if len(calls) > 0 {
+			if err := c.judgeCalls(calls); err != nil {
+				return err
+			}
+		}
+		if over {
+			return errRowLimit
+		}
+		if !more {
+			return nil
+		}
+		last := &calls[len(calls)-1]
+		key := map[string]any{"call_id": last.CallID, "called_at": last.CalledAt.UTC()}
+		// With the space, gorm does not take the bytes of an id for a list.
+		page = q.Where("("+by[0]+", "+by[1]+") < ( ?, ?)", key[by[0]], key[by[1]])
 	}
-	over := len(calls) > c.left
-	if over {
-		calls = calls[:c.left]
-	}
-	c.left -= len(calls)
-	if len(calls) == 0 {
-		return errRowLimit
-	}
+}
+
+// judgeCalls counts calls, and gives the rules the tool calls that they asked for.
+func (c *ruleScan) judgeCalls(calls []models.LedgerCall) error {
 	asked, err := c.asked(calls)
 	if err != nil {
 		return err
@@ -459,11 +488,17 @@ func (c *ruleScan) read(q *gorm.DB) error {
 	if err != nil {
 		return err
 	}
+	others, err := c.siblings(calls)
+	if err != nil {
+		return err
+	}
+	// A record can belong to one of the others, which are not counted here.
+	all := slices.Concat(calls, others)
 	l := &ledger{covered: map[string]*call{}, of: map[*models.LLMChatRecord]*call{}}
 	for i := range calls {
-		l.covered[string(calls[i].CallID)] = &call{LedgerCall: &calls[i]}
+		l.covered[string(all[i].CallID)] = &call{LedgerCall: &all[i]}
 	}
-	l.match(calls, records)
+	l.match(all, records)
 	mine := records[:0]
 	var tools []*askedTool
 	for _, r := range records {
@@ -493,10 +528,53 @@ func (c *ruleScan) read(q *gorm.DB) error {
 			}
 		}
 	}
-	if over {
-		return errRowLimit
-	}
 	return nil
+}
+
+// span is the time from the first to the last of calls.
+func span(calls []models.LedgerCall) (from, to time.Time) {
+	from, to = calls[0].CalledAt, calls[0].CalledAt
+	for i := range calls {
+		if at := calls[i].CalledAt; at.Before(from) {
+			from = at
+		} else if at.After(to) {
+			to = at
+		}
+	}
+	return from, to
+}
+
+// siblings are the other calls of the requests of calls: failover makes several.
+func (c *ruleScan) siblings(calls []models.LedgerCall) (out []models.LedgerCall, err error) {
+	here := map[string]bool{}
+	for i := range calls {
+		here[string(calls[i].CallID)] = true
+	}
+	from, to := span(calls)
+	for some := range slices.Chunk(requestIDs(calls), 500) {
+		var rows []models.LedgerCall
+		if err := c.db.Select(callColumns).Where("request_id IN ? AND called_at >= ? AND called_at <= ?", some, from.Add(-ruleSlack), to.Add(ruleSlack)).
+			Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		if len(rows) == maxRuleBlocks {
+			return nil, errRowLimit
+		}
+		out = append(out, slices.DeleteFunc(rows, func(r models.LedgerCall) bool { return here[string(r.CallID)] })...)
+	}
+	return out, nil
+}
+
+// requestIDs are the ids of the requests of calls, each once.
+func requestIDs(calls []models.LedgerCall) (ids []string) {
+	seen := map[string]bool{"": true}
+	for i := range calls {
+		if id := calls[i].RequestID; !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // asked are the tools that each call's answer asked for.
@@ -508,9 +586,9 @@ func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]*askedTool, er
 		for i := range some {
 			ids[i] = some[i].CallID
 		}
-		// called_at leaves out the partitions of other days.
+		from, to := span(some) // leaves out the partitions of other days
 		if err := c.db.Select("call_id", "name", "tool_ref").Where("call_id IN ? AND called_at >= ? AND called_at <= ? AND part = ? AND kind = ?", ids,
-			some[len(some)-1].CalledAt, some[0].CalledAt, contextledger.PartOutput, contextledger.KindToolCall).
+			from, to, contextledger.PartOutput, contextledger.KindToolCall).
 			Order("call_id, ordinal").Limit(maxRuleBlocks).Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -527,15 +605,7 @@ func (c *ruleScan) asked(calls []models.LedgerCall) (map[string][]*askedTool, er
 
 // records are the chat records of calls, newest first.
 func (c *ruleScan) records(calls []models.LedgerCall) (out []*models.LLMChatRecord, err error) {
-	seen := map[string]bool{}
-	var ids []string
-	for i := range calls {
-		if id := calls[i].RequestID; id != "" && !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	for some := range slices.Chunk(ids, 500) {
+	for some := range slices.Chunk(requestIDs(calls), 500) {
 		var rows []*models.LLMChatRecord
 		if err := c.db.Select("id", "request_id", "app_id", "llm_id", "time_stamp", "project_id", "agent_type_id", "agent_type_source", "trace_span_id",
 			"prompt_tokens", "response_tokens", "cache_read_prompt_tokens", "cache_write_prompt_tokens").
