@@ -524,3 +524,40 @@ func TestWindows(t *testing.T) {
 	}
 	assert.Empty(t, windows(emit.User, all("")), "the user's own file applies")
 }
+
+func TestWindows_DeniedServers(t *testing.T) {
+	const some = "On Windows, Gemini CLI can still start the servers that the policy denies. Only the tools of these cannot be called: "
+	for name, tt := range map[string]struct {
+		lists, want string
+		noRule      bool // the preview says that no rule matches a name
+	}{
+		"each has a rule":            {lists: `"deny":[{"name":"evil"},{"name":"other"}]`, want: startsOnWindows},
+		"none has a rule":            {lists: `"deny":[{"name":"mcp_evil"},{"name":"two words"}]`, noRule: true},
+		"one has a rule":             {lists: `"deny":[{"name":"two words"},{"name":"evil"}]`, want: some + "evil.", noRule: true},
+		"a URL has none":             {lists: `"deny":[{"name":"evil"},{"url":"https://evil.example.com/*"}]`, want: some + "evil."},
+		"only a URL":                 {lists: `"deny":[{"url":"https://evil.example.com/*"}]`},
+		"not on the list":            {lists: `"allow":[{"name":"jira"}],"deny":[{"name":"two words"}]`, want: startsOnWindows},
+		"not on the list, and a URL": {lists: `"allow":[{"name":"jira"}],"deny":[{"name":"two words"},{"url":"https://evil.example.com/*"}]`, want: some + "two words."},
+		"no server is allowed":       {lists: `"allow":[],"deny":[{"name":"two words"},{"url":"https://evil.example.com/*"}]`, want: startsOnWindows},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := agentpolicy.Parse([]byte(`{"schema_version":1,"mcp":{` + tt.lists + `}}`))
+			require.NoError(t, err)
+			in := input(emit.Machine)
+			in.Policy = p
+			res, err := registry(t).Compile(in)
+			require.NoError(t, err)
+			got, noRule := "", false
+			for _, w := range res.Warnings {
+				if w.Field == "mcp.deny" {
+					noRule = noRule || strings.Contains(w.Message, oddServer)
+					if w.Platform == "windows" {
+						got += w.Message
+					}
+				}
+			}
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.noRule, noRule)
+		})
+	}
+}

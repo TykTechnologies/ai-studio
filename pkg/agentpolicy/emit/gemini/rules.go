@@ -169,7 +169,7 @@ func (c *compiler) mcp() {
 	}
 
 	open := m.Allow == nil || len(c.allowed) > 0
-	var names []string
+	var names, blocked []string // blocked are those whose tools cannot be called
 	wrote := false
 	for _, d := range m.Deny {
 		switch {
@@ -181,17 +181,24 @@ func (c *compiler) mcp() {
 			names = append(names, d.Name)
 			if plainServer(d.Name) {
 				c.rule(policyRule{priority: denyServerPriority, decision: deny, message: denied, server: d.Name, tools: []string{"*"}})
+				blocked = append(blocked, d.Name)
 				wrote = true
 			} else if m.Allow == nil {
 				c.out.Unenforced(denyField, d.Name+": "+oddServer)
 			} else {
+				blocked = append(blocked, d.Name)
 				c.out.Partial(denyField, d.Name+" needs no rule: the policy does not allow it.")
 			}
 		}
 	}
 	if names != nil {
 		file.object("mcp")["excluded"] = names
-		c.notOnWindows(denyField, agentpolicy.Default, startsOnWindows)
+		switch {
+		case len(blocked) == len(m.Deny) || !open:
+			c.notOnWindows(denyField, agentpolicy.Default, startsOnWindows)
+		case len(blocked) > 0:
+			c.notOnWindows(denyField, agentpolicy.Default, "On Windows, Gemini CLI can still start the servers that the policy denies. Only the tools of these cannot be called: "+strings.Join(blocked, ", ")+".")
+		}
 	}
 	if wrote {
 		c.Wrote(denyField, m.Enforcement)

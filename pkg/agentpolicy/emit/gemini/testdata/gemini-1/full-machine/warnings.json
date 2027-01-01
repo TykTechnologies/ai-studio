@@ -102,7 +102,7 @@
     "code": "requires",
     "field": "mcp.deny",
     "platform": "windows",
-    "message": "On Windows, Gemini CLI can still start a server that the policy blocks. Its tools cannot be called."
+    "message": "On Windows, Gemini CLI can still start the servers that the policy denies. Only the tools of these cannot be called: bad."
   },
   {
     "code": "not_enforced",
