@@ -615,7 +615,7 @@ The hop span of a call from a [recognized coding agent](./coding-agents.md) also
 
 The agent type and version are in `tyk.identity.agent_type.*`. `gen_ai.conversation.id` is also set for other clients that send `X-Tyk-Session-Id`.
 
-If a client [names the repository it works on](./coding-agent-repository-cost.md), its span also has these, whether or not it is a recognized coding agent:
+If a client [names the repository it works on](./coding-agent-repository-cost.md) in its headers, its span also has these, whether or not it is a recognized coding agent:
 
 | Attribute | Value |
 |---|---|
