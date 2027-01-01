@@ -46,7 +46,7 @@ A vendor's user belongs to the AI Studio user with the same email address. The t
 
 ### How up to date it is
 
-- **Calls through gateways** are counted every few minutes.
+- **Calls through gateways** are counted every 10 minutes.
 - **Vendors** report a day up to two days later, and can correct it afterwards.
 - **After the upgrade,** AI Studio counts the earlier days in the background, newest first. It takes breaks to keep the load on the database low, so this can take hours in a large installation. Until it is done, the page says from which day on the figures are complete.
 - **After prices are recalculated,** the days are counted again in the same way. Until then, the earlier ones have the costs of the old prices, and the page says so.
@@ -62,6 +62,8 @@ Anthropic, OpenAI (for a ChatGPT workspace) and Grok Build don't report what a s
 | Price of a seat per month | Digits after the fourth decimal are rounded |
 | Currency | A code of three letters, such as USD |
 | Seats | How many you pay for. Enter 0 to say that they cost nothing from that day on |
+
+The limits are 1,000,000 seats, 1,000,000,000 a month for all seats together, and days from 2020 to 2100.
 
 A price for a day that already has one replaces it. To change the vendor or the day of a price, delete it and add another one.
 
@@ -91,12 +93,12 @@ GitHub reports what Copilot costs, so you enter no price. **Reading costs is off
 GitHub bills the organization, not its users, so AI Studio calculates each person's part for each day:
 
 - **Seats:** the day's amount, divided equally among the people who hold a seat of that plan.
-- **AI credits:** the day's amount, divided by the credits that each person used.
+- **AI credits:** the day's amount, divided in proportion to the credits that each person used.
 
 What to know:
 
 - **Costs start with the last week** before you turn the setting on.
-- **GitHub lists only today's seat holders.** The seat of somebody who has given it up since is divided among the others.
+- **GitHub lists only today's seat holders.** The seat of somebody who has given it up since is divided among the others. Somebody who got a seat after that day has no part of its cost.
 - **Amounts are after discounts.** GitHub names no currency. AI Studio shows them as US dollars.
 - **If you turn the setting off,** the costs that were imported stay, except those of the last days. These days are imported again, without costs.
 - **If the token may not read the costs,** the import of this connector stops with an error that says so. Give the token the permission, or turn the setting off.
@@ -132,7 +134,7 @@ curl -X PUT $API/vendor-seat-prices -H "$AUTH" -H "Content-Type: application/jso
   -d '{"vendor": "anthropic", "valid_from": "2026-12-01", "price": 30, "currency": "USD", "seats": 50}'
 ```
 
-`total` always covers everyone, whatever you filter by. `progress` says how far the calls through gateways are counted. A page has 25 rows unless you set `page_size`, up to 200.
+`total` always covers everyone, whatever you filter by. `progress` says how far the calls through gateways are counted. A page has 25 rows unless you set `page_size`, up to 200. A smaller page doesn't make a request faster, because each one adds up the whole period: ask for a shorter period instead.
 
 ## See also
 

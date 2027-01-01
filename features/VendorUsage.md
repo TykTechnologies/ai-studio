@@ -10,7 +10,7 @@ Connectors import what the vendors of coding agents report about use and cost, f
 | Requests | `client.go`: rate, retries, no redirects, the [outbound policy](../docs/site/docs/proxy.md#outbound-network-policy), errors without URL or key |
 | Import | `import.go`: started by `pkg/studio` on every replica, runs on the leader only |
 | Matching to Studio users | `match.go`: by email address, in memory; imported rows hold no user ID. `identities.go`: for a vendor without addresses (`Vendor.NoEmail`, GitHub Copilot), an administrator maps the vendor's ID of the account (`vendor_identities`) |
-| API and UI | `api/vendor_connector_handlers.go`, `ui/admin-frontend/src/admin/pages/VendorUsage.js` |
+| API and UI | `api/vendor_connector_handlers.go`, `api/vendor_identity_handlers.go`, `ui/admin-frontend/src/admin/pages/VendorUsage.js`, `components/vendorusage/VendorIdentities.js` |
 | Tables | `vendor_connectors`, `vendor_usage_days`, `vendor_identities`, `vendor_seat_prices` (`models/vendor_usage.go`); `bypass_findings` (`models/vendor_usage.go`); `agent_spend_days` and `agent_spend_state` (`models/agent_spend.go`) |
 | Bypass findings | `services/bypassfindings`: `sources.go` (what the vendors and the gateways saw), `findings.go` (the daily pass, storing, status), `unverifiable.go` (calls with an App key or an external token); `api/bypass_finding_handlers.go`, `ui/admin-frontend/src/admin/pages/BypassFindings.js`; notifications in `services/agentintegrity/notify.go` |
 | Developer costs | `services/developercosts`: `roller.go` counts the gateways' costs, `report.go` makes the report; `api/developer_cost_handlers.go`, `pages/DeveloperCosts.js`, `components/vendorusage/SeatPrices.js` |
@@ -26,7 +26,7 @@ Connectors import what the vendors of coding agents report about use and cost, f
 
 ## Developer costs
 
-- **Gateway costs per user, UTC day and currency** are counted from `llm_chat_records` into `agent_spend_days` (schema 111) on the leader, every 10 minutes. A day with new records is counted again as a whole and replaced, so late records and repeated runs give the same rows. The cursor passes a record only after two cycles, because one with a lower ID can be committed later.
+- **Gateway costs per user, UTC day and currency** are counted from `llm_chat_records` into `agent_spend_days` (schema 111) on the leader, every 10 minutes. Only calls with an agent type count (`agentCallSQL`). A day with new records is counted again as a whole and replaced, so late records and repeated runs give the same rows. The cursor passes a record only after two cycles, because one with a lower ID can be committed later.
 - **The past** is counted newest day first. After each day the roller rests four times as long as that day took, at most a minute. A price recalculation starts this again. `agent_spend_state` says how far it is, and the page shows it. 400 days are kept, which is also the longest report.
 - **No budget and no anomaly detection reads it.** Nothing from vendors is written to `llm_chat_records`.
 - **The total** is the gateways' costs plus what vendors bill (`Billed`). Costs that a vendor reports for API keys (`Vendor.APICost`) are shown but not in the total: a gateway's own key can be among them.

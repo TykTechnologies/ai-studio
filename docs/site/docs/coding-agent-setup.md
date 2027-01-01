@@ -1,6 +1,6 @@
 # Set Up a Coding Agent from the Portal
 
-The Portal has ready-made settings for Claude Code and Codex, so that they send their model requests through your company's gateway. If your administrator assigned a [policy](./coding-agent-policies.md), the settings follow it.
+The Portal has ready-made settings for Claude Code, Codex, [GitHub Copilot CLI](./coding-agent-copilot.md) and [Gemini CLI](./coding-agent-gemini-cli.md), so that they send their model requests through your company's gateway. If your administrator assigned a [policy](./coding-agent-policies.md), the settings follow it.
 
 | | Where | How the agent gets access |
 |---|---|---|
@@ -8,6 +8,8 @@ The Portal has ready-made settings for Claude Code and Codex, so that they send 
 | Community | An App's page, **Set up a coding agent** | The App's secret, in an environment variable |
 
 > **This setup is not enforced.** You can change these settings, and settings from elsewhere can override them. In Claude Code, a repository's own settings [override yours](https://code.claude.com/docs/en/settings#settings-precedence), including the address that your token and prompts are sent to. `claude -p` [does not ask](https://code.claude.com/docs/en/security) whether you trust a repository, so only run it in repositories that you trust. Where the settings have to hold, such as in CI, ask your administrator to [install them on the machine](./coding-agent-policies.md#how-settings-reach-a-machine).
+
+**Copilot and Gemini CLI need a few other steps.** There is no `tyk-ai setup` for them: you save the files yourself, and you start Gemini CLI with a script. Follow [Copilot's steps](./coding-agent-copilot.md#send-copilot-cli-through-the-gateway) or [Gemini CLI's](./coding-agent-gemini-cli.md#send-gemini-cli-through-the-gateway).
 
 ## Enterprise: with a project
 
@@ -46,7 +48,7 @@ The section is on the page of an active App whose secret is active.
    | Agent | Variable |
    |---|---|
    | Claude Code | `ANTHROPIC_AUTH_TOKEN` |
-   | Codex | `TYK_API_KEY` |
+   | Codex, GitHub Copilot, Gemini CLI | `TYK_API_KEY` |
 
 The page and the settings never contain the secret. Keep it in your operating system's keychain or a password manager, never in a repository, a `.env` file or a shell startup file.
 
@@ -58,7 +60,7 @@ The page says why. The usual reasons:
 
 | Reason | What to do |
 |---|---|
-| No model provider that fits | Claude Code needs an Anthropic or Amazon Bedrock provider in the project or App, and Codex an OpenAI one |
+| No model provider that fits | Claude Code needs an Anthropic or Amazon Bedrock provider in the project or App, Codex an OpenAI one, and Gemini CLI a Google AI one. Copilot works with OpenAI, Anthropic and Amazon Bedrock |
 | The gateway's address is not configured | An administrator sets `PROXY_URL` |
 | The policy needs sign-in, which is turned off | An administrator turns on [sign-in for the agent](./coding-agent-sign-in.md) (Enterprise), or changes the policy |
 | The policy locks the gateway, but has no address for this agent | An administrator adds the address to the policy |
@@ -72,7 +74,7 @@ The page says why. The usual reasons:
 
 ## What was tested
 
-The commands and files from the Project page (Enterprise) and the App page (Community), with Claude Code and Codex on Linux, through a hub-managed Microgateway. For Windows, see [Install tyk-ai](./tyk-ai-install.md#what-was-tested). On macOS, only `tyk-ai setup` for Claude Code was tested, for a project.
+The commands and files from the Project page (Enterprise) and the App page (Community), with Claude Code and Codex on Linux, through a hub-managed Microgateway. For Windows, see [Install tyk-ai](./tyk-ai-install.md#what-was-tested). On macOS, only `tyk-ai setup` for Claude Code was tested, for a project. For Copilot and Gemini CLI, see [Copilot](./coding-agent-copilot.md#what-was-tested) and [Gemini CLI](./coding-agent-gemini-cli.md#what-was-tested).
 
 ## See also
 

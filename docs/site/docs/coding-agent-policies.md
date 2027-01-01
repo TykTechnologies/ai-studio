@@ -1,6 +1,6 @@
 # Coding Agent Policies
 
-A **policy** says what Claude Code, Codex and OpenCode may do on developers' machines: which models and MCP servers they offer, which commands they may run, and where they send model requests. You write one policy, and AI Studio translates it into each agent's own settings. The API calls a policy with its versions a **policy pack**.
+A **policy** says what Claude Code, Codex, OpenCode, GitHub Copilot CLI and Gemini CLI may do on developers' machines: which models and MCP servers they offer, which commands they may run, and where they send model requests. You write one policy, and AI Studio translates it into each agent's own settings. The API calls a policy with its versions a **policy pack**.
 
 | | Edition |
 |---|---|
@@ -86,7 +86,7 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 }
 ```
 
-- **An allowed server** has a name, a URL or a command, or a name together with a URL or a command. With both, both must match, as far as the agent checks them: [Claude Code checks only the URL or the command](#claude-code). If the policy is for both agents, give the name and the URL or command: Codex allows a server only by its name.
+- **An allowed server** has a name, a URL or a command, or a name together with a URL or a command. With both, both must match, as far as the agent checks them: [Claude Code checks only the URL or the command](#claude-code). If the policy is also for Codex or Gemini CLI, give the name and the URL or command: these two know a server by its name.
 - **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
 - **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
 - **Write URLs and commands in the lists of MCP servers without variables.** For Claude Code, AI Studio leaves out an entry with `${...}` and shows a warning. It refuses a policy that enforces a list of denied servers with such an entry.
@@ -162,7 +162,9 @@ For example, with these assignments:
 
 Only that one policy applies. If `basic` denies a command and `engineering` does not, members of Engineering may run it. So repeat in each policy what must hold for everyone.
 
-AI Studio has settings for Claude Code, Codex and OpenCode. For any other agent type an assignment changes nothing on the machine.
+AI Studio has settings for Claude Code, Codex, OpenCode, [GitHub Copilot CLI](./coding-agent-copilot.md) and [Gemini CLI](./coding-agent-gemini-cli.md). For any other agent type an assignment changes nothing on the machine.
+
+**AI Studio doesn't send Copilot and Gemini CLI their settings.** Developers copy the gateway's settings from the [setup in the Portal](./coding-agent-setup.md). What holds against the user has to be on the machine, and that needs the Enterprise Edition. Both are needed again for each new version.
 
 **OpenCode gets its settings only from [files for managed machines](#files-for-managed-machines).** AI Studio does not send them after sign-in, and the Portal has no setup for OpenCode, so the Community Edition has no way to install them. An assignment to OpenCode alone changes nothing on the machine: install the files, and again for each new version. Read [what a policy cannot lock on OpenCode](#opencode) first.
 
@@ -550,7 +552,9 @@ Claude Code can also get the policy through `tyk-ai`, with the [policy helper](.
 
 ## What each agent enforces
 
-Agents differ in what they can lock. This table is for a locked section in the machine file.
+Agents differ in what they can lock. This table is for a locked section in the machine file. GitHub Copilot and Gemini CLI have tables of their own: [Copilot](./coding-agent-copilot.md#what-copilot-enforces), [Gemini CLI](./coding-agent-gemini-cli.md#what-gemini-cli-enforces).
+
+**No policy can lock the gateway on OpenCode, Copilot or Gemini CLI.** If a policy locks it, AI Studio [asks you to confirm](#publish-and-assign-a-policy). To keep prompts on the gateway, limit the hosts that developer machines can reach.
 
 | Section | Claude Code | Codex | OpenCode |
 |---|---|---|---|
@@ -625,6 +629,7 @@ We tested the files with OpenCode 2.7.0 on Linux (Debian), macOS 15.8.4 (the con
 
 - [Tool Rules](./coding-agent-tool-rules.md), and [how they get to the machines](./coding-agent-tool-rules-machines.md)
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md): for developers
+- [GitHub Copilot](./coding-agent-copilot.md) and [Gemini CLI](./coding-agent-gemini-cli.md) with AI Studio
 - [Coding Agents](./coding-agents.md): which agents are recognized, their sessions and the agent type catalog
 - [Sign In from Coding Tools](./coding-agent-sign-in.md): set up, approve and end sign-ins
 - [Integrity Alerts](./coding-agent-integrity-alerts.md) (Enterprise): changed tool definitions, and tools and instruction files that hide text

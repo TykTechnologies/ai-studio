@@ -80,7 +80,7 @@ The import starts within a minute or two, with the last 30 days. The key is stor
 - **Money only if you turn it on.** The setting **Also read what GitHub bills** needs a token with more rights. See [Developer Costs](./coding-agent-developer-costs.md#github-copilot).
 - **GitHub reports user names, not email addresses.** [Say who they are](#say-who-the-users-of-github-copilot-are), or their use belongs to no AI Studio user.
 - **Only organizations on github.com,** not on GHE.com or GitHub Enterprise Server.
-- **If GitHub's report host has an outage,** GitHub can send downloads to `*.blob.core.windows.net` instead. If your firewall or `LLM_UPSTREAM_ALLOWED_HOSTS` doesn't allow that host, the import fails, keeps what it has and tries again every hour. You can allow it. If you already use `LLM_UPSTREAM_ALLOWED_HOSTS`, add `.blob.core.windows.net` to it, without the star. **Don't set the list only for this:** it then refuses every host that isn't in it. Allowing the host covers all of Azure's storage, not only GitHub's, and the list also applies to LLMs, guardrails and filters.
+- **If GitHub's report host has an outage,** GitHub can send downloads to `*.blob.core.windows.net` instead. If your firewall or `LLM_UPSTREAM_ALLOWED_HOSTS` doesn't allow that host, the import fails, keeps what it has and tries again every hour. You can allow it. If you already use `LLM_UPSTREAM_ALLOWED_HOSTS`, add `.blob.core.windows.net` to it, without the star. **Don't set the list only for this:** it then refuses every host that isn't in it. Before you allow the host, weigh it up: it covers all of Azure's storage, where anybody can have an account, not only GitHub's. The list also applies to LLMs, guardrails and filters.
 
 ### Grok Build
 
@@ -93,7 +93,7 @@ The import starts within a minute or two, with the last 30 days. The key is stor
 
 ## Say who the users of GitHub Copilot are
 
-A user appears in the section **Users of GitHub Copilot** once their use has been imported. You need the permission `vendor-usage` write.
+A user appears in the section **Users of GitHub Copilot** once their use has been imported. To see it, you need the permission `vendor-usage` read, and to change it `vendor-usage` write. **Whoever has write can count one person's use for another,** so give it only to people you trust with that.
 
 - **One by one:** click **Set** and enter the person's email address in AI Studio.
 - **All at once:** click **Import CSV**. The file needs the columns `username` and `email`, and can have up to 20,000 lines. A user who is set already changes to the one in the file. Lines that can't be used are left out, and the page says why.

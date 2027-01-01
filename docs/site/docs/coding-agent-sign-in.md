@@ -8,8 +8,9 @@ Developers can sign in to AI Studio from Claude Code, Codex or OpenCode and use 
 | [Codex](#codex) | Its own sign-in | Yes |
 | [OpenCode](#opencode) | Its own sign-in | Yes |
 | Claude Code and Codex, where their own sign-in does not fit | [The `tyk-ai` helper](#the-tyk-ai-helper) | Yes |
-| [Gemini CLI and other tools](#gemini-cli-and-other-tools) | A stored key | Yes |
-| Grok Build, GitHub Copilot and Gemini CLI, only to tell AI Studio who uses the tool | [The `tyk-ai` helper](#the-tyk-ai-helper) | Yes |
+| [GitHub Copilot CLI](./coding-agent-copilot.md) and [Gemini CLI](./coding-agent-gemini-cli.md) | [The `tyk-ai` helper](#the-tyk-ai-helper), with the settings from the Portal | Yes |
+| [Other tools](#other-tools) | A stored key | Yes |
+| Grok Build, only to tell AI Studio who uses the tool | [The `tyk-ai` helper](#the-tyk-ai-helper) | Yes |
 | [CI and other unattended jobs](#ci-and-other-unattended-jobs) | An App key or a client-credentials token | Yes |
 
 Signing in needs the Enterprise Edition. In the Community Edition, use a stored key.
@@ -210,7 +211,9 @@ This is also true with a [policy](./coding-agent-policies.md#opencode) on the ma
 
 `<tool>` is `claude-code`, `codex`, `opencode`, `grok-build`, `copilot`, `gemini-cli` or `generic`. **Each tool needs its own `tyk-ai login`, on each machine and for each AI Studio.**
 
-For Grok Build, GitHub Copilot and Gemini CLI, the sign-in only tells AI Studio who uses the tool. It doesn't send their model requests through a Microgateway.
+For Grok Build, the sign-in only tells AI Studio who uses the tool. It doesn't send its model requests through a Microgateway.
+
+**For GitHub Copilot CLI and Gemini CLI, the sign-in alone isn't enough either.** They also need [the settings from the Portal](./coding-agent-setup.md), which send their model requests through a Microgateway. `tyk-ai setup` doesn't write these. Copilot in VS Code doesn't use them.
 
 Name the helper in the machine file, as shown in [Use a token helper instead](./coding-agent-policies.md#use-a-token-helper-instead). **Put the gateway's address in that file too**, so that a project's own settings cannot send requests elsewhere. This matters most in CI and with `claude -p`. For Claude Code, don't combine the helper with `forceLoginMethod`.
 
@@ -221,20 +224,20 @@ Things to know:
 - **A locked keychain does not end the sign-in.** Unlock it and run the command again. If you cannot, for example over SSH, sign in with `tyk-ai login --agent <tool> --studio https://studio.example.com --in-file`. See [If the keychain is locked](./tyk-ai-install.md#if-the-keychain-is-locked).
 - **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
 - **When the gateway answers `401`, Codex runs the helper again** and repeats the request with the new token. The user notices nothing.
-- **It was tested** with Claude Code and Codex on Linux and on Windows Server, and with Claude Code on macOS. See [what was tested](./tyk-ai-install.md#what-was-tested).
+- **It was tested** with Claude Code and Codex on Linux and on Windows Server, with Claude Code on macOS, and with Copilot CLI and Gemini CLI on Linux. See [what was tested](./tyk-ai-install.md#what-was-tested).
 
-## Gemini CLI and other tools
+## Other tools
 
-Gemini CLI can't sign in to a gateway through AI Studio. If a tool lets you set the gateway's address and a key, you can use a stored key:
+If a tool lets you set the gateway's address and a key, you can use a stored key:
 
 - **Address:** `https://<gateway>/llm/call/<llm-slug>` for the vendor's own API, or one of the [OpenAI-compatible endpoints](./proxy.md).
 - **Key:** the key of the user's App. In a project, use the user's project key or, if it is enabled, their [personal key](./projects-members.md#personal-key).
 
-Google AI endpoints accept the App key where a Google client sends its own, in the `x-goog-api-key` header. We have not tested Gemini CLI's own setup.
+Google AI endpoints accept the App key where a Google client sends its own, in the `x-goog-api-key` header.
 
 A stored key does not expire by itself. Give it an App of its own with only the models the tool needs and a budget, so that you can switch it off without affecting anything else.
 
-This guide doesn't cover how to send the model requests of Cursor or GitHub Copilot through a gateway.
+This guide doesn't cover how to send the model requests of Cursor, or of Copilot in an editor, through a gateway.
 
 ## CI and other unattended jobs
 

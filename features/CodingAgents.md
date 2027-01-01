@@ -50,6 +50,8 @@ What a session's context was made of: [ContextLedger.md](ContextLedger.md).
 | `codex` | Codex's product names in `User-Agent` or `Originator` | 0.160.0 | 0.160.1, 0.179.0 |
 | `opencode` | `User-Agent: opencode/` | 1.18.0 | 1.18.23, 1.19.6, 2.6.6 |
 | `goose` | the format of `Agent-Session-Id` | any (sends no version) | 1.64.0 |
+| `copilot` | `User-Agent: copilot-agent-runtime`, which only the CLI sends | 1.0.129 (`X-Client-Session-Id`) | 1.0.129 |
+| `gemini_cli` | `User-Agent: GeminiCLI/` or `GeminiCLI-` | sends none | 0.74.1 |
 
 The recordings are in `testdata/agent_tracing/harness`. An older version is recognized, but its session headers are not read. Agent tracing uses the same functions, so the two never disagree on a header's value.
 
