@@ -1,0 +1,132 @@
+[
+  {
+    "code": "may_fail",
+    "message": "Installing any managed Copilot settings turns off the Claude and Codex harnesses in VS Code, according to VS Code's documentation. To keep them, add vscode.allowedHarnesses with claude, codex or both to the managed settings (VS Code 1.147 or later). Their sessions then run without Copilot's managed controls."
+  },
+  {
+    "code": "requires",
+    "message": "We tested permission rules, lists of MCP servers and telemetry with Copilot CLI 1.0.129 on Linux. The rest is from GitHub's documentation and not checked: the sandbox where it works, macOS, Windows and VS Code. In VS Code, permission rules and the sandbox only apply to sessions with Agent Host."
+  },
+  {
+    "code": "unsupported",
+    "field": "client_version.min",
+    "message": "The agent has no such setting. Copilot has no limit on its version."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "For Claude with the token helper, the address must be the gateway's own for an Anthropic LLM (/llm/call/ and its name) or a Bedrock LLM (/anthropic/ and its name). The Microgateway must be version 2.4 or later: older ones refuse Copilot's sign-in there."
+  },
+  {
+    "code": "not_enforced",
+    "field": "credential.mode",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. It is part of the gateway's settings, which are in the user's own ~/.copilot/providers.json."
+  },
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The agent has no such setting. Copilot CLI reads its gateway only from the user's own ~/.copilot/providers.json, which the setup in the Portal gives them. VS Code does not read that file."
+  },
+  {
+    "code": "exposes",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The policy locks the gateway, but Copilot reads it only from the user's own settings: users can send their prompts to another address, or to GitHub. Limit the hosts that developer machines can reach."
+  },
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The agent has no such setting. Copilot CLI reads its gateway only from the user's own ~/.copilot/providers.json, which the setup in the Portal gives them. VS Code does not read that file."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.agent_type",
+    "message": "The agent has no such setting. It is part of the gateway's settings, which are in the user's own ~/.copilot/providers.json."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.hints",
+    "message": "The agent has no such setting. Copilot always sends the id of its session, and has no other headers of this kind."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.project",
+    "message": "The agent has no such setting. It is part of the gateway's settings, which are in the user's own ~/.copilot/providers.json."
+  },
+  {
+    "code": "unsupported",
+    "field": "hooks.commands",
+    "message": "The agent has no such setting. Hooks for Copilot are not in the settings yet."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.allow",
+    "message": "Users who are signed in to GitHub can still use GitHub's own MCP server, which Copilot does not check against the list."
+  },
+  {
+    "code": "unsupported",
+    "field": "mcp.required",
+    "message": "The agent has no such setting. Copilot CLI sets up MCP servers only from the user's own files and from plugins."
+  },
+  {
+    "code": "not_enforced",
+    "field": "models.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Copilot has no list of allowed models: next to those of the gateway, users can pick GitHub's own, and add others. The gateway enforces its own model list, and GitHub's settings for an organization say which of GitHub's models it offers."
+  },
+  {
+    "code": "not_written",
+    "field": "models.default",
+    "message": "It is left out, because the model is one of the gateway, which is in the user's own settings. The setup in the Portal sets it there."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.allow",
+    "message": "Copilot compares paths of the project from the folder that it was started in. If the user starts it in a folder below, it asks them instead."
+  },
+  {
+    "code": "may_fail",
+    "field": "permissions.allow",
+    "message": "With any permission rule, Copilot asks the user before every command, file access and call of an MCP server's tool that no rule allows, whatever they allowed before. For MCP servers there is no such rule, so it always asks. Where nobody can answer, such as with copilot -p in CI, it refuses these."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "Copilot compares the text of a command. Where the same command is written in another way, such as with bash -c, it asks the user."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "Copilot applies file rules to its file tools, and to shell commands whose files it recognizes, such as cat or >. Before other commands it asks the user."
+  },
+  {
+    "code": "may_fail",
+    "field": "permissions.deny",
+    "message": "With any permission rule, Copilot only runs extensions that come from plugins, because the rules do not cover the code of extensions. Developers can no longer use extensions of their own or of a repository, nor dynamic workflows that Copilot writes. Extensions from the VS Code Marketplace are something else and stay. The code of extensions from plugins is still not covered."
+  },
+  {
+    "code": "requires",
+    "field": "sandbox.mode",
+    "message": "Copilot then only works where its sandbox does. On Linux, that takes bubblewrap."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.allow",
+    "platform": "windows",
+    "message": "On Windows, the sandbox relies on programs to use its proxy, so a program that ignores it can still do what the policy forbids here."
+  },
+  {
+    "code": "partial",
+    "field": "sandbox.network.deny",
+    "message": "Copilot also denies the subdomains of each of these hosts."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.deny",
+    "platform": "windows",
+    "message": "On Windows, the sandbox relies on programs to use its proxy, so a program that ignores it can still do what the policy forbids here."
+  },
+  {
+    "code": "partial",
+    "field": "telemetry.log_prompts",
+    "message": "Copilot exports more than what the user types: also its own instructions, attachments and what it adds from the workspace."
+  }
+]

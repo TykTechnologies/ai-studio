@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "files": {
+      "args": [
+        "--root",
+        "/srv"
+      ],
+      "command": "/usr/local/bin/files-mcp",
+      "tools": [
+        "*"
+      ],
+      "type": "local"
+    },
+    "jira": {
+      "tools": [
+        "*"
+      ],
+      "type": "http",
+      "url": "https://jira.example.com/mcp"
+    }
+  }
+}

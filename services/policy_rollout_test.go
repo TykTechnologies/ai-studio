@@ -26,7 +26,7 @@ func policyDenies(command string) []byte {
 
 func startRollout(t *testing.T, s *PolicyPackService, pack, command string, teams ...uint) *models.PolicyRollout {
 	t.Helper()
-	r, err := s.StartRollout(pack, policyDenies(command), teams, 1)
+	r, err := s.StartRollout(pack, policyDenies(command), teams, 1, models.AgentTypeCopilot)
 	require.NoError(t, err)
 	return r
 }
@@ -61,7 +61,7 @@ func TestPolicyRollout_AllCallersAgree_Postgres(t *testing.T) {
 		_, err = s.packs.Assign(models.AgentTypeClaudeCode, nil, "team")
 		require.NoError(t, err)
 		assignTeam(t, s.packs, models.AgentTypeClaudeCode, b, "eng", 0)
-		_, err = s.packs.Assign("", &project.ID, "eng")
+		_, err = s.packs.Assign("", &project.ID, "eng", models.AgentTypeCopilot)
 		require.NoError(t, err)
 
 		last := map[uint]time.Time{}
@@ -108,7 +108,7 @@ func TestPolicyRollout_AllCallersAgree_Postgres(t *testing.T) {
 		r = startRollout(t, s.packs, "eng", "three", a)
 		assert.Equal(t, "3", r.Version, "a cancelled version keeps its number")
 		check("start again", "3", "1")
-		_, after, err = s.packs.CompleteRollout("eng", r.ID, 7)
+		_, after, err = s.packs.CompleteRollout("eng", r.ID, 7, models.AgentTypeCopilot)
 		require.NoError(t, err)
 		assert.Equal(t, models.PolicyRolloutCompleted, after.State)
 		check("complete", "3", "3")
@@ -122,13 +122,13 @@ func TestPolicyRollout_AllCallersAgree_Postgres(t *testing.T) {
 			before := currentVersion(t, s.packs, "eng")
 			r = startRollout(t, s.packs, "eng", "more", a)
 			check("start", r.Version, before)
-			_, ended, err := s.packs.Rollback("eng", c.to, 8)
+			_, ended, err := s.packs.Rollback("eng", c.to, 8, models.AgentTypeCopilot)
 			require.NoError(t, err)
 			require.NotNil(t, ended)
 			assert.Equal(t, []any{r.ID, c.state, uint(8)}, []any{ended.ID, ended.State, ended.EndedBy})
 			check("rollback to "+c.to, c.to, c.to)
 		}
-		_, ended, err := s.packs.Rollback("eng", "1", 8)
+		_, ended, err := s.packs.Rollback("eng", "1", 8, models.AgentTypeCopilot)
 		require.NoError(t, err)
 		assert.Nil(t, ended)
 
@@ -282,7 +282,7 @@ func TestPolicyRollout_Refused(t *testing.T) {
 
 	// An assigned pack that is unassigned keeps its rollout, a deleted one not.
 	r = startRollout(t, s, "eng", "four", team)
-	a, err := s.Assign("", &project.ID, "eng")
+	a, err := s.Assign("", &project.ID, "eng", models.AgentTypeCopilot)
 	require.NoError(t, err)
 	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
 	_, err = s.Unassign(a.ID)

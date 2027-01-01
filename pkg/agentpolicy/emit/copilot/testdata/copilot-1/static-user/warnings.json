@@ -1,0 +1,27 @@
+[
+  {
+    "code": "requires",
+    "message": "We tested the gateway with Copilot CLI 1.0.129 on Linux. macOS and Windows are not checked."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "The user must set the environment variable TYK_API_KEY to their key."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "platform": "windows",
+    "message": "The settings read the key with printenv, which Windows does not have. There, the user has to write the key into providers.json as apiKey, where it is in plain text, or use the mode helper."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.base_urls.openai",
+    "message": "Only Copilot CLI uses this gateway, and only for the gateway's models. The user can change it or pick one of GitHub's models, so limit the hosts that developer machines can reach."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.base_urls.openai",
+    "message": "The policy names no model for this address, and Copilot does not ask the gateway which ones it has. Name the models in the policy, or add them under models in providers.json."
+  }
+]

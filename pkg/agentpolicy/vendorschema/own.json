@@ -1,0 +1,21 @@
+[
+  {
+    "id": "copilot",
+    "vendor": "GitHub",
+    "docs": [
+      "https://docs.github.com/en/copilot/reference/enterprise-administrators/enterprise-managed-settings",
+      "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"
+    ],
+    "license": "CC-BY-4.0",
+    "written": "2026-12-30"
+  },
+  {
+    "id": "copilot-user",
+    "vendor": "GitHub",
+    "docs": [
+      "https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference"
+    ],
+    "license": "CC-BY-4.0",
+    "written": "2026-12-30"
+  }
+]

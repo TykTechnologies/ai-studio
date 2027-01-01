@@ -13,13 +13,14 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/copilot"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/grokbuild"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/opencode"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 var policyEmitters = func() *emit.Registry {
-	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{}, grokbuild.Emitter{})
+	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{}, grokbuild.Emitter{}, copilot.Emitter{})
 	if err != nil {
 		panic(fmt.Sprintf("agent policies: %v", err))
 	}
@@ -116,7 +117,7 @@ func (r AgentPolicyReport) needsConfirmation() bool { return len(r.NotEnforced)+
 // Community Edition.
 const CommunityPolicyNote = "In the Community Edition, users get the policy through the setup in the Portal, as settings that they can change. " +
 	"The setup adds the gateway's address where the policy has none, and users set their own key. " +
-	"There is a setup for Claude Code and Codex, and none for OpenCode and Grok Build. " +
+	"There is a setup for Claude Code, Codex and GitHub Copilot, and none for OpenCode and Grok Build. " +
 	"Serving the settings after sign-in, files for managed machines and locks need the Enterprise Edition."
 
 // reportAssigned is reportPolicy for an assigned policy. In the Community
@@ -157,12 +158,19 @@ func wholeProject(assignments []models.AgentPolicyAssignment) bool {
 // has such agent types.
 var WholeProjectNote = "The pack is assigned to all agent types of a project, but only these get settings from it: " +
 	strings.Join(policyEmitters.AgentTypes(), ", ") + ". Agents of any other type run without them, also where the policy locks something. " +
-	notServed(models.AgentTypeOpenCode) + " The same goes for " + models.AgentTypeGrokBuild + "."
+	notServed(models.AgentTypeCopilot, models.AgentTypeGrokBuild, models.AgentTypeOpenCode)
 
-// notServed says how an agent type gets a policy that is in none of
-// managedAgentTypes.
-func notServed(agentType string) string {
-	return "AI Studio does not send " + agentType + " its settings: install the files for managed machines, and again for each new version."
+// notServed says how agent types get a policy that are not in managedAgentTypes.
+func notServed(agentTypes ...string) string {
+	its := "its"
+	if len(agentTypes) > 1 {
+		its = "their"
+	}
+	names := agentTypes[len(agentTypes)-1]
+	if rest := agentTypes[:len(agentTypes)-1]; len(rest) > 0 {
+		names = strings.Join(rest, ", ") + " and " + names
+	}
+	return "AI Studio does not send " + names + " " + its + " settings: install the files for managed machines, and again for each new version."
 }
 
 // FirstToolRulesNote is what an admin has to do for the first tool rules of an

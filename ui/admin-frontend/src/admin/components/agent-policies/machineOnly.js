@@ -3,6 +3,9 @@
  * has settings for them, but does not send them. Those that it sends are
  * managedAgentTypes in services/managed_settings_service.go.
  */
-export const MACHINE_ONLY = ["opencode", "grok_build"];
+export const MACHINE_ONLY = ["copilot", "grok_build", "opencode"];
+
+/** Those of them that have a setup in the Portal. */
+export const PORTAL_SETUP = ["copilot"];
 
 export const isMachineOnly = (agentType) => MACHINE_ONLY.includes(agentType);

@@ -1,0 +1,11 @@
+{
+  "agent_type": "copilot",
+  "agent_slug": "copilot",
+  "studio_url": "https://studio.example.com",
+  "project": "ACME",
+  "versions": {
+    "min": "1.0.129",
+    "max": "2.0.0"
+  },
+  "delivery": "user"
+}
