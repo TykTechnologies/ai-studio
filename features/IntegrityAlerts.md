@@ -45,7 +45,7 @@ It runs on the [context ledger](ContextLedger.md): what the ledger doesn't recor
 
 ## Notifications
 
-`agent.governance.integrity_alert.opened`, payload `IntegrityAlertV2`, IDs instead of people. Over the limit of an App, the event has the flag `too_many_changes` and no alert ID. Users with `IsAdmin` get at most 10 notifications in a UTC hour and one with the count of the rest. The cap is `notifications.HourlyCap`, which spend anomalies use too. Names from outside go through `agentgovernance.DisplayName`, and in notifications also through `services.PlainText`.
+`agent.governance.integrity_alert.opened`, payload `IntegrityAlertV2`, IDs instead of people. Over the limit of an App, the event has the flag `too_many_changes` and no alert ID. Users with `IsAdmin` get at most 10 notifications in a UTC hour and one with the count of the rest. The number is `capPerHour` in `services/agentintegrity/notify.go`; the mechanism is `notifications.HourlyCap`, which spend anomalies use too. Names from outside go through `agentgovernance.DisplayName`, and in notifications also through `services.PlainText`.
 
 ## Schema
 
