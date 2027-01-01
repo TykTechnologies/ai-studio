@@ -19,12 +19,14 @@ Before AI Studio deletes the chat records of a UTC day, it adds them up and stor
 
 Other days go on. The remaining records of this one stay longer than your period, and each run is reported as failed until the day is released.
 
-| The message ends with | Meaning | Reports |
+| The message contains | Meaning | Reports |
 |---|---|---|
 | `the day was sealed with a total that is too low` | The day was added up without all of its records. **Urgent:** if one more record of that day arrives late, the total can't be repaired any more | Too low |
 | `something else removed records of the day` | Something other than AI Studio deleted records, for example a clean-up job of your own. Find it and stop it | Right |
 | `ids of records were given out again` | New records have IDs that were used before, or the clock of a server was far ahead | Lack the new records, if IDs were reused |
 | `records that were deleted may have come back, from a backup` | The table `llm_chat_records` was restored, or records were copied back | Can count records twice |
+
+If several days need a repair, the message has a part for each, separated by a semicolon and starting with the day. Read only the part for your day, also in the [runs](#runs).
 
 The message names the most likely cause. Two problems on one day can look like a third, so check the numbers as well.
 
@@ -194,11 +196,11 @@ First: **was `llm_chat_records` ever restored, rebuilt or copied back without th
 
 | Release | Use it only if all of this is true | The day's total |
 |---|---|---|
-| [A](#release-a-records-were-removed) | The message ends with `something else removed records of the day`. `newer` = 0 and `late` = 0. Every group listed says `less left`. What removed the records has stopped | Is right, and stays |
-| [B](#release-b-the-total-is-too-low) | The message ends with `the day was sealed with a total that is too low`. `purged` = 0, `newer` = 0 and `late` = 0. Every group listed says `more left`. `later_days` is above 0, or `late_only_days` = 0: otherwise [wait first](#when-b-has-to-wait). Nothing else deletes from the table | Is made right |
+| [A](#release-a-records-were-removed) | The message contains `something else removed records of the day`. `newer` = 0 and `late` = 0. Every group listed says `less left`. What removed the records has stopped | Is right, and stays |
+| [B](#release-b-the-total-is-too-low) | The message contains `the day was sealed with a total that is too low`. `purged` = 0, `newer` = 0 and `late` = 0. Every group listed says `more left`. `later_days` is above 0, or `late_only_days` = 0: otherwise [wait first](#when-b-has-to-wait). Nothing else deletes from the table | Is made right |
 | [C](#release-c-the-day-can-t-be-repaired) | A and B are ruled out, and you accept that the total stays as it is | Stays, right or wrong |
 
-For A and B, all runs that name the day must also end with the same message. Only the numbers may differ. If the messages differ, two things went wrong.
+For A and B, all runs that name the day must also give the same cause. Only the numbers may differ. If the causes differ, two things went wrong.
 
 These days can't be repaired with the statements on this page, only released with C:
 
