@@ -11,6 +11,11 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
 )
 
+// variable reports whether the client would replace a part of an address or an
+// argument with a variable of the user's environment: it does so for $NAME and
+// for ${NAME}, in its servers and in the lists of them, but not in names.
+func variable(text string) bool { return strings.Contains(text, "$") }
+
 // required writes the user's mcp-config.json.
 func (c *compiler) required() {
 	const field = "mcp.required"
@@ -24,7 +29,7 @@ func (c *compiler) required() {
 		switch {
 		case denied(s):
 			c.out.Partial(field, fmt.Sprintf(emit.DeniedServer, s.Name))
-		case strings.Contains(s.URL, "$") || slices.ContainsFunc(s.Command, func(arg string) bool { return strings.Contains(arg, "$") }):
+		case variable(s.URL) || slices.ContainsFunc(s.Command, variable):
 			c.out.Partial(field, fmt.Sprintf("%s is left out: Copilot would read the $ in it as a variable.", s.Name))
 		case s.URL != "":
 			servers[s.Name] = settings{"type": "http", "url": s.URL, "tools": []string{"*"}}
@@ -91,8 +96,8 @@ func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch, left func(em
 		switch {
 		case m.Name != "":
 			out = append(out, settings{"serverName": m.Name})
-		case strings.Contains(m.URL, "${"):
-			left(f, fmt.Sprintf("%s is left out: Copilot would expand the ${...} in it.", m.URL))
+		case variable(m.URL):
+			left(f, fmt.Sprintf("%s is left out: Copilot would read the $ in it as a variable.", m.URL))
 		case m.URL != "":
 			patterns := []string{m.URL}
 			if f == denyField {
@@ -101,8 +106,8 @@ func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch, left func(em
 			for _, pattern := range patterns {
 				out = append(out, settings{"serverUrl": pattern})
 			}
-		case slices.ContainsFunc(m.Command, func(arg string) bool { return strings.Contains(arg, "${") }):
-			left(f, fmt.Sprintf("The command %s is left out: Copilot would expand the ${...} in it.", strings.Join(m.Command, " ")))
+		case slices.ContainsFunc(m.Command, variable):
+			left(f, fmt.Sprintf("The command %s is left out: Copilot would read the $ in it as a variable.", strings.Join(m.Command, " ")))
 		default:
 			out = append(out, settings{"serverCommand": m.Command})
 		}

@@ -257,9 +257,24 @@ func TestMCP(t *testing.T) {
 	assert.Nil(t, allow, "nothing is enforced")
 	assert.Nil(t, deny)
 	assert.Equal(t, []emit.WarningCode{emit.WarnUnsupported}, r.warnings["mcp.mode"])
+}
 
-	_, err := compile(t, emit.Machine, `"mcp":{"enforcement":"lock","deny":[{"url":"https://a/${X}"}]}`)
-	assert.ErrorContains(t, err, emittest.Unenforced)
+// The client puts variables of the user's environment into the URLs and commands
+// of the lists, so such an entry would not match what the policy names.
+func TestMCP_Variables(t *testing.T) {
+	for _, entry := range []string{`{"url":"https://a/$X"}`, `{"url":"https://a/${X}/*"}`, `{"command":["npx","$X"]}`, `{"command":["npx","--a=${X}"]}`} {
+		r := mustCompile(t, emit.Machine, `"mcp":{"allow":[`+entry+`,{"url":"https://b/*"}]}`)
+		assert.Equal(t, []any{object{"serverUrl": "https://b/*"}}, r.files[ManagedFile]["allowedMcpServers"], entry)
+		assert.Contains(t, r.warnings["mcp.allow"], emit.WarnPartial, entry)
+
+		r = mustCompile(t, emit.Machine, `"mcp":{"deny":[`+entry+`,{"url":"https://b/*"}]}`)
+		assert.Equal(t, []any{object{"serverUrl": "https://b/*"}}, r.files[ManagedFile]["deniedMcpServers"], entry)
+		assert.NotEmpty(t, r.warnings["mcp.deny"], entry)
+		_, err := compile(t, emit.Machine, `"mcp":{"enforcement":"lock","deny":[`+entry+`]}`)
+		assert.ErrorContains(t, err, emittest.Unenforced, entry)
+	}
+	r := mustCompile(t, emit.Machine, `"mcp":{"deny":[{"name":"$X"}]}`)
+	assert.Equal(t, []any{object{"serverName": "$X"}}, r.files[ManagedFile]["deniedMcpServers"], "a name is taken as it is")
 }
 
 func TestAnyPath(t *testing.T) {
