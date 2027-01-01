@@ -44,7 +44,7 @@ From then on, another version of an approved tool opens an alert.
 Select an alert to see the reason, the agent, the namespace and the sessions that had the version.
 
 - **Show what changed** compares the new text with the approved one. Without an approved version, **Show the text** shows it as it is. Hidden characters are written out, such as `<U+202E>`.
-- **Approve** closes the alert. This version then opens no more, whoever uses it in that namespace. For an instruction file, there is one exception: a path that hides text opens it again.
+- **Approve** closes the alert. This version then opens no more, whoever uses it in that namespace. For an instruction file, there is one exception: a path that hides text opens it again. If the version turns out to hide text in a way that the page didn't show you yet, AI Studio doesn't approve it and names the new reason. Look at it, then approve.
 - **Leave it open** while you ask the owner of the MCP server or repository.
 
 **There is no text to see if** agent tracing didn't capture the call, the captured content has expired (after 7 days by default), or it was redacted or shortened. AI Studio keeps no copy for the alerts. So look at an alert within that time. The approved version is usually older, so often you see only the new text and nothing to compare it with.
@@ -56,6 +56,8 @@ Select an alert to see the reason, the agent, the namespace and the sessions tha
 Some tools have a different description in each project. Select **Stop watching** for those. It applies to one tool of one server, for one agent type and namespace.
 
 - Changes open no alert any more. Hidden text still does.
+- The tool's open alerts leave the list, except those about hidden text. Select **Tools that are not watched** to see them. Approved alerts stay.
+- Open alerts that are not about hidden text get no new sessions. If you select **Watch** later, the sessions from the time in between are not added.
 - All versions are still recorded, and the list says who stopped watching and when.
 
 **Codex's own tool `functions/exec` has more than one normal version.** Codex CLI 0.180.0 has two. Which one it sends depends on the model, and sub-agents can get the other one. A new Codex version can bring others. After you approve one, expect an alert for each of the others the first time it is used. Approve each once, or stop watching the tool if its text keeps changing.
@@ -95,7 +97,7 @@ Both name the tool or file, the agent type, the namespace and the App. Neither c
 
 ## When one App has too many changes
 
-One App can open 1,000 alerts a day for each namespace, separately for tools and files. After that, one alert says that there are more, and counts them. It also says if some of them hide text. Look into the App, then **Close** it. Closing approves nothing, and the count of the day goes on.
+One App can open 1,000 alerts a day for each namespace, separately for tools and files. After that, one alert says that there are more, and counts them. It also says if some of them hide text. Look into the App, then **Close** it. Closing approves nothing, and the count of the day goes on. The alert opens again if there are too many changes on a later day, or when the first one that hides text comes.
 
 **Over the limit, a change to an approved tool or file name still has its alert,** unless one about the same tool or name is open already. Then the change is only counted. As files are told apart by their name only, that can be the `CLAUDE.md` of another repository.
 
@@ -155,12 +157,14 @@ All paths are below `/api/v1`. In the Community Edition, they answer 402.
 |---|---|
 | `GET /integrity-alerts` | Lists alerts. Filters: `status`, `kind`, `agent_type`, `namespace`, `server`, `name`, `include_unwatched` |
 | `GET /integrity-alerts/{id}`, `…/{id}/sessions`, `…/{id}/content` | One alert, its sessions, its text |
-| `POST /integrity-alerts/{id}/approve` | Approves the version of an alert |
+| `POST /integrity-alerts/{id}/approve` | Approves the version of an alert. See below |
 | `GET /tool-definitions`, `GET /instruction-files` | Lists all versions |
 | `POST /tool-definitions/{id}/approve`, `POST /instruction-files/{id}/approve` | Approves a version, also before it has an alert |
 | `PUT /tool-definitions/{id}/watch` | `{"watched": false}` stops watching the tool |
 | `GET /integrity-limits`, `POST /integrity-limits/close` | The alerts about Apps with too many changes |
 | `GET /integrity-settings`, `PUT /integrity-settings` | `{"require_approved_files": true}` |
+
+**To approve something that hides text,** send the `flags` of its open alert, or of the version if it has no open alert, for example `{"flags": ["bidi_characters"]}`. If a flag about hidden text is missing, the answer is 409 with the missing ones, and nothing is approved.
 
 ## See also
 
