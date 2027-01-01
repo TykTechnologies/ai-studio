@@ -113,6 +113,28 @@ const nextDay = (d) => {
   return t;
 };
 
+// As the API limits them and counts: characters, without the spaces around.
+const MAX_TEXT = 255;
+const TEXT_LABELS = {
+  agent: "Agent name",
+  model: "Model",
+  tool: "Tool called",
+  endUser: "End user",
+  onBehalfOf: "User",
+  actingAgent: "Acting agent",
+  externalId: "Session or external id",
+};
+const trimmed = (v) => String(v || "").trim();
+
+/**
+ * What to tell the user about a text filter that the API would refuse, by its
+ * label on the page, "" when there is none.
+ */
+export const textFilterError = (state) => {
+  const key = Object.keys(TEXT_LABELS).find((k) => Array.from(trimmed(state[k])).length > MAX_TEXT);
+  return key ? `${TEXT_LABELS[key]} must be at most ${MAX_TEXT} characters` : "";
+};
+
 /**
  * The POST /agent-tracing/sessions/query body for the filters, at now.
  * Costs are entered in currency units and sent as micros; durations are
@@ -140,7 +162,6 @@ export const toQueryBody = (url, state, { now = new Date(), cursor, limit = PAGE
   if (url.durMin) body.duration_min_ms = Math.round(Number(url.durMin) * 1000);
   if (url.durMax) body.duration_max_ms = Math.round(Number(url.durMax) * 1000);
   if (url.session) body.session_id = url.session;
-  const trimmed = (v) => String(v || "").trim();
   if (trimmed(state.agent)) body.agent = trimmed(state.agent);
   if (trimmed(state.model)) body.model = trimmed(state.model);
   if (trimmed(state.tool)) body.tool = trimmed(state.tool);
