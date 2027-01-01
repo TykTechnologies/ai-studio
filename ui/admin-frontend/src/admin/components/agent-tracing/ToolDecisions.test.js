@@ -92,8 +92,8 @@ it("shows nothing when there are none or the licence has none", async () => {
 });
 
 it.each([
-  ["no_user", /cannot be matched to this trace, as its model calls name no signed-in user/],
-  ["not_found", /No decisions of tool rules were matched to this trace/],
+  ["no_user", /cannot be matched to this trace, as its model calls name no signed-in user\. That is usually so when the agent uses an App key/],
+  ["not_found", /No decisions of tool rules were matched to this trace\. Only calls that a rule denied or asked about, or would have, are shown here/],
 ])("says why none are matched, and that there can be some: %s", async (reason, text) => {
   agentTracingService.toolDecisions.mockResolvedValue({ data: [], has_more: false, missing_reason: reason });
   show();

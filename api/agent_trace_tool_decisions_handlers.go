@@ -52,7 +52,7 @@ type AgentTraceToolDecisionList struct {
 
 // listAgentTraceToolDecisions godoc
 // @Summary List what tool rules decided in an agent session (Enterprise)
-// @Description What tool rules denied or asked about in the coding sessions of the trace, or would have (mode log_only), oldest first. match says how near a decision could be placed: step (the step has its tool call ID), turn (the turn has its turn ID) or session (only the coding session is the same). Decisions match by the IDs that the client reported, within one App, user, session and agent type, never by time. These IDs are no proof. missing_reason says why there are none: no_coding_session, no_user (the model calls name no signed-in user, as with a shared App key) or not_found. Needs permission to read tool decisions as well as traces.
+// @Description What tool rules denied or asked about in the coding sessions of the trace, or would have (mode log_only), oldest first. match says how near a decision could be placed: step (the step has its tool call ID), turn (the turn has its turn ID) or session (only the coding session is the same). Decisions match by the IDs that the client reported, within one App, user, session and agent type, never by time. These IDs are no proof. missing_reason says why there are none: no_coding_session, no_user (the model calls name no signed-in user, as usually with an App key instead of the developer's sign-in) or not_found. Needs permission to read tool decisions as well as traces.
 // @Tags agent-tracing
 // @Produce json
 // @Param session_id path string true "Session id (UUID)"

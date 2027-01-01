@@ -13,9 +13,9 @@ export const MATCH_TEXT = {
 // agent that is not a coding agent (no_coding_session) has none to expect.
 export const MISSING_TEXT = {
   no_user:
-    "Decisions of tool rules cannot be matched to this trace, as its model calls name no signed-in user. That is so with an App key that several people share.",
+    "Decisions of tool rules cannot be matched to this trace, as its model calls name no signed-in user. That is usually so when the agent uses an App key instead of the developer's sign-in.",
   not_found:
-    "No decisions of tool rules were matched to this trace. They only match if the developer signed in to the agent through AI Studio and its model calls used the same App.",
+    "No decisions of tool rules were matched to this trace. Only calls that a rule denied or asked about, or would have, are shown here. They only match if the developer signed in to the agent through AI Studio and its model calls used the same App.",
 };
 
 export const indexDecisions = ({ data = [], has_more: hasMore = false, missing_reason: missing = null } = {}) => {

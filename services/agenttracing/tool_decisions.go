@@ -39,8 +39,8 @@ type NoDecisionsReason string
 
 const (
 	NoCodingSession NoDecisionsReason = "no_coding_session" // no coding agent made its calls
-	// NoSignedInUser: the calls name no user, as with an App key that several
-	// people share.
+	// NoSignedInUser: the calls name no user, as usually with an App key
+	// instead of the developer's sign-in.
 	NoSignedInUser NoDecisionsReason = "no_user"
 	// NoDecisionsFound: none is stored with the App, user, session and agent type.
 	NoDecisionsFound NoDecisionsReason = "not_found"
