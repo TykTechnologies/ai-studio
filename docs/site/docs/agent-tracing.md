@@ -8,6 +8,8 @@ You can then:
 - export it as JSON or Markdown;
 - send it to any OpenTelemetry (OTLP) backend, such as Langfuse, Datadog LLM Observability, Grafana Tempo or Honeycomb.
 
+To see what coding agents cost, use Coding sessions instead. [Agent Traces and Coding Sessions](./agent-traces-and-coding-sessions.md) says when to use which, and how the two are linked.
+
 The agent needs no SDK. Declaring a session and an agent name with a few request headers makes the traces sharper; see [Getting better traces](#getting-better-traces).
 
 Available in **Enterprise Edition** only.
@@ -27,7 +29,7 @@ Available in **Enterprise Edition** only.
    - Edge gateways send them to Studio in their analytics pulse, every 10 seconds, in chunks of at most 4 MB.
    - Events are encrypted at rest from the moment they are staged.
 3. **Assembly.** One Studio replica, the holder of the `agent_trace_assembler` lease, turns staged events into sessions, turns and spans, after a 30-second settle window. It also links calls that belong together (see [Correlation and confidence](#correlation-and-confidence)) and closes idle turns and sessions.
-4. **Reading and export.** Admins see sessions under **Agent Sessions** in the admin UI. Optionally, the exporter sends finished turns over OTLP.
+4. **Reading and export.** Admins see sessions under **Agents → Agent traces** in the admin UI. Optionally, the exporter sends turns that have ended over OTLP.
 
 ### What the gateway can and cannot see
 
@@ -58,7 +60,7 @@ AGENT_TRACING_ENABLED=true
 AGENT_TRACING_KEY=env-specific-long-random-value
 ```
 
-Once tracing runs, the **Agent Sessions** page appears in the admin UI. Edge gateways start capturing when all of these hold:
+Once tracing runs, the **Agent traces** page appears in the admin UI, under **Agents**. Edge gateways start capturing when all of these hold:
 
 - they run an Enterprise build;
 - they have a valid licence;
@@ -72,7 +74,7 @@ An edge sends captured content only over a verified TLS connection to Studio. Wi
 Edges receive the content settings and the fingerprint key from Studio in their configuration sync. Studio sends the key encrypted with `MICROGATEWAY_ENCRYPTION_KEY`, and the edge holds it in memory only.
 
 ::: warning Edge trust
-An edge's token (`EDGE_AUTH_TOKEN`) reaches one namespace: an edge token is bound to one, and the shared `GRPC_AUTH_TOKEN` serves the default namespace only (from 2.4.0). Within that namespace, anyone holding the token can register as any edge ID, receive the namespace's configuration with its secrets (the credentials are decryptable with `MICROGATEWAY_ENCRYPTION_KEY`, which every edge holds; plugin configuration, which is not treated as secret, needs only the token), and report captures and analytics for the namespace's Apps. Those captures then appear in Agent Sessions as that namespace's traffic. Treat each edge token as a secret for its namespace: see [Edge tokens and namespaces](/docs/edge-gateways#edge-tokens-and-namespaces).
+An edge's token (`EDGE_AUTH_TOKEN`) reaches one namespace: an edge token is bound to one, and the shared `GRPC_AUTH_TOKEN` serves the default namespace only (from 2.4.0). Within that namespace, anyone holding the token can register as any edge ID, receive the namespace's configuration with its secrets (the credentials are decryptable with `MICROGATEWAY_ENCRYPTION_KEY`, which every edge holds; plugin configuration, which is not treated as secret, needs only the token), and report captures and analytics for the namespace's Apps. Those captures then appear in Agent traces as that namespace's traffic. Treat each edge token as a secret for its namespace: see [Edge tokens and namespaces](/docs/edge-gateways#edge-tokens-and-namespaces).
 :::
 
 ### Keys and rotation
@@ -93,7 +95,7 @@ Data sealed under either key stays readable. Nothing re-encrypts old content, so
 
 | Permission | Allows |
 |---|---|
-| `traces:read` | Agent Sessions: lists, transcripts and timelines (metadata), search over names and metadata |
+| `traces:read` | Agent traces: lists, transcripts and timelines (metadata), search over names and metadata |
 | `trace-content:read` | Reading captured content: payloads, previews, content search and exports with content. Marked sensitive. |
 | `traces:execute` | Exports |
 | `traces:delete` | Purging a session, erasing an end user |
@@ -101,7 +103,9 @@ Data sealed under either key stays readable. Nothing re-encrypts old content, so
 
 The default Viewer, Editor and Auditor roles do not include `trace-content:read`. Grant it deliberately.
 
-End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
+End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user`, `on_behalf_of` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. So someone with only `traces:read` who already knows a person's id, email address or session id can find that person's sessions and pseudonym. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
+
+A pseudonym can also be connected to a person by someone who has `analytics:read` or `proxy-logs:read` as well as `traces:read`. See [Privacy](./agent-traces-and-coding-sessions.md#privacy) for how, and for which built-in roles can.
 
 ### Content access needs the audit trail
 
@@ -204,7 +208,7 @@ All variables are read at start-up. An invalid value keeps the default and logs 
 | `AGENT_TRACING_MIN_LINK_CONFIDENCE` | `weak` | Weakest confidence used as a parent edge |
 | `AGENT_TRACING_TOOL_MATCH_WINDOW` | `300s` | How long after a model asks for a tool its execution can match |
 | `AGENT_TRACING_CLOCK_SKEW_TOLERANCE` | `2s` | Allowed clock difference between gateways |
-| `AGENT_TRACING_TURN_IDLE_TIMEOUT` | `5m` | A turn closes after this long without activity |
+| `AGENT_TRACING_TURN_IDLE_TIMEOUT` | `5m` | How long a turn may go without a call before it is closed, and how long an ended turn waits before it is [exported](#when-a-turn-is-exported) |
 | `AGENT_TRACING_SESSION_IDLE_TIMEOUT` | `30m` | A session closes after this long without activity (per-App override) |
 | `AGENT_TRACING_SESSION_MAX_DURATION` | `4h` | An inferred session this old continues in a new session at its next turn |
 | `AGENT_TRACING_SESSION_MAX_SPANS` | `5000` | An inferred session with this many spans continues in a new session at its next turn |
@@ -213,7 +217,7 @@ All variables are read at start-up. An invalid value keeps the default and logs 
 | `AGENT_TRACING_BAGGAGE_ALLOWLIST` | `session.id` | W3C baggage keys forwarded upstream; `none` forwards none. Applies in every edition. |
 | `AGENT_TRACING_METADATA_RETENTION_DAYS` | `30` | How long sessions, turns and spans are kept |
 | `AGENT_TRACING_PAYLOAD_RETENTION_DAYS` | `7` | How long content is kept; never longer than metadata |
-| `AGENT_TRACING_CORRELATION_KEY_TTL` | `24h` | Lifetime of correlation index entries |
+| `AGENT_TRACING_CORRELATION_KEY_TTL` | `24h` | Lifetime of correlation index entries. It does not apply to [Claude Code's turns](#turns-of-claude-code) |
 | `AGENT_TRACING_STORE_SAMPLE_RATE` | `1.0` | Share of sessions stored, decided per session |
 | `AGENT_TRACING_EXPORTERS_FILE` | empty | OTel exporters file; empty means no export |
 | `AGENT_TRACING_EXPORT_SEMCONV_PROFILE` | `genai-1.41` | Attribute mapping profile, or a path to a mapping YAML. An unknown profile name falls back to the default with a warning; an unreadable file turns export off. |
@@ -221,7 +225,7 @@ All variables are read at start-up. An invalid value keeps the default and logs 
 | `AGENT_TRACING_EXPORT_GATEWAY_EVENTS` | `events` | `spans` exports gateway decisions as child spans instead of span events |
 | `AGENT_TRACING_EXPORT_CONTENT` | `none` | Phase 2: `reference` and `inline` are not built yet. They log a warning and export metadata only. |
 | `AGENT_TRACING_EXPORT_MAX_ATTRIBUTE_BYTES` | `16384` | Longest exported attribute value |
-| `AGENT_TRACING_EXPORT_MAX_DELAY` | `30s` | Longest a finished turn waits before export |
+| `AGENT_TRACING_EXPORT_MAX_DELAY` | `30s` | No effect any more. It is still read and checked, so an existing setting does no harm. A value other than `30s` logs a warning at start. See [When a turn is exported](#when-a-turn-is-exported) |
 | `AGENT_TRACING_EXPORT_INFERRED_SESSION_AS_SESSION_ID` | `true` | Put inferred sessions' ids in `session.id` |
 | `AGENT_TRACING_EXPORT_CONVERSATION_ID_FALLBACK` | `never` | `inferred` also fills `gen_ai.conversation.id` from inferred sessions |
 | `AGENT_TRACING_EXPORT_USER_ID_MODE` | `hashed` | How the end user is sent as `user.id`: `off`, `hashed` (a keyed pseudonym) or `raw`; see [Privacy](#privacy-and-erasure). The earlier `AGENT_TRACING_EXPORT_INCLUDE_USER_ID` still applies when this is unset: `true` means `raw`, `false` means `off`. |
@@ -241,7 +245,7 @@ Edges read only the variables below. Everything else comes from Studio.
 | `AGENT_TRACING_FLUSH_MAX_EVENTS` | `500` | Events per flush |
 | `AGENT_TRACING_CHUNK_MAX_BYTES` | 4 MiB | Largest chunk per pulse; values over 8 MiB fall back to the default |
 | `AGENT_TRACING_BAGGAGE_ALLOWLIST` | `session.id` | As on Studio |
-| `AGENT_TRACING_KEEP_LIVE_SPAN` | `false` | Keep this edge's own OTel span for captured calls while Studio exports assembled spans; see [How export runs](#opentelemetry-export) |
+| `AGENT_TRACING_KEEP_LIVE_SPAN` | `false` | Keep this edge's own OTel span for captured calls while Studio exports assembled spans; see [How export runs](#how-export-runs) |
 | `AGENT_TRACING_COMPAT_HEADERS`, `AGENT_TRACING_HARNESS_SESSION_HEADERS` | as on Studio | Declared-context sources the edge reads |
 | `AGENT_TRACING_PROPAGATE_LLM_PROVIDERS`, `AGENT_TRACING_PROPAGATE_HTTP_UPSTREAMS`, `AGENT_TRACING_PROPAGATE_MCP` | `true` | Outbound trace context, as on Studio |
 | `AGENT_TRACING_OPENAI_CLIENT_REQUEST_ID` | `true` | As on Studio |
@@ -289,11 +293,13 @@ AI Studio marks a name that was not verified: "(asserted by the agent)", "(decla
 **Names the client declared.** Some names on a session are only the client's own word. AI Studio marks them "(declared, not verified)":
 
 - **The end user**, also when it is shown as a pseudonym. The session API and the JSON export say `declared` in `end_user_verification`. The exception is an end user who is also the `on_behalf_of` user: the name is shown once, with the mark of the `on_behalf_of` user, if it has one.
-- **Agent names** from the `X-Tyk-Agent-Name` or `X-Tyk-Agent-Path` header, from the [compatible header](#compatible-headers) `Helicone-Session-Path`, from baggage, or of a coding tool recognized by its request headers. The mark is on the sessions list, the session's summary, the timeline, the sub-agents in the transcript and the Markdown export. The JSON export has `declared` on each agent.
+- **Agent names** from the `X-Tyk-Agent-Name` or `X-Tyk-Agent-Path` header, from the [compatible header](#compatible-headers) `Helicone-Session-Path`, from baggage, or of a coding tool recognized by its request headers, unless its type was verified (see below). The mark is on the sessions list, the session's summary, the timeline, the sub-agents in the transcript and the Markdown export. The JSON export has `declared` on each agent.
+
+**Claude Code, Codex and OpenCode can be verified.** The session's summary and the timeline show "(verified)" when a sign-in token or a registered agent's credential established the [agent type](./coding-agents.md#which-agent-type-wins) on every model call of the agent and its sub-agents. This verifies the agent type of the credential, not which program made the call. The first lane of the timeline can also hold calls that name no agent; it is marked verified only if those calls are too. While a page shows only part of a session, it says "(verified in the loaded steps)", and without any stored call "(verification not known)". The sessions list can't tell, so it says "(declared)": open the session to see. The Markdown export always says "(declared, not verified)".
 
 A name the client declares never replaces the acting agent, which comes from the call's token or key, or from an auth plugin.
 
-The session keeps the first `on_behalf_of` and `acting_agent` it sees, as it keeps the first end user. The session detail shows the `on_behalf_of` name as **User** and the agent as **Acting agent**, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
+A session takes its `on_behalf_of` and `acting_agent` together, from its first call that has either, so one of them can stay empty. Later calls don't change them. It keeps the first end user in the same way. The session detail shows the `on_behalf_of` name as **User** and the agent as **Acting agent**, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
 
 An agent that is never idle for that long (a bot working through a queue) would stay in one inferred session indefinitely. So an inferred session that reaches `AGENT_TRACING_SESSION_MAX_DURATION` (4 hours) or `AGENT_TRACING_SESSION_MAX_SPANS` (5,000 spans) closes at its next turn, and the following calls start a new inferred session. A turn is never split. The session detail links each part to the one before and after it (**Continued from** / **Continues in**). Declared sessions are never split: the client chose their id.
 
@@ -313,6 +319,17 @@ A turn starts when the model is called without tool results: a new user message 
 | `in_progress` | Still open |
 
 If the client sends a W3C `traceparent`, its trace id is the turn and is never split.
+
+#### Turns of Claude Code
+
+With its [hint headers](./coding-agents.md#turn-on-claude-code-s-hint-headers) on, Claude Code names the prompt that each call belongs to. That prompt is then the turn, for its sub-agents too. A coding session shows the same turns, with the exceptions below, under **Turns** on its [Context cost](./coding-agent-context-cost.md#look-at-a-session) tab, if the context ledger is on.
+
+- **A turn is not always something a person typed.** Claude Code can start one itself, for example when a sub-agent in the background finishes.
+- **Compaction and side requests**, such as the one for a title, name no prompt. They belong to the turn that started last before them, or else to the turn of the first prompt.
+- **A turn can look very long.** A compaction joins the turn before it even if that ended long ago, so a turn can show a duration of a day.
+- **One turn more than under Context cost:** if a session starts with side requests and no prompt follows within `AGENT_TRACING_TURN_IDLE_TIMEOUT`, they keep a turn of their own. Until then this turn is `in_progress` and is not exported.
+- **A side request that overlaps the next prompt** can appear one turn apart in the two views. The session's totals are the same.
+- **A resumed session** finds its earlier turns for 7 days, or for `AGENT_TRACING_METADATA_RETENTION_DAYS` if that is shorter.
 
 ### Correlation and confidence
 
@@ -412,11 +429,17 @@ curl https://studio.example.com/llm/rest/my-llm/v1/chat/completions \
 
 ## Reading traces
 
-**Agent Sessions** in the admin UI lists sessions with filters for:
+**Agent traces** in the admin UI lists sessions with filters for:
 
 - time, App, App owner, status and source;
 - models, tools and agents;
-- errors, cost, tokens and duration.
+- errors, cost, tokens and duration;
+- the session's external id, the end user, the user and the acting agent.
+
+**User** and **Acting agent**, under **More filters**, find the sessions with this [`on_behalf_of` user or acting agent](#sessions). They match the whole value, and case matters. For a session of several people, that is the first one only.
+
+- **If the User filter finds nothing, try End user.** The **User** column shows the end user when a session has no `on_behalf_of` user, but the **User** filter doesn't search end users.
+- **Reloading the page or going back clears both filters**, and the list shows all sessions again. AI Studio keeps these values out of the page's address on purpose.
 
 **User** is who the session was for: the [`on_behalf_of` user](#sessions), or else the end user the client declared. It is a dash when neither is known. The person who owns the App is shown separately, as **App owner**. The session detail also shows the declared end user, as **End user**, when it differs from the `on_behalf_of` user. The agents column shows the acting agent first, and below it the agent names the client declared, [marked as such](#sessions).
 
@@ -450,6 +473,12 @@ Captured text renders as plain Markdown:
 - raw HTML is never rendered;
 - links show their target.
 
+### Request ID and proxy log
+
+Every model call has the gateway's [request ID](./proxy.md#request-ids), whether or not a guardrail acted. The details of the call show it under **Request log**, with **View log** if you have `proxy-logs:read` and `apps:read`. In the API and the OpenTelemetry export it is `tyk.request.id`.
+
+The other way round, the proxy log API returns the call's trace ID and step ID. See [Request IDs](./proxy.md#request-ids).
+
 ### API
 
 All routes are under `/api/v1/agent-tracing` and answer with `Cache-Control: no-store`. Personal data, such as an end user or external session id, goes only in POST bodies, never in URLs.
@@ -462,7 +491,10 @@ All routes are under `/api/v1/agent-tracing` and answer with `Cache-Control: no-
 | `GET /spans/{span_id}/payloads/{part}?app_id=` | `trace-content:read` |
 | `GET /sessions/{id}/export`, `GET /traces/{trace_id}/export?app_id=` | `traces:execute` |
 | `DELETE /sessions/{id}`, `POST /purge` | `traces:delete` |
+| `GET /sessions/{id}/coding-sessions`, `GET /spans/{span_id}/coding-calls?app_id=` | `traces:read` and `analytics:read`; see [Agent Traces and Coding Sessions](./agent-traces-and-coding-sessions.md#api) |
 | `GET /config` | `traces:read` |
+
+`acting_agent` is a filter of both `GET /sessions` and `POST /sessions/query`. `on_behalf_of` is personal data, so it is accepted only in the body of `POST /sessions/query`; in the address of `GET /sessions` it answers `400`. Each can have at most 255 characters.
 
 ### Exports
 
@@ -536,13 +568,48 @@ A bad exporters file turns export off, not tracing.
 
 **Resource.** Exported spans and agent metrics carry `service.name` (`tyk-ai-studio`), `service.version`, `service.instance.id` (the exporting Studio node), `tyk.edition` (`ent`) and `tyk.plane` (`control`). These are the same resource attributes as Studio's own traces. As for those, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override or extend them.
 
-**How export runs:**
+#### How export runs
 
 - One replica exports, the holder of the `agent_trace_export` lease.
-- A turn is exported once, after it closes and settles. Spans that arrive later are stored, not resent.
+- A turn is exported once, [after it has ended and been quiet for a while](#when-a-turn-is-exported). Calls that join it later are stored, but not exported.
 - The exported LLM span carries the gateway span id the provider already saw as its parent.
 - While export runs, Studio and edge gateways leave out their own live proxy span for captured calls, so each call appears once.
 - An edge that sends its own OTel spans to a **different collector** than Studio's export (a regional backend, say) would then get nothing for captured calls. Set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on that edge: it keeps its live span, under its own span id and with a link to the gateway span id the assembled span is exported under, carrying metadata only. The kept span has no failover or fallback attributes; the assembled span carries those. Do not set it when the edge and Studio export to the same collector, or each call appears twice.
+
+#### When a turn is exported
+
+A turn is exported once, as a whole, when it has ended **and** has had no new call for `AGENT_TRACING_TURN_IDLE_TIMEOUT` (5 minutes by default). A turn ends when:
+
+- the model answers without asking for tools;
+- the session's next turn starts;
+- it has had no call for that same time.
+
+So a turn usually reaches your tracing backend a little over 5 minutes after its last call. It takes longer when the session's next turn ended it, because the wait then starts at that next turn. In AI Studio you see its calls sooner. The wait is there because a turn can go on after the main answer: a Claude Code sub-agent in the background keeps making calls in the turn that started it.
+
+::: warning The export is not a complete audit record
+Calls that join a turn after it was exported are stored in AI Studio but not exported. The traces in AI Studio have these calls, but they aren't a complete audit record either: sampling, a full capture queue, retention and purges leave calls out.
+:::
+
+A call can join a turn that was already exported when it finishes too late for the wait, and the client names its turns (Claude Code's prompt ID, Codex's turn ID or a client trace). Examples are:
+
+- a long tool run, or an agent that waits for a permission;
+- a background sub-agent that was silent for that long, or that makes a long call after a shorter pause;
+- Claude Code's `/compact`, long after the answer;
+- a client that uses a turn ID again.
+
+With other clients, such a call starts a new turn, which is exported.
+
+**Changing the timeout.** A shorter one exports turns sooner, but more late calls are missing from the export. A longer one catches later calls, but every turn arrives later.
+
+- The setting also decides when AI Studio closes a turn that is still waiting, for example for a tool result. So it changes how such turns appear in AI Studio too.
+- A call counts once it has finished and been assembled, about 30 seconds later (up to about 10 seconds more through a Microgateway). So with 5 minutes, the pause and the next call together can take about 4.5 minutes. A value near 30 seconds covers almost nothing.
+
+Two more limits:
+
+- **A turn that never pauses for that long** during the whole `AGENT_TRACING_METADATA_RETENTION_DAYS` is deleted before it is exported.
+- **A call can move to another turn after it was exported**, when an earlier Claude Code prompt arrives late. It keeps the old trace ID in your backend, and can be exported again under the new one.
+
+#### What is exported
 
 **Content is never exported.** Export sends metadata only: `AGENT_TRACING_EXPORT_CONTENT` is `none`, and content export is Phase 2. Every attribute that can carry content is dropped. This covers the `gen_ai` message and tool content attributes, `tyk.error.body`, `http.*.body.content`, datasource queries and results, and plugin content.
 
@@ -811,7 +878,7 @@ A session can have calls for more than one end user.
 
 **The audit trail has two entries.** `started` is written before anything is deleted and lists the sessions found. `completed` has what was changed: the sessions, the deleted rows and the number of other people's calls that lost content. If an erasure stops part-way, the second entry says `incomplete`, or is missing when AI Studio itself stopped. In both cases run the erasure again, and check the sessions that `started` lists: after a partial erasure, one can be left that the second run can no longer find.
 
-**An erasure holds up the assembly of captured calls, not the calls themselves.** Agents keep working, and their calls are still captured. While the erasure plans, changes a session or finishes, new calls don't appear on **Agent Sessions**, and other purges wait. Assembly can go on between these steps. How long a step takes depends on how many calls the person has and how many spans the App has. In our tests on PostgreSQL no step took more than 10 seconds, with 20,000 calls in shared sessions, 40,000 more waiting to be assembled and up to 3 million other spans in the App. One case took longer: 16 seconds, with 40,000 waiting calls of as many users, all in the person's client trace, and 2,000 stored sessions of these users.
+**An erasure holds up the assembly of captured calls, not the calls themselves.** Agents keep working, and their calls are still captured. While the erasure plans, changes a session or finishes, new calls don't appear on **Agent traces**, and other purges wait. Assembly can go on between these steps. How long a step takes depends on how many calls the person has and how many spans the App has. In our tests on PostgreSQL no step took more than 10 seconds, with 20,000 calls in shared sessions, 40,000 more waiting to be assembled and up to 3 million other spans in the App. One case took longer: 16 seconds, with 40,000 waiting calls of as many users, all in the person's client trace, and 2,000 stored sessions of these users.
 
 **What an erasure doesn't cover:**
 
@@ -823,6 +890,8 @@ A session can have calls for more than one end user.
 - **A tool call still waiting to be assembled, in a session of its own**, when only the tool's name connects it to one of the person's calls. A waiting tool call without a session or user loses its content if one of these calls asked for that tool, as long as AI Studio still knows what that call asked for: while the call is waiting itself, or for as long as its entries in the correlation index are kept (`AGENT_TRACING_CORRELATION_KEY_TTL`, 24 hours by default).
 - **Request logs without a span**, for calls that were not sampled or whose span has expired. They follow the retention of the request logs.
 - **Waiting calls that can't be decrypted**, because the key they were sealed with was removed. They are deleted unread when their retention ends.
+- **Coding sessions, usage records, the context ledger, tool decisions and compliance events.** They stay, and so do the proxy logs of the erased calls, without their bodies.
+- **The IDs that match these records to exported calls.** Usage records and proxy logs keep the call's step, request and session IDs next to the user; a proxy log also keeps the trace ID. With one of them, a call that was already exported can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. **Delete the person's data in your tracing backend too.**
 - **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:

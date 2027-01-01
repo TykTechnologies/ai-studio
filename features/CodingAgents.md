@@ -22,6 +22,8 @@ What a session's context was made of: [ContextLedger.md](ContextLedger.md).
 | Metrics | `metrics/agentident.go` |
 | UI | `ui/admin-frontend/src/admin/pages/CodingSessions.js`, `CodingSessionDetail.js`, `AgentTypes.js`, `components/coding-agents/` |
 
+**Links to agent traces** (TAS-156, Enterprise): [AgentTracing.md](AgentTracing.md#read-export-ui). **User docs:** `docs/site/docs/agent-traces-and-coding-sessions.md`. The admin menu's group is called **Agents**.
+
 ## Terms
 
 - **AgentType:** a class of agent software, such as `claude_code`. An entry of the catalog (`agent_types`). Records, sign-in bindings and policy assignments hold its ID as a plain string.
@@ -89,7 +91,8 @@ The proxy log lists read `agent_version_flag`, `agent_type_mismatch` and `manage
 | Route | Permission |
 |---|---|
 | `GET /analytics/coding-sessions` | `analytics` read; the `session_id` filter also needs `proxy-logs` read |
-| `GET /analytics/coding-sessions/{id}`, `/{id}/calls` | `analytics` read |
+| `GET /analytics/coding-sessions/{id}`, `/{id}/calls` | `analytics` read; the trace fields of the calls also need `traces` read |
+| `GET /analytics/coding-sessions/{id}/traces` | `analytics` and `traces` read (Enterprise) |
 
 `session_id` and a call's `request_id` are only in the answer with `proxy-logs` read. No route returns content.
 
@@ -137,11 +140,12 @@ Studio stores no path, diff, commit message or pull request. Which commits belon
 
 `agentspan` puts `tyk.turn.id`, `tyk.session.parent_external_id`, `tyk.subagent.id`, `tyk.request.class` and `tyk.session.autonomy` on the live hop span. Unknown values are left out. They are for spans only: IDs never become metric labels.
 
-Three known differences to the agent trace, kept on purpose:
+Four known differences to the agent trace, kept on purpose:
 
 1. **OpenCode v2 sub-agent:** the live `gen_ai.conversation.id` is its own session, the trace's is the root session, so that a run is one trace.
 2. **`X-Tyk-Session-Id` from a coding agent:** the live span has the agent's own ID, the trace the header's.
 3. **Codex sub-agent:** the live `tyk.turn.id` and the chat record have the root turn, the trace its own.
+4. **Claude Code's compaction and side requests:** the chat record and the live span have no turn, the trace puts them in the turn that started last before them.
 
 ## Metrics
 

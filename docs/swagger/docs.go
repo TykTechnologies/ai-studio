@@ -177,7 +177,7 @@ const docTemplate = `{
         },
         "/agent-tracing/sessions": {
             "get": {
-                "description": "Sessions in a time range (default the last 24 h), newest first, with the spec §6.1 filters and cursor pagination. end_user and external_id are refused here: use POST /agent-tracing/sessions/query so they stay out of URLs.",
+                "description": "Sessions in a time range (default the last 24 h), newest first, with the spec §6.1 filters and cursor pagination. end_user, external_id and on_behalf_of are refused here: use POST /agent-tracing/sessions/query so they stay out of URLs.",
                 "produces": [
                     "application/json"
                 ],
@@ -220,6 +220,12 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Agent name",
                         "name": "agent",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Agent that made the calls for a user, exactly as the session shows it (see the query endpoint)",
+                        "name": "acting_agent",
                         "in": "query"
                     },
                     {
@@ -332,7 +338,7 @@ const docTemplate = `{
         },
         "/agent-tracing/sessions/query": {
             "post": {
-                "description": "The sessions list with every filter in the body, including end_user and external_id.",
+                "description": "The sessions list with every filter in the body, including end_user, external_id and on_behalf_of. on_behalf_of and acting_agent match exactly, and a session takes both together, from its first call that has either: one of them can stay empty, and later calls do not change them.",
                 "consumes": [
                     "application/json"
                 ],
@@ -441,6 +447,77 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent-tracing/sessions/{session_id}/coding-sessions": {
+            "get": {
+                "description": "The coding-agent sessions that made the session's model calls, newest first. A session that another one started is listed too, with its parent_id. Needs permission to read analytics as well as traces.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-tracing"
+                ],
+                "summary": "List the coding sessions of an agent session (Enterprise)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session id (UUID)",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Sessions per page (default and at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentTraceCodingSessionList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "403": {
@@ -702,6 +779,138 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent-tracing/spans/{span_id}/coding-calls": {
+            "get": {
+                "description": "The usage records of one model call, oldest first, with the coding-agent session that made each. Failover attempts share a span, so there can be several: last marks the latest. Only the latest 100 are listed; total_count is of all. Needs permission to read analytics as well as traces.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-tracing"
+                ],
+                "summary": "List the usage records of an agent span (Enterprise)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Span id (16 lowercase hex)",
+                        "name": "span_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "App the span belongs to (ids are unique per App)",
+                        "name": "app_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentSpanCallList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent-tracing/spans/{span_id}/context-cost": {
+            "get": {
+                "description": "Size and cost of a tool result in the coding-agent session that asked for the tool: in the call that first sent it, and in the later calls that sent it again. The figures are those of /analytics/coding-sessions/{id}/tool-calls, from the context ledger, which covers edge traffic only. missing_reason says why there are none: no_tool_call_id, no_coding_session, ledger_off (now), not_covered, expired or no_result. Needs permission to read analytics as well as traces.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-tracing"
+                ],
+                "summary": "Get what a tool step's result cost in context (Enterprise)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Span id of a tool step (16 lowercase hex)",
+                        "name": "span_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "App the span belongs to (ids are unique per App)",
+                        "name": "app_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentSpanContextCost"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Tracing is off, or busy: then try again after the seconds in Retry-After",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1130,6 +1339,120 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent-types/{id}/session-caps": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What one session of the agent type may spend, in any project or none. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "session-caps"
+                ],
+                "summary": "Get an agent type's session spend caps",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SessionCapsResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces every cap of the agent type; an empty list removes them. As PUT /projects/{id}/session-caps. The type may be one the client only declares or the gateway detected, so a client that hides its type is not capped by it. A discovered type with a cap stays in the catalog. Needs agent-types write. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "session-caps"
+                ],
+                "summary": "Set an agent type's session spend caps",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Caps",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SessionCapsBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SessionCapsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -1682,7 +2005,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "One session with its usage, which includes the sessions it started. session_id is only there with permission to read the proxy logs.",
+                "description": "One session with its usage, which includes the sessions it started, and the rules it ran under (governance). incomplete says that calls that could belong to it are deleted by now. session_id is only there with permission to read the proxy logs, and governance.session_cap only with permission to read the settings it can come from; governance.session_cap_needs names what is missing.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1795,7 +2118,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those.",
+                "description": "The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those. With permission to read traces, and while agent tracing is on (Enterprise), each call also has trace_session_id and trace_span_id, or trace_missing_reason.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2135,6 +2458,82 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "Busy: try again after the seconds in Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/coding-sessions/{id}/traces": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The agent trace sessions with calls of the session or of the sessions it started, newest first. missing_reason says why there are none: tracing_off (now), not_traced, expired, or unavailable when that is not known. Needs permission to read traces as well as analytics.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the agent traces of a coding-agent session (Enterprise)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Traces per page (default and at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionTraceList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
                         }
@@ -20575,6 +20974,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
                     }
                 }
             }
@@ -31804,6 +32209,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
                     }
                 }
             }
@@ -31988,7 +32399,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the settings sent; omitted ones stay. Needs projects write or a Lead role on the project, as the member's allocation does. Enterprise.",
+                "description": "Changes the settings sent; omitted ones stay. Needs projects write or a Lead role on the project, as the member's allocation does; the mode needs projects write. Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
@@ -32051,6 +32462,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -32180,6 +32597,120 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/session-caps": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What one coding session in the project may spend, as protection against runaway sessions. Projects read, or a Lead or Coordinator role on the project. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "session-caps"
+                ],
+                "summary": "Get a project's session spend caps",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SessionCapsResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces every cap of the project; an empty list removes them. A session is what the coding agent names one, within its App and its verified user. Hub-managed Enterprise Microgateways refuse its next request once it has spent the cap; Studio's embedded gateway does not enforce caps. A request without a session or a verified user is not capped. If the project and the agent type have a cap, the lower one applies. A cap with the autonomy_class autonomous counts for sessions that the agent says run without a person, such as claude -p and codex exec, beside the one for every session: the lower one applies. The agent says so itself, so a hard limit for CI needs an App or agent identity of its own, with a budget. A cap is no budget: a client that starts another session gets a new count. Needs projects write. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "session-caps"
+                ],
+                "summary": "Set a project's session spend caps",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Caps",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SessionCapsBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SessionCapsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -32818,6 +33349,206 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/retention-removed": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For each data set, the UTC midnight before which records were deleted, null when none were. Pages that list records say so for a period that reaches further back. Every administrator can read it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "retention"
+                ],
+                "summary": "Get before when records were removed by retention",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RetentionRemovedResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/retention-runs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The last runs that had something to delete or failed, the latest first. A pass that finds nothing to do has none. An error can hold SQL that repairs the problem. Full administrators only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "retention"
+                ],
+                "summary": "List the last purges",
+                "parameters": [
+                    {
+                        "enum": [
+                            "llm_chat_records",
+                            "proxy_logs",
+                            "compliance_events"
+                        ],
+                        "type": "string",
+                        "description": "Only this data set",
+                        "name": "dataset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "How many (default 20, at most 100)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RetentionRunList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/retention-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "How long chat records, proxy logs and compliance events are kept, the shortest period allowed and what needs it, and what the purge does now. By default everything is kept. The purge deletes whole UTC days, so a record is kept for at least the period. Full administrators only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "retention"
+                ],
+                "summary": "Get how long records are kept",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RetentionSettingsResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/retention-settings/preview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "How many records the purge would delete now, and from when, if a data set were kept for that many days. Changes nothing. It counts up to 1,000,000 records, and stops after 2 seconds: records is null then. up_to is true when some of the chat records counted can stay for now: those of a day that has its daily total are deleted next, or, when the day needs a repair, once it is repaired. Full administrators only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "retention"
+                ],
+                "summary": "Preview what a retention period would delete",
+                "parameters": [
+                    {
+                        "enum": [
+                            "llm_chat_records",
+                            "proxy_logs",
+                            "compliance_events"
+                        ],
+                        "type": "string",
+                        "description": "Data set",
+                        "name": "dataset",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Period in days",
+                        "name": "days",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RetentionPreviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -43287,6 +44018,273 @@ const docTemplate = `{
                 }
             }
         },
+        "/vendor-identities/{vendor}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Those with imported use or a mapping, with the Studio user that each is mapped to (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "List the users of a vendor that reports user names",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Vendor, one with no_email in the list of connectors",
+                        "name": "vendor",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Part of the user name, or of the Studio user's name or email address",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Only users without a Studio user",
+                        "name": "unmapped",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page, from 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Users per page, at most 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorIdentitiesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/vendor-identities/{vendor}/import": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Each line has a user name of the vendor and the email address of a Studio user. Lines that cannot be used are left out and named in the answer; a user who is mapped already gets the user in the file (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Map many users of a vendor from a CSV file",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Vendor",
+                        "name": "vendor",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "CSV",
+                        "name": "file",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorIdentityImportInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorIdentityImportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/vendor-identities/{vendor}/{id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Counts for all days, also those imported before. It ends when the Studio user is deleted (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Say which Studio user a vendor's user is",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Vendor",
+                        "name": "vendor",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The vendor's id of the user",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Studio user",
+                        "name": "user",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.VendorIdentityInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "tags": [
+                    "vendor-usage"
+                ],
+                "summary": "Remove the Studio user of a vendor's user",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Vendor",
+                        "name": "vendor",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The vendor's id of the user",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/vendors/embedders": {
             "get": {
                 "security": [
@@ -45226,6 +46224,80 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/vcs-report": {
+            "post": {
+                "description": "The repository and revision a coding agent's session works on (Enterprise). For tyk-ai. It counts for the calls of the session that have no X-Tyk-Vcs headers, from now on. A report without a repository removes the one before. Whose session it is comes from the sign-in token.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Report the working copy of a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The agent's name in its sign-in URL, such as claude-code",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The working copy",
+                        "name": "report",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.VCSReportInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Stored"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -45788,6 +46860,78 @@ const docTemplate = `{
                 }
             }
         },
+        "api.AgentSpanCall": {
+            "type": "object",
+            "properties": {
+                "coding_session_id": {
+                    "description": "CodingSessionID is the session that made the call, null for none.",
+                    "type": "integer"
+                },
+                "id": {
+                    "description": "as in /analytics/coding-sessions/{id}/calls",
+                    "type": "integer"
+                },
+                "last": {
+                    "description": "Last is set on the latest one.",
+                    "type": "boolean"
+                },
+                "llm_id": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "time": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AgentSpanCallList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.AgentSpanCall"
+                    }
+                },
+                "total_count": {
+                    "description": "TotalCount can be more than Data has. The list has no pages, so it has no\nmeta either.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.AgentSpanContextCost": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "description": "Data has the rows that /analytics/coding-sessions/{id}/tool-calls has for the\ntool call, without screening_hits. There are several when the result came\nagain in another place, as after a compaction.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionToolCall"
+                    }
+                },
+                "missing_reason": {
+                    "description": "MissingReason is only there when Data is empty.",
+                    "type": "string",
+                    "enum": [
+                        "no_tool_call_id",
+                        "no_coding_session",
+                        "ledger_off",
+                        "not_covered",
+                        "expired",
+                        "no_result"
+                    ]
+                },
+                "raw_expired_on": {
+                    "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are\ngone, null while they are there.",
+                    "type": "string"
+                }
+            }
+        },
         "api.AgentStatusResponse": {
             "type": "object",
             "properties": {
@@ -45800,6 +46944,48 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "api.AgentTraceCodingSession": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "calls": {
+                    "description": "Calls is how many of the session's own calls are in the trace.",
+                    "type": "integer"
+                },
+                "first_call_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "description": "as in /analytics/coding-sessions",
+                    "type": "integer"
+                },
+                "parent_id": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AgentTraceCodingSessionList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.AgentTraceCodingSession"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
                 }
             }
         },
@@ -47001,6 +48187,23 @@ const docTemplate = `{
                 }
             }
         },
+        "api.BudgetLogOnlyHits": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "first_seen_at": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                }
+            }
+        },
         "api.BudgetSettings": {
             "type": "object",
             "properties": {
@@ -47021,6 +48224,37 @@ const docTemplate = `{
                     "items": {
                         "type": "integer"
                     }
+                },
+                "edges_without_log_only_budgets": {
+                    "description": "EdgesWithoutLogOnlyBudgets lists those Microgateways, only for callers\nwho may list Microgateways (edges:read, as GET /edges).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
+                "log_only_hits": {
+                    "description": "LogOnlyHits are the requests that log-only mode let through in the\ncurrent budget period, up to an hour late; left out when there are none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.BudgetLogOnlyHits"
+                        }
+                    ]
+                },
+                "mode": {
+                    "description": "Mode is \"enforce\" (requests over the budget are refused) or \"log_only\"\n(they go on and are counted). Teams and projects have none: their\nenforcement setting is with their budget.",
+                    "type": "string",
+                    "enum": [
+                        "enforce",
+                        "log_only"
+                    ]
+                },
+                "mode_available": {
+                    "description": "ModeAvailable says whether the mode of this budget can be changed here.",
+                    "type": "boolean"
+                },
+                "some_edges_without_log_only_budgets": {
+                    "description": "SomeEdgesWithoutLogOnlyBudgets says that a connected Microgateway\npredates log-only mode: it counts no hits, and applies a change of the\nmode of an App's, LLM's or project member's budget only once it gets its\nconfiguration again. Left out when it could not be checked.",
+                    "type": "boolean"
                 }
             }
         },
@@ -47041,6 +48275,14 @@ const docTemplate = `{
                     "items": {
                         "type": "integer"
                     }
+                },
+                "mode": {
+                    "description": "Mode is \"enforce\" or \"log_only\". Teams and projects have none, and a\nproject role is not enough to change that of a member's budget.",
+                    "type": "string",
+                    "enum": [
+                        "enforce",
+                        "log_only"
+                    ]
                 }
             }
         },
@@ -48050,6 +49292,21 @@ const docTemplate = `{
                 "total_tokens": {
                     "type": "integer"
                 },
+                "trace_missing_reason": {
+                    "type": "string",
+                    "enum": [
+                        "not_traced",
+                        "expired",
+                        "unavailable"
+                    ]
+                },
+                "trace_session_id": {
+                    "description": "TraceSessionID and TraceSpanID are the call's step in agent tracing, or\nTraceMissingReason says why there is none. Only while tracing is on, and\nwith permission to read traces.",
+                    "type": "string"
+                },
+                "trace_span_id": {
+                    "type": "string"
+                },
                 "turn_id": {
                     "type": "string"
                 },
@@ -48100,6 +49357,141 @@ const docTemplate = `{
                 },
                 "meta": {
                     "$ref": "#/definitions/api.CodingSessionPageMeta"
+                }
+            }
+        },
+        "api.CodingSessionDetail": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType is the id the catalog lists the agent type under, \"\" when it\nis not known: any client can name a session.",
+                    "type": "string"
+                },
+                "agent_type_version": {
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "app_name": {
+                    "type": "string"
+                },
+                "governance": {
+                    "$ref": "#/definitions/api.CodingSessionGovernance"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "incomplete": {
+                    "description": "Incomplete says that calls that could belong to it are deleted by now, so\nthe usage can be too low, or missing: it is not zero cost.",
+                    "type": "boolean"
+                },
+                "last_call_at": {
+                    "type": "string"
+                },
+                "parent_id": {
+                    "description": "ParentID is the session that started this one, as a sub-agent.",
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "project_name": {
+                    "type": "string"
+                },
+                "purged_before": {
+                    "description": "PurgedBefore is the day before which calls are deleted, null when none are.",
+                    "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID is the id the client sent, which can be any text. Only with\npermission to read the proxy logs, which show it too.",
+                    "type": "string"
+                },
+                "started_at": {
+                    "description": "StartedAt and LastCallAt are the first and the latest call. Nothing says\nthat a session is over. LastCallAt is null for a session known only as\nanother one's parent.",
+                    "type": "string"
+                },
+                "turns": {
+                    "description": "Turns is how many user prompts the session's own calls name, null when\nthe harness names none.",
+                    "type": "integer"
+                },
+                "usage": {
+                    "description": "Usage has one entry per currency. It includes the sessions this one\nstarted, which are listed too: do not add up the list.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionUsage"
+                    }
+                },
+                "user_id": {
+                    "description": "UserID is null when no Studio user is known. Such a session is not one\nperson's: callers of an App who send the same session id share it.",
+                    "type": "integer"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionGovernance": {
+            "type": "object",
+            "properties": {
+                "agent_type_mismatches": {
+                    "description": "AgentTypeMismatches has unexpected or unknown when the project expects\nother agent types than a call's.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "agent_type_sources": {
+                    "description": "AgentTypeSources is how the agent type of its own calls was established:\nregistry, token, declared or detected. Only the first two are verified.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "calls_without_policy": {
+                    "type": "integer"
+                },
+                "more_policies": {
+                    "type": "boolean"
+                },
+                "more_repositories": {
+                    "type": "boolean"
+                },
+                "policies": {
+                    "description": "Policies are at most 5, most used first; MorePolicies says there are others.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionPolicy"
+                    }
+                },
+                "repositories": {
+                    "description": "Repositories are the addresses the client gave, without credentials: at\nmost 5, last used first. MoreRepositories says there are others.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "session_cap": {
+                    "description": "SessionCap is the spend cap set now for such a session (Enterprise). It is\nnot there when there is none, for a session without a known user, which is\nnot capped, and when SessionCapNeeds has something. What was used of it is\nthe session's usage; Microgateways enforce it by their own count, which can\nbe lower. autonomy_class says that it is the cap for autonomous sessions: it\ncan only be there if the latest call that says how the agent runs says so.\nMicrogateways also refuse a session once one above it has spent its own cap;\nthat is not shown here.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.SessionCap"
+                        }
+                    ]
+                },
+                "session_cap_needs": {
+                    "description": "SessionCapNeeds is the permissions the caller lacks to see whether the\nsession has a cap: projects:read for a session in a project, unless they\nhold it in the project's Workspace or are a Lead or Coordinator of the\nproject, and agent-types:read for one with an agent type. It says nothing about whether\nthere is a cap.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "version_flags": {
+                    "description": "VersionFlags has below_min or blocked when a call's agent version was not\naccepted by the catalog.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -48173,11 +49565,29 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CodingSessionPolicy": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "verification": {
+                    "description": "Verification is \"verified\" when a token issued by the gateway named the\npolicy; with any other value it is the client's word.",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "api.CodingSessionResponse": {
             "type": "object",
             "properties": {
                 "data": {
-                    "$ref": "#/definitions/api.CodingSession"
+                    "$ref": "#/definitions/api.CodingSessionDetail"
                 }
             }
         },
@@ -48349,6 +49759,51 @@ const docTemplate = `{
                 "raw_expired_on": {
                     "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are\ngone, null while they are there. The list is then empty.",
                     "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionTrace": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "calls": {
+                    "description": "Calls is how many of the coding session's calls are in it.",
+                    "type": "integer"
+                },
+                "first_span_id": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "trace_session_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionTraceList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionTrace"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "missing_reason": {
+                    "description": "MissingReason is only there when the session has no traces.",
+                    "type": "string",
+                    "enum": [
+                        "tracing_off",
+                        "not_traced",
+                        "expired",
+                        "unavailable"
+                    ]
                 }
             }
         },
@@ -54137,6 +55592,10 @@ const docTemplate = `{
         "api.RateLimitSettingsListResponse": {
             "type": "object",
             "properties": {
+                "client_address": {
+                    "description": "ClientAddress is the caller's own address as Studio sees it, for the\ncheck that TRUSTED_PROXIES fits.",
+                    "type": "string"
+                },
                 "llm_namespaces": {
                     "type": "array",
                     "items": {
@@ -54530,6 +55989,298 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.ResourceSigningStatus"
+                }
+            }
+        },
+        "api.RetentionDailyTotals": {
+            "type": "object",
+            "properties": {
+                "days_done": {
+                    "type": "integer"
+                },
+                "days_left": {
+                    "description": "DaysLeft is how many expired days have none yet, at most: it can include\ndays without records.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.RetentionDatasetSettings": {
+            "type": "object",
+            "properties": {
+                "confirmed_at": {
+                    "type": "string"
+                },
+                "dataset": {
+                    "type": "string",
+                    "enum": [
+                        "llm_chat_records",
+                        "proxy_logs",
+                        "compliance_events"
+                    ]
+                },
+                "days_in_effect": {
+                    "description": "DaysInEffect is the period the purge uses: longer than retention_days when\nthe minimum has risen since; null when everything is kept.",
+                    "type": "integer"
+                },
+                "minimum_days": {
+                    "description": "MinimumDays is the shortest period allowed, and MinimumSetBy what needs it;\nempty when it is only the shortest there is.",
+                    "type": "integer"
+                },
+                "minimum_set_by": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "retention_days": {
+                    "description": "RetentionDays is the period that was set, null when everything is kept.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt and UpdatedBy are when and by whom it was last saved, null for\nnever. UpdatedByName is empty for a user that was deleted.",
+                    "type": "string"
+                },
+                "updated_by": {
+                    "type": "integer"
+                },
+                "updated_by_name": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "description": "Warnings are for all periods; the preview has those of one.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RetentionWarning"
+                    }
+                }
+            }
+        },
+        "api.RetentionPreview": {
+            "type": "object",
+            "properties": {
+                "cutoff": {
+                    "description": "Cutoff is the UTC midnight before which records would be deleted.",
+                    "type": "string"
+                },
+                "dataset": {
+                    "type": "string",
+                    "enum": [
+                        "llm_chat_records",
+                        "proxy_logs",
+                        "compliance_events"
+                    ]
+                },
+                "days": {
+                    "type": "integer"
+                },
+                "more_records": {
+                    "type": "boolean"
+                },
+                "oldest": {
+                    "description": "Oldest is the time of the oldest record that would be deleted, null when\nthere is none or it wasn't found in time.",
+                    "type": "string"
+                },
+                "records": {
+                    "description": "Records is how many would be deleted, null when counting took too long. With\nmore_records there are more than that.",
+                    "type": "integer"
+                },
+                "up_to": {
+                    "description": "UpTo says that some of them can stay for now: chat records of a day that has\nits daily total. Either the purge is about to delete them, or the day needs a\nrepair, and they are deleted once it is repaired.",
+                    "type": "boolean"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RetentionWarning"
+                    }
+                }
+            }
+        },
+        "api.RetentionPreviewResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.RetentionPreview"
+                }
+            }
+        },
+        "api.RetentionPurge": {
+            "type": "object",
+            "properties": {
+                "checked_at": {
+                    "description": "CheckedAt is when a pass last reported, null for never, and Replica which\nreplica did.",
+                    "type": "string"
+                },
+                "daily_totals": {
+                    "description": "DailyTotals is how far the chat records are added up, null when all of them\nare kept or when it isn't known.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.RetentionDailyTotals"
+                        }
+                    ]
+                },
+                "dataset": {
+                    "type": "string",
+                    "enum": [
+                        "llm_chat_records",
+                        "proxy_logs",
+                        "compliance_events"
+                    ]
+                },
+                "reason": {
+                    "description": "Reason is why it waits or failed.",
+                    "type": "string"
+                },
+                "replica": {
+                    "type": "string"
+                },
+                "state": {
+                    "description": "State is \"off\" when everything is kept; \"pending\" or \"overdue\" when no\nreplica has reported a pass lately; \"running\"; \"idle\" between two passes;\n\"waiting\" when nothing is deleted for now; \"failed\" when the last pass did\nbefore it came to the data sets. The failure of one data set is in\n/retention-runs, and the state is \"idle\" after it.",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "pending",
+                        "overdue",
+                        "running",
+                        "idle",
+                        "waiting",
+                        "failed"
+                    ]
+                },
+                "step": {
+                    "description": "Step is what a running pass does with the records of dataset: \"summarising\"\nadds chat records up into daily totals, which comes before \"deleting\" them.\nBoth are empty between two data sets.",
+                    "type": "string",
+                    "enum": [
+                        "summarising",
+                        "deleting"
+                    ]
+                },
+                "waiting_until": {
+                    "description": "WaitingUntil is when a wait ends by itself, null when something has to be\ndone first.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.RetentionRemoved": {
+            "type": "object",
+            "properties": {
+                "compliance_events": {
+                    "type": "string"
+                },
+                "llm_chat_records": {
+                    "type": "string"
+                },
+                "proxy_logs": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.RetentionRemovedResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.RetentionRemoved"
+                }
+            }
+        },
+        "api.RetentionRun": {
+            "type": "object",
+            "properties": {
+                "cutoff": {
+                    "description": "Cutoff is the time before which records were deleted.",
+                    "type": "string"
+                },
+                "dataset": {
+                    "type": "string",
+                    "enum": [
+                        "llm_chat_records",
+                        "proxy_logs",
+                        "compliance_events"
+                    ]
+                },
+                "duration_ms": {
+                    "description": "DurationMS is null while it runs, and when Studio stopped during it.",
+                    "type": "integer"
+                },
+                "error": {
+                    "description": "Error can hold SQL that repairs the problem.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "method": {
+                    "description": "Method is \"batch\", or \"late\" for chat records that came after their day was\nsummarised.",
+                    "type": "string",
+                    "enum": [
+                        "batch",
+                        "late"
+                    ]
+                },
+                "outcome": {
+                    "description": "Outcome is \"stopped\" when there was more to do, which a later run goes on\nwith.",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "done",
+                        "stopped",
+                        "failed",
+                        "interrupted"
+                    ]
+                },
+                "rows_removed": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.RetentionRunList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RetentionRun"
+                    }
+                }
+            }
+        },
+        "api.RetentionSettings": {
+            "type": "object",
+            "properties": {
+                "datasets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RetentionDatasetSettings"
+                    }
+                },
+                "purge": {
+                    "$ref": "#/definitions/api.RetentionPurge"
+                }
+            }
+        },
+        "api.RetentionSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.RetentionSettings"
+                }
+            }
+        },
+        "api.RetentionWarning": {
+            "type": "object",
+            "properties": {
+                "below_days": {
+                    "description": "BelowDays is the period from which on it shows everything, 0 when any\nperiod cuts it short.",
+                    "type": "integer"
+                },
+                "consumer": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
                 }
             }
         },
@@ -55006,9 +56757,73 @@ const docTemplate = `{
                 }
             }
         },
+        "api.SessionCap": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "Amount is above 0. Like a budget, it has no currency.",
+                    "type": "number"
+                },
+                "autonomy_class": {
+                    "description": "AutonomyClass is empty for every session, or autonomous for those that the\nagent says run without a person. The lower cap applies.",
+                    "type": "string",
+                    "enum": [
+                        "autonomous"
+                    ]
+                }
+            }
+        },
+        "api.SessionCapsBody": {
+            "type": "object",
+            "required": [
+                "caps"
+            ],
+            "properties": {
+                "caps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.SessionCap"
+                    }
+                }
+            }
+        },
+        "api.SessionCapsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.SessionCapsView"
+                }
+            }
+        },
+        "api.SessionCapsView": {
+            "type": "object",
+            "properties": {
+                "caps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.SessionCap"
+                    }
+                },
+                "edges_without_session_caps": {
+                    "description": "EdgesWithoutSessionCaps lists those Microgateways, only for callers who\nmay list Microgateways (edges:read, as GET /edges).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
+                "some_edges_without_session_caps": {
+                    "description": "SomeEdgesWithoutSessionCaps says that a connected Microgateway does not\nenforce caps, or not the one for autonomous sessions if there is one,\nbecause it predates them or is a Community Edition build; null when it\ncould not be checked.",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
         "api.SessionQueryBody": {
             "type": "object",
             "properties": {
+                "acting_agent": {
+                    "type": "string"
+                },
                 "agent": {
                     "type": "string"
                 },
@@ -55049,6 +56864,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "model": {
+                    "type": "string"
+                },
+                "on_behalf_of": {
                     "type": "string"
                 },
                 "session_id": {
@@ -57085,6 +58903,26 @@ const docTemplate = `{
                 }
             }
         },
+        "api.VCSReportInput": {
+            "type": "object",
+            "properties": {
+                "repository": {
+                    "description": "Repository is its address on a server, empty for none.",
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID is the agent's id of the session, as in its calls.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is git, jj, hg, svn or unknown.",
+                    "type": "string"
+                }
+            }
+        },
         "api.ValidateAndLoadResponse": {
             "type": "object",
             "properties": {
@@ -57267,6 +59105,10 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "no_email": {
+                    "description": "NoEmail: the vendor reports user names, which are mapped to Studio users\nwith /vendor-identities.",
+                    "type": "boolean"
+                },
                 "notes": {
                     "type": "array",
                     "items": {
@@ -57289,6 +59131,105 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/api.VendorConnectorVendor"
                     }
+                }
+            }
+        },
+        "api.VendorIdentitiesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.VendorIdentity"
+                    }
+                },
+                "total": {
+                    "description": "Total is how many users the filters leave, and Unmapped how many of all\nhave no Studio user.",
+                    "type": "integer"
+                },
+                "unmapped": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.VendorIdentity": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "ID is the vendor's own id of the user, which stays when the name changes.",
+                    "type": "string"
+                },
+                "last_day": {
+                    "description": "LastDay is the last UTC day with use, as 2026-12-31, null for none.",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name is the user name, \"\" if no use of the user is stored.",
+                    "type": "string"
+                },
+                "user": {
+                    "description": "User is the Studio user, null if none is set.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.VendorIdentityUser"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.VendorIdentityImportInput": {
+            "type": "object",
+            "required": [
+                "csv"
+            ],
+            "properties": {
+                "csv": {
+                    "description": "CSV has a first line with the names of the columns, of which username and\nemail are read.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.VendorIdentityImportResponse": {
+            "type": "object",
+            "properties": {
+                "mapped": {
+                    "type": "integer"
+                },
+                "refused": {
+                    "description": "Refused are the lines that were left out.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/vendorusage.RefusedLine"
+                    }
+                },
+                "unchanged": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.VendorIdentityInput": {
+            "type": "object",
+            "required": [
+                "email"
+            ],
+            "properties": {
+                "email": {
+                    "description": "Email is the address of the Studio user.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.VendorIdentityUser": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
                 }
             }
         },
@@ -57873,7 +59814,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "id": {
-                    "description": "ID and Name are left out (Hidden set) for an object the caller cannot\nsee: an App or router in a Workspace their read does not cover.",
+                    "description": "ID and Name are left out (Hidden set) for an object the caller cannot\nsee: a router, or an App's guardrails, in a Workspace their read does not\ncover.",
                     "type": "integer"
                 },
                 "name": {
@@ -57884,7 +59825,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
-                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
+                    "description": "llm, app_guardrails, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
                     "type": "string"
                 },
                 "workspace_id": {
@@ -61393,6 +63334,13 @@ const docTemplate = `{
                 "time_stamp": {
                     "type": "string"
                 },
+                "trace_id": {
+                    "description": "TraceID and TraceSpanID are the call's trace and step in agent tracing\n(hex); absent for a call that was not traced. The trace can be absent for\nsome time after the call, until it is known.",
+                    "type": "string"
+                },
+                "trace_span_id": {
+                    "type": "string"
+                },
                 "ttft_ms": {
                     "type": "integer"
                 },
@@ -64309,7 +66257,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "id": {
-                    "description": "ID and Name are left out (Hidden set) for an object the caller cannot\nsee: an App or router in a Workspace their read does not cover.",
+                    "description": "ID and Name are left out (Hidden set) for an object the caller cannot\nsee: a router, or an App's guardrails, in a Workspace their read does not\ncover.",
                     "type": "integer"
                 },
                 "name": {
@@ -64317,7 +66265,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
-                    "description": "llm, app, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
+                    "description": "llm, app_guardrails, filter, tool, datasource, plugin, model_router, semantic_router, embedder, model_price",
                     "type": "string"
                 },
                 "workspace_id": {
@@ -66518,6 +68466,17 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "label": {
+                    "type": "string"
+                }
+            }
+        },
+        "vendorusage.RefusedLine": {
+            "type": "object",
+            "properties": {
+                "line": {
+                    "type": "integer"
+                },
+                "reason": {
                     "type": "string"
                 }
             }

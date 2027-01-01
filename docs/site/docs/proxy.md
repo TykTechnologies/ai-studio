@@ -407,10 +407,18 @@ Where the id appears:
 | Where | Field |
 |---|---|
 | Request logs (App and LLM pages, `GET /api/v1/analytics/proxy-logs-for-app`) | `request_id`, `client_request_id`; the log search matches either exactly |
+| [Agent traces](./agent-tracing.md#request-id-and-proxy-log) (Enterprise) | **Request log** in the details of a model call; `tyk.request.id` in the API and the OpenTelemetry export |
 | Guardrail and filter compliance events | `request_id`, `client_request_id` in the metadata; **Open the request log** in the event's details |
 | HTTP guardrail classifiers | `meta.request_id` in the classify request |
 | Plugins and hooks | the `request_id` value of the request context, `PluginContext.RequestID` |
 | Analytics plugins on edges | `gateway_request_id`, `client_request_id` on `AnalyticsData` (`request_id` there is the analytics row's own key) |
+
+**Trace IDs of a request log** (Enterprise, with [agent tracing](./agent-tracing.md) on). The API returns two more fields for each traced call. They match what the OpenTelemetry export sends:
+
+- `trace_span_id` is the call's step in the agent trace. It is there from the start.
+- `trace_id` is the trace, which is one turn of the agent. If the client sent the trace itself, it is there from the start. Otherwise it is added once the call is in its trace, usually within a minute or two. Until then it is missing. It changes if the call moves to another turn.
+
+If the call has no stored trace, for example because it was left out by sampling, `trace_id` is not added. Anyone with `proxy-logs` read sees the two IDs, but opening the trace needs `traces` read. [Someone with both](./agent-traces-and-coding-sessions.md#privacy) can find out who is behind a pseudonym in the trace.
 
 A request log row shows **Not stored** where it has no body. AI Studio stores bodies unless the LLM's **Disable Request/Response Body Logging** option (`dont_log_bodies`) is on. A request served by an edge gateway has bodies only when that edge stores them (`ANALYTICS_STORE_REQUESTS`, `ANALYTICS_STORE_RESPONSES`) and its analytics pulse forwards them (`include_request_response_data`). Both are off by default, so edge rows normally show **Not stored**.
 

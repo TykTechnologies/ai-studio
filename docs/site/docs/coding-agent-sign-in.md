@@ -263,7 +263,7 @@ After `opencode auth logout` the machine has no sign-in left, but the last acces
 
 Both also end every other sign-in with that project or App, and the old key stops working.
 
-**Administrators can see who is signed in with Claude Code or Codex**, also through `tyk-ai`, under [**Coding agents > Policy status**](./coding-agent-policies.md#see-which-version-each-developer-has). It takes the permissions to read policy packs and users. The list shows the project of a sign-in, but not its App. Sign-ins of OpenCode and of the generic client are not in it.
+**Administrators can see who is signed in with Claude Code or Codex**, also through `tyk-ai`, under [**Agents > Policy status**](./coding-agent-policies.md#see-which-version-each-developer-has). It takes the permissions to read policy packs and users. The list shows the project of a sign-in, but not its App. Sign-ins of OpenCode and of the generic client are not in it.
 
 **Administrators cannot end just one sign-in.** For Codex, OpenCode, a sign-in left in a locked keychain, a lost machine or a person who leaves, use one of these. Each ends more than one sign-in:
 

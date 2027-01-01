@@ -19,7 +19,7 @@ The ledger stores no prompts, answers or tool output, so these pages don't show 
 
 ## Look at a session
 
-Open **Coding agents → Coding sessions** and choose a session. The Enterprise Edition has these tabs:
+Open **Agents → Coding sessions** and choose a session. The Enterprise Edition has these tabs:
 
 | Tab | Shows |
 |---|---|
@@ -91,7 +91,7 @@ The **Screening hits** tab lists what [filters](./filters.md) and [guardrails](.
 
 ## Context cost of all agents
 
-**Coding agents → Context cost** shows a whole period, by agent type, category and tool. You can filter by agent type, project, team, App and user. You see only the filters whose lists you may read.
+**Agents → Context cost** shows a whole period, by agent type, category and tool. You can filter by agent type, project, team, App and user. You see only the filters whose lists you may read.
 
 - Days are UTC days.
 - The tools of an MCP server are one row. At most 200 tools are named, those that cost most. The rest is `(other tools)`. The same limit applies to each session and each day, so `(other tools)` can include a tool that is also named.
@@ -115,7 +115,7 @@ The limits are fixed.
 ### Find insights
 
 - **For one session,** open its **Insights** tab. Those that waste most come first.
-- **For all agents,** go to **Insights** at the end of **Coding agents → Context cost**. The first table has the totals of each rule. Choose a rule to list only its insights, and **Show every rule** to go back. The second table lists the insights, latest first, with a link to the session. The period and filters of the page apply. An insight belongs to the day of its last call.
+- **For all agents,** go to **Insights** at the end of **Agents → Context cost**. The first table has the totals of each rule. Choose a rule to list only its insights, and **Show every rule** to go back. The second table lists the insights, latest first, with a link to the session. The period and filters of the page apply. An insight belongs to the day of its last call.
 
 | Column | Meaning |
 |---|---|
@@ -162,7 +162,7 @@ The limits are fixed.
 
 ## What-if
 
-**Coding agents → What-if** estimates what recorded calls would have cost with something changed. It calculates from the ledger only: no model is called, and nothing changes for your agents.
+**Agents → What-if** estimates what recorded calls would have cost with something changed. It calculates from the ledger only: no model is called, and nothing changes for your agents.
 
 1. Enter a **Name**.
 2. Choose the calls: **All calls of a period** (at most 90 days, for one agent type or project if you like) or **Single sessions** (at most 20). The **What-if** link on a session's page chooses that session.

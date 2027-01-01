@@ -32,7 +32,7 @@ What is imported is kept apart from the calls through the gateway. It isn't in [
 
 ## Add a connector
 
-1. Open **Coding agents → Vendor usage** and click **Add connector**.
+1. Open **Agents → Vendor usage** and click **Add connector**.
 2. Choose the vendor, and enter a name and the key. You can also enter the key as `$SECRET/NAME`. For that, you need the permission to read that [secret](./secrets.md).
 3. For a ChatGPT workspace, also enter the workspace ID.
 4. Save, then click **Test**. It asks the vendor for the smallest answer that shows whether the import would work, and stores nothing.

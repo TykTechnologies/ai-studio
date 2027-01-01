@@ -91,7 +91,7 @@ A `read:` rule with this setting also blocks every search in a folder with the a
 
 ## The decision log
 
-**Coding agents > Tool decisions** lists what the rules decided about each call, as the developers' machines reported it. You can filter by time, user, agent type, session, policy, rule, outcome and check. If a search over a long time ends with an error after 20 seconds, choose a shorter time or add a filter.
+**Agents > Tool decisions** lists what the rules decided about each call, as the developers' machines reported it. You can filter by time, user, agent type, session, policy, rule, outcome and check. If a search over a long time ends with an error after 20 seconds, choose a shorter time or add a filter.
 
 What is stored for each decision:
 
@@ -111,7 +111,7 @@ What is stored for each decision:
 
 Decisions show what each developer's agent did. Reading them needs the permission `tool-decisions` read. Of the built-in roles, Owner, Administrator and Auditor have it; Editor and Viewer don't. A custom role doesn't get it by itself. Names and email addresses are shown only to those who may also read users.
 
-For Claude Code and Codex, **Coding agents > Policy status** shows which version of the rules each client last got, and when it last sent decisions. It doesn't list other agents, and it doesn't show whether a client applies the rules.
+For Claude Code and Codex, **Agents > Policy status** shows which version of the rules each client last got, and when it last sent decisions. It doesn't list other agents, and it doesn't show whether a client applies the rules.
 
 ### How long decisions are kept
 

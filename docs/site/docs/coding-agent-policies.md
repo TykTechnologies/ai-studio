@@ -96,7 +96,7 @@ The Community Edition has no sign-in for coding agents, so there a policy only w
 
 ## Publish and assign a policy
 
-Open **Coding agents > Agent policies**.
+Open **Agents > Agent policies**.
 
 1. Select **Add policy**. Its ID cannot change later.
 2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version. In the Community Edition, these are the user's own settings from the [setup in the Portal](./coding-agent-setup.md), which adds the gateway's address where the policy has none. The preview does not show that address, or the key, which users set themselves.
@@ -299,7 +299,7 @@ Open sessions were tested with a changed deny rule, in Claude Code 2.1.358 and C
 
 ### See which version each developer has
 
-**Coding agents > Policy status** (Enterprise Edition) lists the sign-ins of Claude Code and Codex, with the policy version that is assigned now and the one AI Studio last served. You need the permissions to read policy packs and users.
+**Agents > Policy status** (Enterprise Edition) lists the sign-ins of Claude Code and Codex, with the policy version that is assigned now and the one AI Studio last served. You need the permissions to read policy packs and users.
 
 | State | Meaning |
 |---|---|
