@@ -213,7 +213,7 @@ All variables are read at start-up. An invalid value keeps the default and logs 
 | `AGENT_TRACING_SESSION_MAX_DURATION` | `4h` | An inferred session this old continues in a new session at its next turn |
 | `AGENT_TRACING_SESSION_MAX_SPANS` | `5000` | An inferred session with this many spans continues in a new session at its next turn |
 | `AGENT_TRACING_TOOL_NAME_PREFIX_STRIP` | `mcp__{server}__,{server}__,{server}.` | Tool-name prefixes ignored when matching |
-| `AGENT_TRACING_FORWARD_TYK_HEADERS` | `false` | Forward the `X-Tyk-*` tracing headers upstream |
+| `AGENT_TRACING_FORWARD_TYK_HEADERS` | `false` | Forward the `X-Tyk-*` tracing headers upstream. Only for AI Studio's own gateway: Microgateways never forward them |
 | `AGENT_TRACING_BAGGAGE_ALLOWLIST` | `session.id` | W3C baggage keys forwarded upstream; `none` forwards none. Applies in every edition. |
 | `AGENT_TRACING_METADATA_RETENTION_DAYS` | `30` | How long sessions, turns and spans are kept |
 | `AGENT_TRACING_PAYLOAD_RETENTION_DAYS` | `7` | How long content is kept; never longer than metadata |

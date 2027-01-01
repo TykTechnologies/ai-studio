@@ -37,6 +37,7 @@ An older version is still recognized, but AI Studio doesn't read its session hea
 - **Claude Code:** compaction and side requests have no turn here, even with hint headers. An [agent trace](./agent-tracing.md#turns-of-claude-code) shows them in the turn that started last before them.
 - **Goose:** the cost of a sub-agent is not included in the session that started it. Goose numbers its sessions per installation and day, so one user with two installations and one App can have two sessions shown as one.
 - **Codex:** a sub-agent's calls carry the turn of the user's prompt that led to them.
+- **Codex tells the model provider where it works.** In its header `x-codex-turn-metadata`, it sends the path of the folder, the address of the repository's remote and the commit. AI Studio's gateway and Microgateways pass the header on. AI Studio takes only IDs and the kind of call from it, and doesn't store the rest. To keep the header from the provider, set `PROXY_STRIP_CLIENT_HEADERS=x-codex-turn-metadata` on AI Studio and on each Microgateway: see [Gateway request limits](./configuration.md#gateway-request-limits). AI Studio still gets the turn and the kind of call, because the gateway reads the header first. We haven't tested whether Codex works the same when the provider doesn't get this header.
 
 ### Other agents
 

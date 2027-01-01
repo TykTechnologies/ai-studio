@@ -22,7 +22,7 @@ This works in both editions, for calls through AI Studio's own gateway and throu
 
 If a call has a header with a repository address that AI Studio can use, the headers count, and not the report.
 
-`tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`. Without an `origin`, it takes the branch's remote (git only), or else the only remote that there is. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed, outside the project.
+`tyk-ai` finds working copies of git, Jujutsu, Mercurial and Subversion. For git and Jujutsu, it takes the address of the remote `origin`. Without an `origin`, it takes the branch's remote (git only), or else the only remote that there is. User name and password are removed. For Jujutsu, the revision is normally the change ID. For Subversion, the `svn` program must be installed, outside the project. The address is that of the repository's root, so all projects in one Subversion repository count as one row.
 
 **`tyk-ai` takes the address as it is in the repository's own settings.** It doesn't resolve short names from your git or SSH settings (`insteadOf`, a `Host` alias), so `work:acme/shop.git` counts as another repository than `github.com/acme/shop`.
 
@@ -42,9 +42,9 @@ Without tool rules, add a command to the `hooks` section of the [policy](./codin
 }
 ```
 
-`--agent` is `claude-code` or `codex`. The command names one agent, so use a policy of its own for each. If `tyk-ai` isn't on the `PATH`, write its [full path](./tyk-ai-install.md#install).
+In a policy, `--agent` is `claude-code` or `codex`. The command names one agent, so use a policy of its own for each. If `tyk-ai` isn't on the `PATH`, write its [full path](./tyk-ai-install.md#install).
 
-**For Claude Code, install [new files](./coding-agent-policies.md#files-for-managed-machines) on each machine.** The settings that it gets from AI Studio after sign-in don't contain hooks. Codex gets the command with those settings.
+**For Claude Code, install [new files](./coding-agent-policies.md#files-for-managed-machines) on each machine.** The settings that it gets from AI Studio after sign-in don't contain hooks. Codex gets the command with those settings, if its machine already has a file that makes it fetch them.
 
 **The developer must be signed in with `tyk-ai login` for that agent,** with the same App or project as the agent itself. Otherwise the report doesn't match the calls of the session.
 
@@ -89,7 +89,7 @@ A client says what it works on with three request headers:
 
 The gateway reads the headers of any client, not only of coding agents. It never passes them on to the model provider, also not with `AGENT_TRACING_FORWARD_TYK_HEADERS`.
 
-> **Check the address for a token first.** `tyk-ai` removes a user name and password for you, but not a [token inside the path](#how-addresses-are-stored). `git remote get-url` removes neither. `git remote get-url origin`, as in the examples below, can return an address like `https://<token>@github.com/acme/shop.git`, above all in CI. AI Studio removes the token before it stores the address, but it is still in the header: a proxy in front of AI Studio can log it, and an agent that isn't pointed at AI Studio sends it to the model provider. If yours has one, write the address by hand instead.
+> **Check the address for a token first.** `tyk-ai` removes a user name and password for you, but not a [token inside the path](#how-addresses-are-stored). `git remote get-url` removes neither. `git remote get-url origin`, as in the examples below, can return an address like `https://<token>@github.com/acme/shop.git`, above all in CI. AI Studio removes this token before it stores the address (but not one inside the path). It is still in the header: a proxy in front of AI Studio can log it, and an agent that isn't pointed at AI Studio sends it to the model provider. If yours has one, write the address by hand instead.
 
 #### Claude Code
 
