@@ -63,7 +63,7 @@ Only the retention of the detailed records can be changed. The other figures are
 - a **fingerprint**: a keyed hash that tells whether two blocks are the same. The key is random and belongs to your installation. Without it, nobody can check a guess against a fingerprint;
 - the session, turn and sub-agent IDs the client sent;
 - the App, the user, the model and the vendor's token counts;
-- for [integrity alerts](./coding-agent-integrity-alerts.md#what-is-stored): keyed hashes of tool definitions and instruction files, the names of the tools, and the names of the files without their folder.
+- for [integrity alerts](./coding-agent-integrity-alerts.md#what-is-stored): keyed hashes of tool definitions, of instruction files and of their paths, the names of the tools and their servers, the names of the files without their folder, the API format of the call, for whom the call was made if that is known, what was found in the texts, such as hidden characters, and whether the text of a file may be pasted.
 
 **The ledger does say who.** Its records and figures refer to the user of a call, if the call has one.
 

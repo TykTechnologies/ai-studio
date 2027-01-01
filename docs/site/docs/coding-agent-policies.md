@@ -89,6 +89,8 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 - **An allowed server** has a name, a URL or a command, or a name together with a URL or a command. With both, both must match, as far as the agent checks them: [Claude Code checks only the URL or the command](#claude-code). If the policy is for both agents, give the name and the URL or command: Codex allows a server only by its name.
 - **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
 - **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
+- **Write URLs and commands in the lists of MCP servers without variables.** For Claude Code, AI Studio leaves out an entry with `${...}` and shows a warning. It refuses a policy that enforces a list of denied servers with such an entry.
+- **For a remote MCP server,** use an MCP proxy on your Tyk Gateway. With AI Studio Enterprise and a connection in full mode, you can [register it from AI Studio](./tyk-mcp-integration.md#registering-a-proxy-from-ai-studio), also [without a Tyk Dashboard](./tyk-oss-gateway-mcp.md). Tyk checks who may call it, unless the proxy is keyless. Then allow the proxy's address here. The policy only says which servers an agent may use; it sets up no proxy and gives no access to one.
 - **To try the lists first,** set `"mode": "log_only"`. They then [block nothing and are only recorded](./coding-agent-tool-rules.md#only-record-the-lists-of-mcp-servers) (Claude Code and Codex).
 
 ### Sign-in in the Community Edition
