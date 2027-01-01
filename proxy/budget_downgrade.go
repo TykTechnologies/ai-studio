@@ -290,6 +290,11 @@ func (p *Proxy) requestModel(r *http.Request, llm *models.LLM) (at modelAt, mode
 	if at, ok = textModelAt(r, llm); !ok {
 		return 0, "", false
 	}
+	// limitRequestBody leaves the bodies of native operations to their handler,
+	// which comes later.
+	if nr, native := p.resolveNative(r); native && r.Body != nil {
+		r.Body = &cappedBody{ReadCloser: r.Body, limit: p.config.nativeBodyLimit(nr.match.Op)}
+	}
 	body, err := keptBody(r)
 	if err != nil {
 		return 0, "", false
@@ -330,6 +335,10 @@ func (e errorReader) Read([]byte) (int, error) { return 0, e.err }
 func (at modelAt) set(r *http.Request, model string) bool {
 	if at == modelInBody {
 		return setBodyModel(r, model)
+	}
+	// In a path, these would lead to another endpoint of the vendor.
+	if slices.ContainsFunc(strings.Split(model, "/"), func(s string) bool { return s == "." || s == ".." }) {
+		return false
 	}
 	escaped := r.URL.EscapedPath()
 	var from, to int

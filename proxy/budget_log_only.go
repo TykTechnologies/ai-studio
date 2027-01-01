@@ -34,6 +34,7 @@ type logOnlyBudgets struct {
 type logOnlyBudgetKey struct {
 	scope models.BudgetScope
 	id    uint
+	cap   string // budget.Refusal.SessionCap
 	// resetsAt keeps the hits of two budget periods apart.
 	resetsAt int64
 	// to is the cheaper model of a switch. The model asked for is not in the key:
@@ -59,6 +60,7 @@ type logOnlyBudgetEvent struct {
 	budget        string
 	scope         models.BudgetScope
 	scopeID       uint
+	cap           string // budget.Refusal.SessionCap
 	appID, llmID  uint
 	vendor, reqID string
 	wouldBe       string // models.BudgetAction* of a log-only budget
@@ -91,13 +93,13 @@ func (l *logOnlyBudgets) noteOf(r *http.Request, app *models.App, llm *models.LL
 	}
 	for _, refusal := range refusals {
 		ev.wouldBe = cmp.Or(refusal.Action, models.BudgetActionBlock)
-		ev.budget, ev.scope, ev.scopeID = refusal.Budget, refusal.Scope, refusal.ScopeID
+		ev.budget, ev.scope, ev.scopeID, ev.cap = refusal.Budget, refusal.Scope, refusal.ScopeID, refusal.SessionCap
 		l.hit(ev, refusal.ResetsAt)
 	}
 }
 
 func (l *logOnlyBudgets) hit(ev logOnlyBudgetEvent, resetsAt time.Time) {
-	key := logOnlyBudgetKey{ev.scope, ev.scopeID, resetsAt.Unix(), ev.to, ev.refused != nil}
+	key := logOnlyBudgetKey{ev.scope, ev.scopeID, ev.cap, resetsAt.Unix(), ev.to, ev.refused != nil}
 	l.mu.Lock()
 	b, known := l.budgets[key]
 	if !known {
@@ -203,7 +205,9 @@ func (ev logOnlyBudgetEvent) record(hits int64) {
 // budgetDowngradeMetadata is the metadata of a budget.DowngradeEvent.
 type budgetDowngradeMetadata struct {
 	budget.LogOnlyHits
-	Action string `json:"action"`
+	// SessionCap is set instead of the budget's scope and id if it is a session cap.
+	SessionCap string `json:"session_cap,omitempty"`
+	Action     string `json:"action"`
 	// FromModel is the model that the last of the requests asked for.
 	FromModel string `json:"from_model"`
 	ToModel   string `json:"to_model"`
@@ -216,8 +220,8 @@ type budgetDowngradeMetadata struct {
 
 func (ev logOnlyBudgetEvent) recordSwitch(hits int64) {
 	of := budgetDowngradeMetadata{
-		LogOnlyHits: budget.LogOnlyHits{Scope: ev.scope, ScopeID: ev.scopeID, Hits: hits},
-		Action:      models.BudgetActionDowngrade, FromModel: ev.from, ToModel: ev.to, RequestID: ev.reqID,
+		LogOnlyHits: budget.LogOnlyHits{Scope: ev.scope, ScopeID: ev.scopeID, Hits: hits}, SessionCap: ev.cap,
+		Action: models.BudgetActionDowngrade, FromModel: ev.from, ToModel: ev.to, RequestID: ev.reqID,
 	}
 	event, description := budget.DowngradeEvent, "the "+ev.budget+" is used up: requests went on with a cheaper model"
 	if ev.refused != nil {

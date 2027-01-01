@@ -245,7 +245,7 @@ func (s *DatabaseBudgetService) CheckSessionCap(ctx context.Context, of budget.S
 		return nil, nil
 	}
 	for _, c := range s.sessionSpends().Reached(of, caps) {
-		r := &budget.Refusal{Budget: "session spend cap", BudgetExhaustion: budget.Exhausted(c.BudgetExhaustion, c.spent), Err: errSessionCap}
+		r := &budget.Refusal{Budget: "session spend cap", SessionCap: c.Name(), BudgetExhaustion: budget.Exhausted(c.BudgetExhaustion, c.spent), Err: errSessionCap}
 		if !r.Downgrades() {
 			return nil, r
 		}

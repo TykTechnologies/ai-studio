@@ -20,6 +20,16 @@ type SessionCapData struct {
 	models.BudgetExhaustion
 }
 
+// Name names the cap in an event by its kind and id, and its class if it has one,
+// such as "project:7" or "agent_type:codex:autonomous".
+func (c SessionCapData) Name() string {
+	name := c.Scope + ":" + c.ScopeID
+	if c.AutonomyClass != "" {
+		name += ":" + c.AutonomyClass
+	}
+	return name
+}
+
 // Session is the coding session of a request, and what its caps depend on.
 // ID, ParentID, AgentType and Autonomy are the client's word: they never raise
 // a limit, and may stop a session earlier. A session counts within its App and

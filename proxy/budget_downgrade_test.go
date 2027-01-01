@@ -618,3 +618,125 @@ func TestDowngrade_RecordedModelAndCost(t *testing.T) {
 		})
 	}
 }
+
+// capStub wants a cheaper model for the session caps in it.
+type capStub struct {
+	downgradeStub
+	caps []budget.SessionCapData
+}
+
+func (s *capStub) CheckSessionCap(context.Context, budget.Session) (passed []*budget.Refusal, _ error) {
+	s.set(func() {
+		for _, c := range s.caps {
+			passed = append(passed, &budget.Refusal{Budget: "session spend cap", SessionCap: c.Name(),
+				BudgetExhaustion: models.BudgetExhaustion{Action: models.BudgetActionDowngrade, Model: "small"}, Err: errText("budget exceeded: session spend cap exceeded")})
+		}
+	})
+	return passed, nil
+}
+
+// A session cap switches the model too. Its event names the cap, and the switches of
+// one cap don't hide those of another.
+func TestDowngrade_SessionCaps(t *testing.T) {
+	t.Parallel()
+	h, _ := newDowngradeHarness(t, noFailover)
+	stub := &capStub{}
+	h.proxy.budgetService = stub
+	project := func(id, class string) budget.SessionCapData {
+		return budget.SessionCapData{Scope: models.SessionCapProject, ScopeID: id, AutonomyClass: class}
+	}
+	for _, caps := range [][]budget.SessionCapData{
+		{project("7", "")}, {project("7", "")}, {project("7", "")},
+		{project("8", "")},
+		{project("7", "autonomous"), {Scope: models.SessionCapAgentType, ScopeID: "codex"}},
+	} {
+		stub.set(func() { stub.caps = caps })
+		resp, answer := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", answer)
+	}
+	assert.Equal(t, []string{"small", "small", "small", "small", "small"}, sentModels(h.primaryVendor))
+
+	h.proxy.waitForAnalyzers()
+	h.proxy.logOnlyBudgets.flush()
+	h.complianceEvents()
+	var evs []models.ComplianceEvent
+	require.NoError(t, h.db.Where("event_type = ?", budget.DowngradeEvent).Order("id").Find(&evs).Error)
+	hits := map[string][]int64{}
+	for _, ev := range evs {
+		var meta budgetDowngradeMetadata
+		require.NoError(t, json.Unmarshal([]byte(ev.Metadata), &meta))
+		hits[meta.SessionCap] = append(hits[meta.SessionCap], meta.Hits)
+	}
+	assert.Equal(t, map[string][]int64{"project:7": {1, 2}, "project:8": {1}, "project:7:autonomous": {1}, "agent_type:codex": {1}}, hits)
+}
+
+// countedBody counts what is read of it.
+type countedBody struct {
+	io.Reader
+	read int
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	b.read += n
+	return n, err
+}
+
+// A native operation limits its own body. Looking for the model reads no more than
+// that, whether or not a budget is used up.
+func TestDowngrade_LimitsNativeBodies(t *testing.T) {
+	t.Parallel()
+	const limit = 4096
+	h, stub := newDowngradeHarness(t, func(p, f *models.LLM) {
+		noFailover(p, f)
+		p.Vendor, p.DefaultModel = models.ANTHROPIC, "big"
+	})
+	h.price(models.ANTHROPIC, "big", 10, 5)
+	h.price(models.ANTHROPIC, "small", 2, 1)
+	h.proxy.config.NativeMaxBodyBytes = limit
+	handler := h.proxy.Handler()
+	post := func(size int) (*httptest.ResponseRecorder, int) {
+		const head, tail = `{"model":"big","messages":[{"role":"user","content":"`, `"}]}`
+		body := &countedBody{Reader: strings.NewReader(head + strings.Repeat("a", size-len(head)-len(tail)) + tail)}
+		r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/v1/messages/count_tokens", body)
+		r.ContentLength = -1 // chunked
+		r.Header.Set("Authorization", "Bearer "+h.apiKey)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w, body.read
+	}
+
+	w, read := post(1 << 20)
+	assert.Equal(t, http.StatusForbidden, w.Code, "%s", w.Body)
+	assert.LessOrEqual(t, read, limit+1, "one more byte tells that it is too long")
+	stub.set(func() { stub.logOnly = nil })
+	w, read = post(1 << 20)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "%s", w.Body)
+	assert.LessOrEqual(t, read, limit+1)
+	assert.Empty(t, h.primaryVendor.calls())
+
+	w, _ = post(limit)
+	assert.Equal(t, http.StatusOK, w.Code, "%s", w.Body)
+	stub.set(func() { stub.logOnly = []*budget.Refusal{wants(models.BudgetScopeApp, 7, "small")} })
+	w, _ = post(limit - 2) // the name of the cheaper model is two letters longer
+	assert.Equal(t, http.StatusOK, w.Code, "%s", w.Body)
+	assert.Equal(t, []string{"big", "small"}, sentModels(h.primaryVendor))
+}
+
+// A model in the URL can't lead to another endpoint.
+func TestDowngrade_ModelStaysInItsPathSegment(t *testing.T) {
+	const path = "/llm/call/primary/model/amazon.big-v1:0/converse"
+	for model, want := range map[string]string{
+		".": "", "..": "", "a/../b": "", "a/./b": "", "../x": "", "a/..": "",
+		"amazon.small..v1": "/llm/call/primary/model/amazon.small..v1/converse",
+		"arn:aws:bedrock:us-east-1:1:inference-profile/us.amazon.small-v1:0": "/llm/call/primary/model/arn:aws:bedrock:us-east-1:1:inference-profile/us.amazon.small-v1:0/converse",
+	} {
+		r := httptest.NewRequest(http.MethodPost, path, nil)
+		assert.Equal(t, want != "", modelInBedrock.set(r, model), model)
+		if want == "" {
+			want = path
+		}
+		assert.Equal(t, want, r.URL.Path, model)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
@@ -61,7 +62,13 @@ func TestE2E_BudgetDowngrade(t *testing.T) {
 
 	run := func(e *hubEdge) (served []string) {
 		t.Helper()
+		budgets := e.sc.BudgetService.(*services.DatabaseBudgetService)
+		spent := func() float64 {
+			of, _, _ := budgets.CheckBudgetStatus(app.ID, nil, 0)
+			return of
+		}
 		for range 12 {
+			before := spent()
 			code, body := e.post(t, key, path, chat())
 			if code == http.StatusForbidden {
 				assert.Contains(t, body, "budget")
@@ -71,7 +78,7 @@ func TestE2E_BudgetDowngrade(t *testing.T) {
 			m, _ := last()
 			served = append(served, m)
 			assert.Contains(t, body, `"model":"`+m+`"`)
-			time.Sleep(300 * time.Millisecond) // its spend is recorded after the answer
+			require.Eventually(t, func() bool { return spent() > before }, 10*time.Second, 10*time.Millisecond, "its spend is recorded after the answer")
 		}
 		t.Fatalf("never refused: %v", served)
 		return nil

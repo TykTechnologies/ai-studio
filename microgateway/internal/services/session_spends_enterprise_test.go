@@ -391,6 +391,7 @@ func TestSessionCaps_Downgrade(t *testing.T) {
 		require.Len(t, list, 1, s.ID)
 		assert.True(t, list[0].Downgrades())
 		assert.Equal(t, "small", list[0].Model)
+		assert.Equal(t, "agent_type:claude_code", list[0].SessionCap)
 	}
 	x.spend(child, 0.5)
 	assert.True(t, x.refused(root), "the project's cap refuses")

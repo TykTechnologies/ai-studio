@@ -55,6 +55,14 @@ func (c *Config) nativeMaxBodyBytes() int64 {
 	return min(c.NativeMaxBodyBytes, nativeHardMaxBody)
 }
 
+// nativeBodyLimit is how large the request body of op may be.
+func (c *Config) nativeBodyLimit(op *nativeapi.Operation) int64 {
+	if op != nil && op.Admit != nil {
+		return c.nativeMaxBodyBytes()
+	}
+	return nativeMaxRequestBody
+}
+
 func (c *Config) nativeMaxConcurrentCreates() int {
 	if c == nil || c.NativeMaxConcurrentCreates <= 0 {
 		return nativeDefaultCreates
