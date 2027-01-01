@@ -200,15 +200,21 @@ func TestAgentTracingSessions_QueryParsing(t *testing.T) {
 func TestAgentTracingSessions_PersonalFiltersOnlyInBody(t *testing.T) {
 	svc := &recordingTracing{}
 	api := withTracing(t, svc)
-	for _, p := range []string{"end_user=alice@example.com", "external_id=alice@example.com", "on_behalf_of=alice@example.com"} {
-		w := performRequest(api.router, "GET", "/api/v1/agent-tracing/sessions?"+p, nil)
-		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-		assert.NotContains(t, w.Body.String(), "alice@example.com")
-		assert.Contains(t, w.Body.String(), "POST /api/v1/agent-tracing/sessions/query")
+	for _, p := range []string{"end_user=alice@example.com", "external_id=alice@example.com", "on_behalf_of=alice@example.com",
+		"End_User=alice@example.com", "EXTERNAL_ID=alice@example.com", "On_Behalf_Of=alice@example.com", "on%5Fbehalf_of=alice@example.com",
+		"limit=5&on_behalf_of=&on_behalf_of=alice@example.com", "on_behalf_of=alice@example.com;x", "on_behalf_of=alice@example.com%zz"} {
+		for _, r := range [][2]string{{"GET", "/api/v1/agent-tracing/sessions?"}, {"POST", "/api/v1/agent-tracing/sessions/query?"}} {
+			w := performRequest(api.router, r[0], r[1]+p, map[string]any{})
+			assert.Equal(t, http.StatusBadRequest, w.Code, "%s %s: %s", r[0], p, w.Body.String())
+			assert.NotContains(t, w.Body.String(), "alice@example.com")
+			assert.Contains(t, w.Body.String(), "the body of POST /api/v1/agent-tracing/sessions/query")
+		}
 	}
 	assert.Zero(t, svc.calls)
+	w := performRequest(api.router, "POST", "/api/v1/agent-tracing/sessions/query?unknown=x&on_behalf_of=", map[string]any{})
+	assert.Equal(t, http.StatusOK, w.Code, "other parameters are ignored")
 
-	w := performRequest(api.router, "POST", "/api/v1/agent-tracing/sessions/query",
+	w = performRequest(api.router, "POST", "/api/v1/agent-tracing/sessions/query",
 		map[string]any{"end_user": "alice@example.com", "external_id": "conv-9", "on_behalf_of": "bob@example.com", "acting_agent": "bot-1", "sort": "-tokens", "limit": 20})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, "alice@example.com", svc.sessionQ.EndUser)
