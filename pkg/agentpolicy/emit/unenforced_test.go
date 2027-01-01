@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/copilot"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/gemini"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/opencode"
 )
 
@@ -27,11 +28,11 @@ const (
 
 // Common entries of a policy, locked, in each agent.
 func TestLockedEntries(t *testing.T) {
-	type outcome struct{ claude, codex, openCode, copilot string }
-	all := outcome{enforced, enforced, enforced, enforced}
-	notCodex := outcome{enforced, warned, enforced, enforced}
-	tools := outcome{enforced, warned, enforced, warned}
-	codexRefuses := outcome{enforced, refused, enforced, enforced}
+	type outcome struct{ claude, codex, openCode, copilot, gemini string }
+	all := outcome{enforced, enforced, enforced, enforced, enforced}
+	notCodex := outcome{enforced, warned, enforced, enforced, enforced}
+	tools := outcome{enforced, warned, enforced, warned, refused}
+	codexRefuses := outcome{enforced, refused, enforced, enforced, enforced}
 	for _, tc := range []struct {
 		field   emit.Field
 		want    outcome
@@ -46,30 +47,31 @@ func TestLockedEntries(t *testing.T) {
 		}},
 		{"permissions.deny", codexRefuses, []string{"shell:rm -rf ~", "shell:git push * --force*", "shell:*", "read:/**/id_rsa"}},
 		{"permissions.ask", codexRefuses, []string{"shell:*"}},
-		{"permissions.deny", outcome{enforced, refused, refused, enforced}, []string{"shell:curl * | sh"}},
+		{"permissions.deny", outcome{enforced, refused, refused, enforced, enforced}, []string{"shell:curl * | sh"}},
 		{"permissions.deny", notCodex, []string{
 			"write:**/.env", "write:/etc/**", "write:.github/workflows/**", "write:~/.ssh/**",
 		}},
 		{"permissions.deny", tools, []string{"mcp:github/delete_*", "mcp:*/delete_*"}},
 		{"permissions.ask", notCodex, []string{"read:**/.env", "write:**", "write:.github/workflows/**", "write:package.json"}},
 		{"permissions.ask", tools, []string{"mcp:github/create_*"}},
-		{"permissions.ask", outcome{enforced, warned, refused, enforced}, []string{"read:~/**"}},
-		{"permissions.ask", outcome{enforced, warned, refused, warned}, []string{"mcp:*/*"}},
-		{"mcp.deny", outcome{warned, warned, warned, warned}, []string{`"deny":[{"name":"evil"}]`, `"deny":[{"name":"claude.ai Slack"}]`}},
+		{"permissions.ask", outcome{enforced, warned, refused, enforced, enforced}, []string{"read:~/**"}},
+		{"permissions.ask", outcome{enforced, warned, refused, warned, enforced}, []string{"mcp:*/*"}},
+		{"mcp.deny", outcome{warned, warned, warned, warned, warned}, []string{`"deny":[{"name":"evil"}]`}},
+		{"mcp.deny", outcome{warned, warned, warned, warned, refused}, []string{`"deny":[{"name":"claude.ai Slack"}]`}},
 		// Every other server is blocked.
 		{"mcp.deny", all, []string{
 			`"allow":[],"deny":[{"url":"https://evil.example.com/*"}]`,
 			`"allow":[{"name":"wiki"}],"deny":[{"name":"evil"}]`,
 			`"allow":[{"name":"wiki"}],"deny":[{"name":"claude.ai Slack"}]`,
 		}},
-		{"mcp.deny", outcome{refused, all.codex, all.openCode, refused}, []string{`"allow":[{"url":"https://a.example.com/*"}],"deny":[{"url":"https://evil.example.com/${HOME}"}]`}},
-		{"mcp.deny", outcome{enforced, warned, warned, enforced}, []string{
+		{"mcp.deny", outcome{refused, all.codex, all.openCode, refused, enforced}, []string{`"allow":[{"url":"https://a.example.com/*"}],"deny":[{"url":"https://evil.example.com/${HOME}"}]`}},
+		{"mcp.deny", outcome{enforced, warned, warned, enforced, warned}, []string{
 			`"deny":[{"url":"https://evil.example.com/*"}]`, `"allow":[{"name":"wiki"}],"deny":[{"url":"https://evil.example.com/*"}]`, `"deny":[{"command":["npx","evil"]}]`,
 		}},
-		{"models.allow", outcome{enforced, warned, warned, warned}, []string{`"allow":["claude-opus-5-6"]`}},
-		{"models.deny", outcome{enforced, warned, warned, warned}, []string{`"deny":["claude-opus-5-6"]`}},
-		{"models.allow", outcome{refused, warned, warned, warned}, []string{`"allow":["best"]`}},
-		{"models.deny", outcome{refused, warned, warned, warned}, []string{`"deny":["best"]`}},
+		{"models.allow", outcome{enforced, warned, warned, warned, warned}, []string{`"allow":["claude-opus-5-6"]`}},
+		{"models.deny", outcome{enforced, warned, warned, warned, warned}, []string{`"deny":["claude-opus-5-6"]`}},
+		{"models.allow", outcome{refused, warned, warned, warned, warned}, []string{`"allow":["best"]`}},
+		{"models.deny", outcome{refused, warned, warned, warned, warned}, []string{`"deny":["best"]`}},
 	} {
 		for _, entry := range tc.entries {
 			section, list, _ := strings.Cut(string(tc.field), ".")
@@ -82,12 +84,15 @@ func TestLockedEntries(t *testing.T) {
 			policy := func(enforcement string) string {
 				return fmt.Sprintf(`{"schema_version":1,"%s":{"enforcement":"%s",%s}}`, section, enforcement, body)
 			}
-			openCode := tc.want.openCode
+			openCode, geminiCLI := tc.want.openCode, tc.want.gemini
+			if geminiCLI == enforced && (strings.HasPrefix(entry, "read:") || strings.HasPrefix(entry, "write:")) {
+				geminiCLI = warned // also
+			}
 			if openCode == enforced && (strings.HasPrefix(entry, "read:") || strings.HasPrefix(entry, "write:")) {
 				openCode = warned // its file rules are for its file tools only
 			}
 			for e, want := range map[emit.Emitter]string{
-				claudecode.Emitter{}: tc.want.claude, codex.Emitter{}: tc.want.codex, opencode.Emitter{}: openCode, copilot.Emitter{}: tc.want.copilot,
+				claudecode.Emitter{}: tc.want.claude, codex.Emitter{}: tc.want.codex, opencode.Emitter{}: openCode, copilot.Emitter{}: tc.want.copilot, gemini.Emitter{}: geminiCLI,
 			} {
 				for _, d := range []emit.Delivery{emit.Machine, emit.Served} {
 					if e.Capabilities(d) == nil {
@@ -114,7 +119,8 @@ func TestLockedEntries(t *testing.T) {
 						}
 						require.NoError(t, err)
 						open := slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool {
-							if w.Field != tc.field || w.Code != emit.WarnNotEnforced {
+							// What is different on one platform is in the tests of the emitter.
+							if w.Field != tc.field || w.Code != emit.WarnNotEnforced || w.Platform != "" {
 								return false
 							}
 							assert.Regexp(t, "can still (do|add)", w.Message)

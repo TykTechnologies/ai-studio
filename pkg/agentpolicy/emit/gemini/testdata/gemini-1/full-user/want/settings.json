@@ -1,0 +1,40 @@
+{
+  "mcp": {
+    "allowed": [
+      "wiki",
+      "jira",
+      "files"
+    ],
+    "excluded": [
+      "bad"
+    ]
+  },
+  "mcpServers": {
+    "files": {
+      "args": [
+        "--root",
+        "/srv"
+      ],
+      "command": "/usr/local/bin/files-mcp"
+    },
+    "jira": {
+      "httpUrl": "https://jira.example.com/mcp"
+    }
+  },
+  "model": {
+    "name": "gemini-2.5-pro"
+  },
+  "security": {
+    "auth": {
+      "selectedType": "gemini-api-key"
+    }
+  },
+  "telemetry": {
+    "enabled": true,
+    "logPrompts": true,
+    "otlpEndpoint": "https://otel.example.com",
+    "otlpProtocol": "http",
+    "target": "local",
+    "traces": false
+  }
+}

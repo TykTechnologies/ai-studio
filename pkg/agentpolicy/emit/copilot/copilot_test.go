@@ -112,13 +112,13 @@ func TestSchemaIsOurs(t *testing.T) {
 	}
 }
 
-func TestEveryFormatHasAProvider(t *testing.T) {
+func TestFormatsHaveAProvider(t *testing.T) {
 	var formats, want []string
 	for _, p := range providers {
 		formats = append(formats, string(p.field()))
 	}
 	for _, f := range emit.Fields() {
-		if strings.HasPrefix(string(f), "gateway.base_urls.") {
+		if c := (Emitter{}).Capabilities(emit.User)[f]; strings.HasPrefix(string(f), "gateway.base_urls.") && c.Support != emit.Unsupported {
 			want = append(want, string(f))
 		}
 	}
@@ -343,6 +343,7 @@ func TestTranslate(t *testing.T) {
 		{"shell:*", "Shell(*) PowerShell(*)", "Shell(*)"},
 		{"shell:npm run a:*", "Shell(npm run a:**) PowerShell(npm run a:**)", "Shell(npm run a:**)"},
 		{"shell:curl * | sh", "Shell(curl * | sh) PowerShell(curl * | sh)", "Shell(curl * | sh)"},
+		{`shell:del C:\*`, `Shell(del C:\*) PowerShell(del C:\*)`, `Shell(del C:\*)`}, // measured with 1.0.129: it takes a backslash as it is
 		{"shell:echo (a) *b", "Shell(echo *a* *b) PowerShell(echo *a* *b)", ""},
 		{"shell:(*)", "", ""},
 		{"read:**", "Read(**)", "Read(/**)"},

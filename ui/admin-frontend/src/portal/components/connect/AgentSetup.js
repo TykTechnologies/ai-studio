@@ -70,7 +70,8 @@ const Files = ({ files }) =>
   files.map((f) => (
     <Box key={f.path} sx={{ mb: 1 }}>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-        Save as <code>{f.path}</code>. If the file exists, add these settings to it.
+        Save as <code>{f.path}</code>. If the file exists,{" "}
+        {/\.(sh|ps1)$/.test(f.path) ? "replace it" : "add these settings to it"}.
       </Typography>
       <CopyableBlock value={f.content} label={f.path} testId="agent-setup-file" />
     </Box>
@@ -120,6 +121,14 @@ const AgentSteps = ({ setup, keyName }) => {
             Start {setup.name} with <code>{setup.key_env}</code> set to {keyName}. Keep the key in your operating
             system&apos;s keychain or a password manager, never in a repository, a .env file or a shell startup file.
           </Typography>
+        </Step>
+      )}
+      {setup.start_command && (
+        <Step number={setup.sign_in_command || setup.key_env ? 3 : 2} title={`Start ${setup.name}`}>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+            Always start it with this command, or with the .ps1 file on Windows.
+          </Typography>
+          <CopyableCode value={setup.start_command} label="start command" testId="agent-setup-start" />
         </Step>
       )}
       {setup.setup_command && (

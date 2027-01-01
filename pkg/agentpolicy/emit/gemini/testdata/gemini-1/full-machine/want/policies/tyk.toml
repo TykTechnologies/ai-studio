@@ -1,0 +1,107 @@
+[[rule]]
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+mcpName = '*'
+priority = 500
+toolName = '*'
+
+[[rule]]
+decision = 'ask_user'
+mcpName = 'wiki'
+priority = 600
+toolName = '*'
+
+[[rule]]
+decision = 'ask_user'
+mcpName = 'jira'
+priority = 600
+toolName = '*'
+
+[[rule]]
+decision = 'ask_user'
+mcpName = 'files'
+priority = 600
+toolName = '*'
+
+[[rule]]
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+mcpName = 'bad'
+priority = 990
+toolName = '*'
+
+[[rule]]
+commandRegex = 'npm run [^\x00]*"\x00'
+decision = 'allow'
+modes = ['default', 'autoEdit', 'yolo']
+priority = 700
+toolName = 'run_shell_command'
+
+[[rule]]
+argsPattern = '\x00"file_path":"docs/[^./\\%@\x00][^/\\%\x00]*\.md"\x00'
+decision = 'allow'
+modes = ['default', 'autoEdit', 'yolo']
+priority = 700
+toolName = 'read_file'
+
+[[rule]]
+decision = 'allow'
+mcpName = 'wiki'
+modes = ['default', 'autoEdit', 'yolo']
+priority = 700
+toolName = 'search'
+
+[[rule]]
+commandRegex = 'git push [^\x00]*"\x00'
+decision = 'ask_user'
+priority = 800
+toolName = 'run_shell_command'
+
+[[rule]]
+argsPattern = '\x00"command":"'
+decision = 'ask_user'
+modes = ['yolo']
+priority = 400
+toolName = 'run_shell_command'
+
+[[rule]]
+commandRegex = 'rm -rf [^\x00]*"\x00'
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+priority = 900
+toolName = 'run_shell_command'
+
+[[rule]]
+argsPattern = '(?i)\x00"file_path":"(?:|@|[^\x00]*[/\\])\.env"\x00'
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+priority = 900
+toolName = 'read_file'
+
+[[rule]]
+argsPattern = '(?i)\x00"file_path":"[^\x00]*(?:%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|(?:[^/\\".\x00]|\\")\.*[/\\][/\\.]*\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|(?:[^/\\".\x00]|\\")[ .]+(?:[/\\]|"\x00)|[/\\]\.?"\x00)'
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+priority = 900
+toolName = 'read_file'
+
+[[rule]]
+argsPattern = '(?i)\x00"file_path":"(?:|@|[^\x00]*[/\\])\.ssh[/\\][/\\.]*[^\x00]*"\x00'
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+priority = 900
+toolName = 'read_file'
+
+[[rule]]
+argsPattern = '(?i)\x00"file_path":"(?:|@|[^\x00]*[/\\])etc[/\\][/\\.]*[^\x00]*"\x00'
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+priority = 900
+toolName = ['write_file', 'replace']
+
+[[rule]]
+argsPattern = '(?i)\x00"file_path":"[^\x00]*(?:%[0-9a-f][0-9a-f]|\\u0000|::|~[0-9]|(?:[^/\\".\x00]|\\")\.*[/\\][/\\.]*\.\.(?:[/\\]|"\x00)|\.\.\.+[/\\]|(?:[^/\\".\x00]|\\")[ .]+(?:[/\\]|"\x00)|[/\\]\.?"\x00)'
+decision = 'deny'
+denyMessage = "Your organization's policy does not allow this."
+priority = 900
+toolName = ['write_file', 'replace']

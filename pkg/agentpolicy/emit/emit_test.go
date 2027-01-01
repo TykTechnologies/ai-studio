@@ -110,7 +110,7 @@ func summary(ws []emit.Warning) []warning {
 
 // full sets every field of the policy.
 const full = `{"schema_version":1,
- "gateway":{"base_urls":{"anthropic":"https://gw/a","openai":"https://gw/o","openai_responses":"https://gw/r"},"internal_networks":["100.64.0.0/10"]},
+ "gateway":{"base_urls":{"anthropic":"https://gw/a","google_ai":"https://gw/g","openai":"https://gw/o","openai_responses":"https://gw/r"},"internal_networks":["100.64.0.0/10"]},
  "credential":{"mode":"helper"},
  "models":{"allow":["opus"],"deny":["haiku"],"default":"opus"},
  "mcp":{"allow":[],"deny":[{"name":"x"}],"required":[{"name":"y","url":"https://y"}],"mode":"log_only"},
@@ -158,6 +158,7 @@ func TestFields(t *testing.T) {
 		"client_version.min",
 		"credential.mode",
 		"gateway.base_urls.anthropic",
+		"gateway.base_urls.google_ai",
 		"gateway.base_urls.openai",
 		"gateway.base_urls.openai_responses",
 		"gateway.internal_networks",
@@ -667,6 +668,38 @@ func TestOutput_ZeroValue(t *testing.T) {
 	out.Lock("permissions.deny")
 	out.Partial("permissions.deny", "x")
 	out.Add(emit.Document{})
+}
+
+// The address of every wire format gets that warning.
+func TestCompile_CleartextGateway(t *testing.T) {
+	tested := 0
+	for _, field := range emit.Fields() {
+		format, ok := strings.CutPrefix(string(field), "gateway.base_urls.")
+		if !ok {
+			continue
+		}
+		tested++
+		f := newFake()
+		f.caps[field] = emit.Capability{Support: emit.DefaultOnly}
+		f.emit = func(_ emit.Input, out *emit.Output) error {
+			out.Set(field)
+			out.Add(emit.Document{Name: "s.json", NoSchema: "test"})
+			return nil
+		}
+		for address, warns := range map[string]bool{"http://gw.example.com": true, "https://gw.example.com": false} {
+			res, err := registry(t, f).Compile(input(t, `{"schema_version":1,"gateway":{"base_urls":{"`+format+`":"`+address+`"}}}`, emit.Range{Min: "2.5.0"}))
+			require.NoError(t, err)
+			if !warns {
+				assert.Empty(t, res.Warnings, format)
+				continue
+			}
+			require.Len(t, res.Warnings, 1, format)
+			assert.Equal(t, emit.WarnRequires, res.Warnings[0].Code)
+			assert.Equal(t, field, res.Warnings[0].Field)
+			assert.Contains(t, res.Warnings[0].Message, "sends the gateway token and the prompts without encryption")
+		}
+	}
+	assert.Equal(t, 4, tested)
 }
 
 // An http address gets a warning where the agent uses it, unless it is on

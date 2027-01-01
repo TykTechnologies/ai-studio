@@ -144,7 +144,8 @@ const (
 	WarnNotWritten WarningCode = "not_written"
 	// WarnNotEnforced: the agent can still do what the policy forbids, because
 	// it has no such setting, no rules of the kind that an entry needs, or
-	// rules that allow more than the entry says.
+	// rules that allow more than the entry says. Or it does not use a locked
+	// setting at all, such as on one platform.
 	WarnNotEnforced WarningCode = "not_enforced"
 	// WarnExposes: whatever the policy says, the agent can be made to send
 	// prompts or credentials to another address. Where the section is locked,

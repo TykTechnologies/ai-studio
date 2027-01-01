@@ -33,6 +33,7 @@ const (
 	ClaudeCode = "claude-code" // settings.json, managed-settings.json and served settings
 	Codex      = "codex"       // config.toml; no schema is published for requirements.toml
 	OpenCode   = "opencode"    // opencode.json
+	Gemini     = "gemini"      // settings.json and system-defaults.json; no schema is published for policies
 
 	// Our own.
 	Copilot     = "copilot"      // managed-settings.json

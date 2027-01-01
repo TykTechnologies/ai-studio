@@ -23,7 +23,8 @@
           "properties": {
             "anthropic": { "$ref": "#/definitions/url" },
             "openai": { "$ref": "#/definitions/url" },
-            "openai_responses": { "$ref": "#/definitions/url" }
+            "openai_responses": { "$ref": "#/definitions/url" },
+            "google_ai": { "$ref": "#/definitions/url" }
           }
         },
         "internal_networks": {

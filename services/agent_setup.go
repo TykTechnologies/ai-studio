@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/copilot"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/gemini"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gosimple/slug"
 )
@@ -36,7 +37,10 @@ type setupAgent struct {
 	namesModels bool
 	// noCommand says that tyk-ai setup does not write the agent's files.
 	noCommand bool
-	notice    string
+	// startCommand starts the agent with a script in dir, "" if the agent's own
+	// command does.
+	startCommand string
+	notice       string
 }
 
 // setupFormat is a wire format, as a key of agentpolicy.Gateway.BaseURLs.
@@ -56,6 +60,9 @@ var (
 	}}
 	openAIFormat = setupFormat{"openai_responses", "OpenAI", map[string][2]string{
 		string(models.OPENAI): {"/llm/call/", "/v1"},
+	}}
+	googleAIFormat = setupFormat{agentpolicy.GoogleAI, "Google AI", map[string][2]string{
+		string(models.GOOGLEAI): {"/llm/call/", ""},
 	}}
 )
 
@@ -83,6 +90,16 @@ var setupAgents = []setupAgent{
 		dir:    map[string]string{copilot.ProvidersFile: "~/.copilot/", copilot.SettingsFile: "~/.copilot/", copilot.MCPFile: "~/.copilot/"},
 		keyEnv: copilot.StaticKeyEnv, noOAuth: true, noGatewayLogin: true, namesModels: true, noCommand: true,
 		notice: setupNotice + " It is for Copilot CLI, not for Copilot in an editor.",
+	},
+	{
+		agentType: models.AgentTypeGeminiCLI, formats: []setupFormat{googleAIFormat},
+		dir: map[string]string{
+			gemini.LauncherFile: "~/.gemini/", gemini.LauncherFileWindows: "~/.gemini/", gemini.SettingsFile: "~/.gemini/", gemini.PoliciesFile: "~/.gemini/",
+		},
+		keyEnv: gemini.StaticKeyEnv, noOAuth: true, noGatewayLogin: true, noCommand: true,
+		startCommand: "sh ~/.gemini/" + gemini.LauncherFile,
+		notice: setupNotice + " Gemini CLI reads the gateway's address from an environment variable, which you can change. " +
+			"Always start it with the script from this setup: started in any other way, it sends your prompts to Google.",
 	},
 }
 
@@ -153,6 +170,8 @@ type AgentSetup struct {
 	SetupCommand string `json:"setup_command,omitempty"`
 	// SignInCommand signs the agent in, "" if the agent does that itself.
 	SignInCommand string `json:"sign_in_command,omitempty"`
+	// StartCommand starts the agent with one of Files, "" if its own command does.
+	StartCommand string `json:"start_command,omitempty"`
 	// KeyEnv is the environment variable that the user sets to their own key,
 	// "" if the agent signs in instead.
 	KeyEnv string `json:"key_env,omitempty"`
@@ -291,6 +310,7 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 		}
 		out.Files = append(out.Files, SetupFile{Path: dir + f.Name, Content: f.Content})
 	}
+	out.StartCommand = a.startCommand
 	if mode == agentpolicy.CredentialHelper {
 		cmd, err := emit.TokenCommand(input)
 		if err != nil {

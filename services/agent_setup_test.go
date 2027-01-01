@@ -57,10 +57,11 @@ func (f *setupFixture) setups(t *testing.T) (claude, codex AgentSetup) {
 	t.Helper()
 	out, err := AgentSetups(f.db, f.in)
 	require.NoError(t, err)
-	require.Len(t, out, 3)
+	require.Len(t, out, 4)
 	assert.Equal(t, models.AgentTypeClaudeCode, out[0].AgentType)
 	assert.Equal(t, models.AgentTypeCodex, out[1].AgentType)
 	assert.Equal(t, models.AgentTypeCopilot, out[2].AgentType)
+	assert.Equal(t, models.AgentTypeGeminiCLI, out[3].AgentType)
 	for _, s := range out {
 		assert.Contains(t, s.Notice, "not enforced")
 		assert.Equal(t, s.Unavailable != "", len(s.Files) == 0 && (s.ProviderID != 0 || len(s.Providers) < 2), "%+v", s)
@@ -151,6 +152,52 @@ func TestAgentSetupCopilot(t *testing.T) {
 		f.assign(t, `{"schema_version":1,"credential":{"mode":"`+mode+`"}}`)
 		assert.Contains(t, f.copilot(t).Unavailable, "does not have. Ask your administrator to set the token helper", mode)
 	}
+}
+
+// Gemini CLI has no file for the gateway: a script of the setup starts it.
+func TestAgentSetupGeminiCLI(t *testing.T) {
+	f := newSetupFixture(t)
+	setup := func() AgentSetup {
+		f.setups(t)
+		out, err := AgentSetups(f.db, f.in)
+		require.NoError(t, err)
+		return out[3]
+	}
+	f.provider(t, "Vertex", models.VERTEX)
+	assert.Contains(t, setup().Unavailable, "with the Google AI format")
+
+	f.provider(t, "Google", models.GOOGLEAI)
+	s := setup()
+	require.Len(t, s.Files, 3, s.Unavailable)
+	for i, path := range []string{"~/.gemini/tyk-gemini.sh", "~/.gemini/tyk-gemini.ps1", "~/.gemini/settings.json"} {
+		assert.Equal(t, path, s.Files[i].Path)
+	}
+	for _, want := range []string{"export GOOGLE_GEMINI_BASE_URL='https://gw.example.com/llm/call/google'", "'tyk-ai' 'token' '--agent' 'gemini-cli'", "X-Tyk-Project: ALPHA"} {
+		assert.Contains(t, s.Files[0].Content, want)
+	}
+	assert.Equal(t, "sh ~/.gemini/tyk-gemini.sh", s.StartCommand)
+	assert.Equal(t, `tyk-ai login --agent gemini-cli --studio "https://studio.example.com"`, s.SignInCommand)
+	assert.Empty(t, s.SetupCommand, "tyk-ai setup does not write these files")
+	assert.Contains(t, s.Notice, "an environment variable, which you can change")
+	assert.Contains(t, warningText(s), "has to start Gemini CLI again")
+
+	f.in.NoSignIn = true
+	s = setup()
+	assert.Equal(t, "TYK_API_KEY", s.KeyEnv)
+	assert.Contains(t, s.Files[0].Content, "TYK_API_KEY")
+	assert.Empty(t, s.SignInCommand)
+	f.in.NoSignIn = false
+
+	f.assign(t, `{"schema_version":1,"gateway":{"base_urls":{"google_ai":"https://own.example.com/g"}},"permissions":{"deny":["shell:rm *"]}}`)
+	s = setup()
+	assert.Empty(t, s.Providers)
+	require.Len(t, s.Files, 4, s.Unavailable)
+	assert.Contains(t, s.Files[0].Content, "https://own.example.com/g")
+	assert.Equal(t, "~/.gemini/policies/tyk.toml", s.Files[3].Path)
+	f.assign(t, `{"schema_version":1,"credential":{"mode":"oauth"}}`)
+	s = setup()
+	assert.Contains(t, s.Unavailable, "set the token helper")
+	assert.Empty(t, s.StartCommand)
 }
 
 func warningText(s AgentSetup) string {
