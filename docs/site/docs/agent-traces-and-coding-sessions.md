@@ -217,7 +217,7 @@ Calls are matched one by one, not by session ID. So one coding session can have 
 
 The built-in roles Viewer, Editor and Auditor have `traces`, `analytics`, `compliance` and `users` read, and Auditor has `proxy-logs` and `tool-decisions` read too. A role of your own without `analytics`, `proxy-logs`, `tool-decisions` and `compliance` read closes the first four of these ways, but not the last. **There can be others:** anything that shows a user next to a call's request ID or session ID can connect the two. So don't rely on a role to keep people in traces anonymous.
 
-**Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, proxy logs (without their bodies), the context ledger, tool decisions and compliance events.
+**Erasing a trace doesn't erase the coding session.** If you [erase a session or an end user](./agent-tracing.md#erasing-one-end-user) in Agent traces, these stay: coding sessions, usage records, proxy logs (without their bodies), the context ledger, tool decisions and compliance events. [Integrity alerts](./coding-agent-integrity-alerts.md#what-is-stored) stay too, but what you erase is removed from their list of sessions.
 
 Usage records and proxy logs also keep the call's IDs next to the user: step, request and session, and on a proxy log the trace. With one of them, a call that was already [exported over OpenTelemetry](./agent-tracing.md#opentelemetry-export) can still be matched to the person. That also shows which pseudonym in `user.id` is theirs, and so their other exported calls. If you export traces, delete the person's data in your tracing backend too.
 
