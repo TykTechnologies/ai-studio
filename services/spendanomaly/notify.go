@@ -12,6 +12,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/notifications"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly/detect"
 	"github.com/TykTechnologies/midsommar/v2/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -23,19 +24,25 @@ const (
 	notifyCapPerHour = 10
 	// notificationType is the Type of the notification records.
 	notificationType = "spend_anomaly"
-	// overflowType marks the hidden record of an event counted in a summary.
-	overflowType = "spend_anomaly_overflow"
 	// notificationTemplate is the body template in templates/.
 	notificationTemplate = "spend_anomaly.tmpl"
 )
 
-// Notifier records one notification for one user (services.
-// NotificationService.SendOne): under exactly its NotificationID, nothing
-// when that ID exists (created is false), and by email too unless skipEmail
-// is set and the user has email delivery on. EmailOne emails a recorded notification to
-// its user when they have email delivery on.
+// hourlyCap counts a user's further anomalies in one summary (EC-26).
+var hourlyCap = notifications.HourlyCap{
+	PerHour:      notifyCapPerHour,
+	Kind:         "spend anomaly",
+	Type:         notificationType,
+	CountedType:  "spend_anomaly_overflow",
+	Prefix:       "cost_anomaly",
+	CountedTitle: "Spend anomaly (counted in the summary)",
+	SummaryTitle: "More spend anomalies",
+	SummaryText:  "%d more spend anomalies since %s UTC. Open the spend anomalies page to see them all.",
+}
+
+// Notifier emails a recorded notification to its user when they have email
+// delivery on (services.NotificationService.EmailOne).
 type Notifier interface {
-	SendOne(n *models.Notification, skipEmail bool) (created bool, err error)
 	EmailOne(n *models.Notification) error
 }
 
@@ -97,17 +104,6 @@ func (n *Notifications) Stop() {
 	}
 }
 
-// send records m in-app now and queues its email; an ID that exists
-// records and emails nothing.
-func (n *Notifications) send(m *models.Notification) error {
-	created, err := n.notifier.SendOne(m, true)
-	if err != nil || !created || n.mail == nil {
-		return err
-	}
-	n.mail.Add(m.NotificationID, m.UserID, func() error { return n.notifier.EmailOne(m) })
-	return nil
-}
-
 // recipient is a user to notify; admins get admin links.
 type recipient struct {
 	ID      uint
@@ -135,22 +131,15 @@ func (n *Notifications) Handle(ctx context.Context, ev EventV1) error {
 		}
 	}
 	at := n.now().UTC()
-	hour := at.Truncate(time.Hour)
 	ids := make([]string, len(recipients))
-	users := make([]uint, len(recipients))
 	for i, r := range recipients {
-		ids[i], users[i] = notificationID(ev, r), r.ID
+		ids[i] = notificationID(ev, r)
 	}
-	// The recipients' existing notifications of the event and their counts
-	// this hour, in one query each rather than two per recipient.
+	// An event that comes again was told to most recipients: one query finds them.
 	var existing []string
 	if err := n.db.WithContext(ctx).Unscoped().Model(&models.Notification{}).
 		Where("notification_id IN ?", ids).Pluck("notification_id", &existing).Error; err != nil {
 		return fmt.Errorf("check spend anomaly notifications: %w", err)
-	}
-	sent, err := n.countHourByUser(ctx, users, notificationType, hour)
-	if err != nil {
-		return err
 	}
 	for i, r := range recipients {
 		if ev.Change != nil && ev.Change.ActorID == r.ID {
@@ -161,7 +150,7 @@ func (n *Notifications) Handle(ctx context.Context, ev EventV1) error {
 		if slices.Contains(existing, ids[i]) {
 			continue
 		}
-		if err := n.notify(ctx, ev, r, ids[i], sent[r.ID], bodies[r.IsAdmin], hour, at); err != nil {
+		if err := n.notify(ctx, ev, r, ids[i], bodies[r.IsAdmin], at); err != nil {
 			return err
 		}
 	}
@@ -172,101 +161,23 @@ func notificationID(ev EventV1, r recipient) string {
 	return "cost_anomaly:" + ev.EventID + ":" + strconv.FormatUint(uint64(r.ID), 10)
 }
 
-// notify sends r the event's notification id, or counts it in r's summary
-// when r had already been sent the hour's cap.
-func (n *Notifications) notify(ctx context.Context, ev EventV1, r recipient, id string, sent int64, body string, hour, at time.Time) error {
-	if sent >= notifyCapPerHour {
-		return n.overflow(ctx, r, id, hour, at)
-	}
-	err := n.send(&models.Notification{
+// notify records the event's notification id for r, or counts it in r's summary
+// when r had already been sent the hour's cap (EC-26), and queues the email.
+func (n *Notifications) notify(ctx context.Context, ev EventV1, r recipient, id string, body string, at time.Time) error {
+	created, err := hourlyCap.Store(n.db.WithContext(ctx), &models.Notification{
 		NotificationID: id,
 		UserID:         r.ID,
 		Type:           notificationType,
-		Title:          title(ev),
-		Content:        body,
+		Title:          services.InAppText(title(ev)),
+		Content:        services.InAppText(body),
 		Link:           anomalyLink(r.IsAdmin, ev.AnomalyID),
 		SentAt:         at,
-	})
+	}, anomalyLink(r.IsAdmin, 0))
 	if err != nil {
 		return fmt.Errorf("notify user %d of spend anomaly event %s: %w", r.ID, ev.EventID, err)
 	}
-	return nil
-}
-
-// countHourByUser counts, per user, the users' cost_anomaly:<event_id>:<user_id>
-// records of typ since hour, deleted ones included.
-func (n *Notifications) countHourByUser(ctx context.Context, users []uint, typ string, hour time.Time) (map[uint]int64, error) {
-	var rows []struct {
-		UserID uint
-		N      int64
-	}
-	if err := n.db.WithContext(ctx).Unscoped().Model(&models.Notification{}).Select("user_id, count(*) AS n").
-		Where("user_id IN ? AND type = ? AND notification_id LIKE ? AND sent_at >= ?", users, typ, "cost_anomaly:%", hour).
-		Group("user_id").Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("count spend anomaly notifications: %w", err)
-	}
-	out := make(map[uint]int64, len(rows))
-	for _, r := range rows {
-		out[r.UserID] = r.N
-	}
-	return out, nil
-}
-
-// countHour counts the user's cost_anomaly:<event_id>:<user_id> records of
-// typ since hour, deleted ones included.
-func (n *Notifications) countHour(ctx context.Context, userID uint, typ string, hour time.Time) (int64, error) {
-	var count int64
-	if err := n.db.WithContext(ctx).Unscoped().Model(&models.Notification{}).
-		Where("user_id = ? AND type = ? AND notification_id LIKE ? AND sent_at >= ?", userID, typ, "cost_anomaly:%", hour).
-		Count(&count).Error; err != nil {
-		return 0, fmt.Errorf("count spend anomaly notifications: %w", err)
-	}
-	return count, nil
-}
-
-// overflow records the event under its ID as a hidden marker (deleted, so
-// no inbox shows it), which keeps a republished event from counting twice,
-// and sets r's summary for the hour to the number of markers: one
-// cost_anomaly_summary:<user_id>:<YYYYMMDDHH> notification, "N more",
-// created on the first and marked unread again on each (EC-26).
-func (n *Notifications) overflow(ctx context.Context, r recipient, id string, hour, at time.Time) error {
-	db := n.db.WithContext(ctx)
-	marker := models.Notification{
-		NotificationID: id,
-		UserID:         r.ID,
-		Type:           overflowType,
-		Title:          "Spend anomaly (counted in the summary)",
-		Read:           true,
-		SentAt:         at,
-		DeletedAt:      gorm.DeletedAt{Time: at, Valid: true},
-	}
-	if err := db.Create(&marker).Error; err != nil {
-		return fmt.Errorf("record spend anomaly overflow for user %d: %w", r.ID, err)
-	}
-	more, err := n.countHour(ctx, r.ID, overflowType, hour)
-	if err != nil {
-		return err
-	}
-	content := fmt.Sprintf("%d more spend anomalies since %s UTC. Open the spend anomalies page to see them all.", more, hour.Format("15:04"))
-	sid := "cost_anomaly_summary:" + strconv.FormatUint(uint64(r.ID), 10) + ":" + hour.Format("2006010215")
-	res := db.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", sid).
-		Updates(map[string]any{"content": content, "read": false, "deleted_at": nil})
-	if res.Error != nil {
-		return fmt.Errorf("update spend anomaly summary: %w", res.Error)
-	}
-	if res.RowsAffected > 0 {
-		return nil
-	}
-	if err := n.send(&models.Notification{
-		NotificationID: sid,
-		UserID:         r.ID,
-		Type:           notificationType,
-		Title:          "More spend anomalies",
-		Content:        content,
-		Link:           anomalyLink(r.IsAdmin, 0),
-		SentAt:         at,
-	}); err != nil {
-		return fmt.Errorf("create spend anomaly summary for user %d: %w", r.ID, err)
+	if created != nil && n.mail != nil {
+		n.mail.Add(created.NotificationID, created.UserID, func() error { return n.notifier.EmailOne(created) })
 	}
 	return nil
 }
@@ -275,11 +186,9 @@ func (n *Notifications) overflow(ctx context.Context, r recipient, id string, ho
 // scope's owners, each once.
 func (n *Notifications) recipients(ctx context.Context, ev EventV1) ([]recipient, error) {
 	db := n.db.WithContext(ctx)
-	var admins []uint
-	if err := db.Model(&models.User{}).
-		Where("is_admin = ? AND notifications_enabled = ? AND disabled = ? AND account_type <> ?", true, true, false, models.AccountTypeService).
-		Order("id").Pluck("id", &admins).Error; err != nil {
-		return nil, fmt.Errorf("list administrators: %w", err)
+	admins, err := notifications.Administrators(db)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]recipient, 0, len(admins))
 	for _, id := range admins {

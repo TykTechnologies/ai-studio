@@ -51,6 +51,10 @@ func TestResponsesExtractor(t *testing.T) {
 		{"tool", "custom out"},
 	}, responsesView(t, body))
 
+	for i, tool := range (&OpenAIResponsesMessageExtractor{}).messageTools([]byte(body)) {
+		assert.Equal(t, i == 2, tool.Developer, "message %d", i)
+	}
+
 	assert.Empty(t, responsesView(t, `{"model":"m","previous_response_id":"resp_1"}`))
 
 	for name, b := range map[string]string{

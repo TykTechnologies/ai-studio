@@ -7,7 +7,7 @@ import { useSessionDetail } from "./SessionDetailContext";
 import { OpenCodingSession, useCodingSessions } from "./CodingSessionLinks";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
-import Unverified from "../common/Unverified";
+import AgentVerification, { useAgentVerifications } from "./AgentVerification";
 import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import { governanceFacts } from "../coding-agents/governanceFacts";
 import useAgentTypeCatalog from "../coding-agents/useAgentTypeCatalog";
@@ -198,6 +198,7 @@ export const SummaryStrip = () => {
   const { detail } = useSessionDetail();
   const s = detail.session;
   const agents = detail.agents || [];
+  const verifications = useAgentVerifications();
   return (
     <Stack
       direction="row"
@@ -218,7 +219,7 @@ export const SummaryStrip = () => {
               <Chip size="small" sx={{ minWidth: 0, flexShrink: 1 }} variant={a.declared ? "filled" : "outlined"} label={a.declared ? a.name : `${a.name} (inferred)`} />
               {a.declared && (
                 <Box sx={{ flexShrink: 0 }}>
-                  <Unverified verification="declared" />
+                  <AgentVerification value={verifications.get(a.id)} />
                 </Box>
               )}
             </Stack>

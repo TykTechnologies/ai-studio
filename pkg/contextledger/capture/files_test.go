@@ -1,7 +1,11 @@
 package capture
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -225,5 +229,121 @@ func TestFileSightings_ChangeNotice(t *testing.T) {
 		require.Len(t, got, 1)
 		assert.Equal(t, []string{contextledger.FlagPartial, contextledger.FlagChanged}, got[0].Flags)
 		assert.Equal(t, known, after)
+	}
+}
+
+// changesOf records the requests of these runs of a recording, one after the
+// other in one thread, and returns the files that changed at each run.
+func changesOf(t *testing.T, client string, runs ...string) (out map[string][]string) {
+	t.Helper()
+	e := newEdge(t, Options{})
+	e.r.SetInstructionFiles(true)
+	raw, err := os.ReadFile("../../../testdata/agent_tracing/harness/" + client + "/instructions.jsonl")
+	require.NoError(t, err)
+	out = map[string][]string{}
+	for _, run := range runs {
+		n := 0
+		for line := range bytes.Lines(raw) {
+			var r struct {
+				Run  string
+				Body json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(line, &r))
+			if r.Run != run {
+				continue
+			}
+			n++
+			c := callOf(r.Body)
+			if strings.HasPrefix(client, "codex") {
+				c.Row.WireFormat = contextledger.FormatOpenAIResponses
+				// The recording has only the length of the block after the files.
+				c.Request = regexp.MustCompile(`"<str:3\d\d>"`).ReplaceAll(c.Request, []byte(`"<environment_context>"`))
+			}
+			for _, f := range e.record(c).Files {
+				if slices.Contains(f.Flags, contextledger.FlagChanged) {
+					out[run] = append(out[run], f.Name+" "+f.Confidence)
+				}
+			}
+		}
+		require.NotZero(t, n, run)
+	}
+	return out
+}
+
+// What the clients send when an instruction file changes in a session. An
+// automatic compaction is not recorded.
+func TestRecord_RecordedChanges(t *testing.T) {
+	const claude, codex = "claude-code-2.1.358", "codex-cli-0.180.0"
+	for name, c := range map[string]struct {
+		client string
+		runs   []string
+		want   map[string][]string
+	}{
+		"Claude Code, resumed, then compacted": {claude, []string{"cc-IA1-fresh", "cc-IA2-nested", "cc-IA3-edited-resume", "cc-IA4-compact", "cc-IA5-after-compact"},
+			map[string][]string{
+				"cc-IA3-edited-resume": {"CLAUDE.md low", "CLAUDE.md high"}, // the root's, and one that is loaded later
+			}},
+		"Claude Code, compacted after an edit": {claude, []string{"cc-IA1-fresh", "cc-IA2-nested", "cc-IA5-after-compact"},
+			map[string][]string{"cc-IA5-after-compact": {"CLAUDE.md low", "CLAUDE.md high"}}},
+		"Claude Code, resumed after the gateway forgot the session": {claude, []string{"cc-IA3-edited-resume"},
+			map[string][]string{"cc-IA3-edited-resume": {"CLAUDE.md low", "CLAUDE.md high"}}},
+		"Claude Code, compacted after the gateway forgot the session": {claude, []string{"cc-IA5-after-compact"}, map[string][]string{}},
+		"Claude Code, a pasted block":                                 {claude, []string{"cc-IE2-paste-reminder"}, map[string][]string{"cc-IE2-paste-reminder": {"CLAUDE.md low"}}},
+		"Claude Code, a paste without the reminder":                   {claude, []string{"cc-IE1-paste"}, map[string][]string{}},
+		"Codex, resumed, then compacted": {codex, []string{"cx-IA1-fresh", "cx-IA2-nested", "cx-IA3-edited-resume", "cx-IA4-compact"},
+			map[string][]string{"cx-IA3-edited-resume": {"AGENTS.md low"}, "cx-IA4-compact": {"AGENTS.md high"}}},
+		"Codex, resumed after the gateway forgot the session": {codex, []string{"cx-IA3-edited-resume"},
+			map[string][]string{"cx-IA3-edited-resume": {"AGENTS.md low"}}},
+		"Codex, a paste of another directory": {codex, []string{"cx-IE1-paste"}, map[string][]string{}},
+	} {
+		t.Run(name, func(t *testing.T) { assert.Equal(t, c.want, changesOf(t, c.client, c.runs...)) })
+	}
+}
+
+// A text that may be pasted is a change only of what was the file for sure, not
+// of another such text.
+func TestRecord_UnsureChange(t *testing.T) {
+	e := newEdge(t, Options{})
+	e.r.SetInstructionFiles(true)
+	changed := func(texts ...string) (out []string) {
+		for _, f := range e.say(texts...).Files {
+			if slices.Contains(f.Flags, contextledger.FlagChanged) {
+				out = append(out, f.Name+" "+f.Confidence)
+			}
+		}
+		return out
+	}
+	file := func(v string) string { return instructions("/w/CLAUDE.md", v) }
+	assert.Empty(t, changed("hi", file("one")))
+	assert.Empty(t, changed("hi", file("one"), file("two")))
+	assert.Empty(t, changed(file("three")), "the first that is sure")
+	assert.Equal(t, []string{"CLAUDE.md low"}, changed(file("three"), "go on", file("four")))
+	assert.Empty(t, changed(file("three"), "go on", file("four"), file("two")), "the thread had it")
+	assert.Equal(t, []string{"CLAUDE.md low"}, changed("summary", file("five")))
+	assert.Empty(t, changed("summary", file("five"), "go on"))
+}
+
+// A text that may be pasted finds no room among as many files as are remembered. It
+// is a change of the file all the same, in every call.
+func TestFileSightings_PastedAtTheLimit(t *testing.T) {
+	key := testKey(t, 1)
+	block := func(ordinal int, body string) []Block {
+		return []Block{{LedgerBlock: models.LedgerBlock{Part: contextledger.PartInput, Ordinal: ordinal},
+			Content: contextledger.Block{Kind: contextledger.KindText, Role: contextledger.RoleUser, Body: body}}}
+	}
+	var files []string
+	for i := range contextledger.MaxFiles {
+		files = append(files, fmt.Sprintf("/w/%d.md", i), "one")
+	}
+	_, known := fileSightings(key, block(0, instructions(files...)), nil)
+	require.Len(t, known, contextledger.MaxFiles)
+	for range 2 {
+		got, after := fileSightings(key, block(2, instructions("/w/0.md", "two", "/w/x.md", "one")), known)
+		require.Len(t, got, 2)
+		assert.Equal(t, []string{"low", "low"}, []string{got[0].Confidence, got[1].Confidence})
+		assert.Equal(t, []string{contextledger.FlagChanged}, got[0].Flags)
+		assert.Empty(t, got[1].Flags, "the thread had no such file")
+		assert.Equal(t, known, after)
+		known = after
 	}
 }

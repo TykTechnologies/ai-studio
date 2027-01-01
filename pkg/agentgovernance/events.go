@@ -22,6 +22,11 @@ const (
 	TopicBypassFindingOpened  = eventbridge.AgentGovernanceTopicPrefix + "bypass_finding.opened"
 )
 
+// FlagTooMany is in Flags when an App had more new versions than it can open alerts
+// for in a day (models.IntegrityAlertLimit). The event is then about AppID, Kind and
+// Namespace: AlertID is 0, and there is no Name, Server, agent or session.
+const FlagTooMany = "too_many_changes"
+
 // IntegrityAlertV2 is the payload of TopicIntegrityAlertOpened: a tool
 // definition or instruction file needs an administrator's look
 // (models.IntegrityAlert). Version 1 had no namespace.

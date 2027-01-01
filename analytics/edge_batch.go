@@ -204,12 +204,12 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			Msg("Edge analytics batch: rows refused by the database were left out; the rest of the batch was stored")
 	}
 
-	if alerts.Alerts > 0 {
-		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", alerts.Alerts).
+	if len(alerts.Alerts) > 0 {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Int("alerts", len(alerts.Alerts)).
 			Msg("Coding agents have tool definitions that nobody approved, though earlier ones were, or that hide text: integrity alerts opened")
 	}
-	if fileAlerts.Alerts > 0 {
-		logger.Log.Warn().Str("edge_id", b.EdgeID).Int64("alerts", fileAlerts.Alerts).
+	if len(fileAlerts.Alerts) > 0 {
+		logger.Log.Warn().Str("edge_id", b.EdgeID).Int("alerts", len(fileAlerts.Alerts)).
 			Msg("Coding agents have instruction files that nobody approved though they must be, that changed in a session, or that hide text: integrity alerts opened")
 	}
 	for _, l := range slices.Concat(alerts.TooMany, fileAlerts.TooMany) {
@@ -276,7 +276,7 @@ func storeSightings(tx *gorm.DB, sightings []*models.LedgerCallRows, now time.Ti
 		})
 		switch {
 		case err == nil:
-			alerts.Alerts, alerts.TooMany = alerts.Alerts+opened.Alerts, append(alerts.TooMany, opened.TooMany...)
+			alerts.Alerts, alerts.TooMany = append(alerts.Alerts, opened.Alerts...), append(alerts.TooMany, opened.TooMany...)
 			return nil
 		case !models.RefusesData(err):
 			return err

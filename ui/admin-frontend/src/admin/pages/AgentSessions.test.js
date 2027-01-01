@@ -176,6 +176,8 @@ describe("AgentSessions", () => {
     ["only names the client declared", { agent_names: ["payroll-bot"] }, "1 · payroll-bot(declared, not verified)gpt-4.1"],
     ["only the acting agent", { agent_names: [], acting_agent: "bot-59-b" }, "bot-59-bgpt-4.1"],
     ["both, the acting agent first", { agent_names: ["payroll-bot"], acting_agent: "bot-59-b" }, "bot-59-b1 · payroll-bot(declared, not verified)gpt-4.1"],
+    ["a coding tool, which the trace may show as verified", { agent_names: ["claude_code"] }, "1 · claude_code(declared)gpt-4.1"],
+    ["a coding tool and a name of the client's own", { agent_names: ["claude_code", "payroll-bot"] }, "2 · claude_code, payroll-bot(declared)gpt-4.1"],
     ["the same name declared", { agent_names: ["bot-59-b"], acting_agent: "bot-59-b" }, "bot-59-b1 · bot-59-b(declared, not verified)gpt-4.1"],
     ["neither", { agent_names: [] }, "—gpt-4.1"],
   ])("agents of a session: %s", async (_, over, want) => {

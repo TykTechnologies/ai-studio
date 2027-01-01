@@ -9,8 +9,11 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
+  FormHelperText,
   MenuItem,
   Stack,
+  Switch,
   Table,
   TableBody,
   TableCell,
@@ -115,7 +118,20 @@ const ConnectorDialog = ({ connector, vendors, onClose, onSaved }) => {
             helperText={`${isNew ? "" : "Leave empty to keep the key. "}${vendor?.key_help || ""} You can also enter a secret as $SECRET/NAME.`}
             inputProps={{ autoComplete: "new-password" }}
           />
-          {fields.map((f) => (
+          {fields.map((f) => f.switch ? (
+            <Box key={f.key}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={config[f.key] === "on"}
+                    onChange={(e) => setConfig({ ...config, [f.key]: e.target.checked ? "on" : "" })}
+                  />
+                }
+                label={f.label}
+              />
+              <FormHelperText>{f.help}</FormHelperText>
+            </Box>
+          ) : (
             <TextField
               key={f.key}
               label={f.label}

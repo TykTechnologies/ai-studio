@@ -98,6 +98,17 @@ func Verify(raw []byte, trusted map[string]ed25519.PublicKey, now time.Time) (*B
 	return b, nil
 }
 
+// AnnouncedKeys returns the keys that a bundle names, if one of the trusted
+// keys signed it. Its dates do not count: an expired bundle still says which
+// keys came after its own.
+func AnnouncedKeys(raw []byte, trusted map[string]ed25519.PublicKey) (map[string]ed25519.PublicKey, error) {
+	b, err := verify(raw, trusted)
+	if err != nil {
+		return nil, err
+	}
+	return b.Keys, nil
+}
+
 func verify(raw []byte, trusted map[string]ed25519.PublicKey) (*Bundle, error) {
 	var e envelope
 	if err := json.Unmarshal(raw, &e); err != nil {

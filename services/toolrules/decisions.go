@@ -25,6 +25,8 @@ const (
 	EventGap       = "tool_rule.gap"
 	// EventLimited is that a user's clients sent more than is accepted.
 	EventLimited = "tool_rule.upload_limited"
+	// EventLost is that a client says it could not keep all decisions.
+	EventLost = "tool_rule.decisions_lost"
 )
 
 // Repeats of an event within eventWindow of the first are counted in it. In that
@@ -106,9 +108,10 @@ type Result struct {
 }
 
 // ordinaryGaps are the gaps of calls that rules cannot decide by their nature,
-// such as a program that runs code. They are too common for compliance events.
-// Any other gap is a problem on the machine, such as a missing bundle.
-var ordinaryGaps = []string{toolrule.NotEvaluable, "not_understood", "runs_code", "work_limit"}
+// such as a program that runs code, or a search in a folder. They are too common
+// for compliance events. Any other gap is a problem on the machine, such as a
+// missing bundle.
+var ordinaryGaps = []string{toolrule.NotEvaluable, toolrule.NotUnderstood, toolrule.RunsCode, toolrule.WorkLimit, "folder_search"}
 
 // Save stores the decisions of a client that are not stored yet, and copies
 // denies, what log-only rules would have denied, and gaps for a problem on the
@@ -426,6 +429,95 @@ func ReportLimited(db *gorm.DB, from Client, now time.Time) error {
 	})
 	if err == nil && created {
 		metrics.RecordComplianceEvent(db.Statement.Context, EventLimited, "warning", eventSource)
+	}
+	return err
+}
+
+// Dropped is how many decisions did not fit in a client's queue. The client
+// chooses both numbers.
+type Dropped struct {
+	// ID is random, as that of a decision. A count that is sent again has the
+	// same one.
+	ID    string `json:"id"`
+	Count int    `json:"count"`
+}
+
+const (
+	// lostWindow is how long the counts of a client go into one event, and
+	// lostMemory how long an id is known. A client tries again within hours.
+	lostWindow = 24 * time.Hour
+	lostMemory = 7 * lostWindow
+	// maxLost is the most that is counted in an event, and maxReports how many
+	// counts it takes.
+	maxLost    = 1_000_000
+	maxReports = 100
+)
+
+// Valid reports whether it is a count with an id.
+func (d *Dropped) Valid() bool { return idPattern.MatchString(d.ID) && d.Count > 0 }
+
+type lostMeta struct {
+	Count     int       `json:"count"`
+	LastAt    time.Time `json:"last_at"`
+	AgentType string    `json:"agent_type"`
+	ProjectID uint      `json:"project_id,omitempty"`
+	Reports   []string  `json:"reports"`
+}
+
+// ReportLost records that a client could not keep d.Count decisions: in one
+// event a day for a user, agent, App and project, and each id once.
+func ReportLost(db *gorm.DB, from Client, d Dropped, now time.Time) error {
+	now = now.UTC()
+	created := false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := lockEvents(tx, from.UserID); err != nil {
+			return err
+		}
+		var recent []*models.ComplianceEvent
+		if err := tx.Where("user_id = ? AND event_type = ? AND created_at > ?", from.UserID, EventLost, now.Add(-lostMemory)).Order("id").Find(&recent).Error; err != nil {
+			return err
+		}
+		m := lostMeta{AgentType: from.AgentType}
+		if from.ProjectID != nil {
+			m.ProjectID = *from.ProjectID
+		}
+		var open *models.ComplianceEvent
+		for _, e := range recent {
+			var old lostMeta
+			if json.Unmarshal([]byte(e.Metadata), &old) != nil {
+				continue
+			}
+			if slices.Contains(old.Reports, d.ID) {
+				return nil
+			}
+			if e.AppID == from.AppID && old.AgentType == m.AgentType && old.ProjectID == m.ProjectID && e.CreatedAt.After(now.Add(-lostWindow)) {
+				open, m = e, old
+			}
+		}
+		if len(m.Reports) >= maxReports {
+			return nil
+		}
+		m.Count, m.LastAt, m.Reports = min(m.Count+min(d.Count, maxLost), maxLost), now, append(m.Reports, d.ID)
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		if created = open == nil; created {
+			open = &models.ComplianceEvent{
+				AppID: from.AppID, UserID: from.UserID, FilterName: eventSource, FilterScope: "agent_tool_call",
+				EventType: EventLost, Severity: "warning", TimeStamp: now,
+			}
+			open.CreatedAt = now
+		}
+		open.Metadata = string(raw)
+		open.Description = fmt.Sprintf("%d decisions about calls of %s are missing, because they did not fit in the queue on the machine (number reported by the client)", m.Count, m.AgentType)
+		if created {
+			return tx.Create(open).Error
+		}
+		return tx.Model(open).Select("metadata", "description").Updates(open).Error
+	})
+	if err == nil && created {
+		metrics.RecordComplianceEvent(db.Statement.Context, EventLost, "warning", eventSource)
 	}
 	return err
 }

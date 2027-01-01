@@ -11,7 +11,7 @@ const VERIFIED_SOURCES = ["registry", "token"];
 
 // How the agent type of all the session's own calls was established: as little
 // verified as the least of them.
-const typeVerification = (sources = []) => {
+export const typeVerification = (sources = []) => {
   if (sources.length === 0) return "";
   if (sources.every((s) => VERIFIED_SOURCES.includes(s))) return "verified";
   return sources.every((s) => s === "declared") ? "declared" : "none";

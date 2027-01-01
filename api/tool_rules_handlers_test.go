@@ -292,6 +292,32 @@ func TestToolDecisions_TooMany(t *testing.T) {
 	assert.EqualValues(t, uploadDecisions.max+toolrules.MaxBatch, stored())
 }
 
+// A client says how many decisions it could not keep, and may say it again.
+func TestToolDecisions_Dropped(t *testing.T) {
+	f := newToolRulesFixture(t)
+	f.api.uploads = newUploadLimiter()
+	now := time.Now()
+	f.api.uploads.now = func() time.Time { return now }
+	token := f.signIn(t, models.AgentTypeCodex, nil, time.Hour)
+	const dropped = `{"decisions":[],"dropped":{"id":"dropped-0000000001","count":12}}`
+	require.Equal(t, http.StatusOK, f.upload(token, dropped).Code)
+	require.Equal(t, http.StatusOK, f.upload(token, dropped).Code)
+	for _, bad := range []string{`{"id":"x","count":1}`, `{"id":"dropped-0000000002","count":0}`, `{"id":"dropped-0000000002","count":-5}`, `{"id":"dropped-0000000002","count":"1"}`, `{}`} {
+		assert.Equal(t, http.StatusBadRequest, f.upload(token, `{"decisions":[],"dropped":`+bad+`}`).Code, bad)
+	}
+	var events []models.ComplianceEvent
+	require.NoError(t, f.db.Where("event_type = ?", toolrules.EventLost).Find(&events).Error)
+	require.Len(t, events, 1)
+	assert.Equal(t, f.user.ID, events[0].UserID)
+	assert.Contains(t, events[0].Description, "12 decisions")
+	assert.Contains(t, events[0].Description, "reported by the client")
+
+	// It counts for the limit of the user's decisions.
+	_, ok := f.api.uploads.take(f.user.ID, uploadDecisions, uploadDecisions.max-2)
+	require.True(t, ok)
+	assert.Equal(t, http.StatusTooManyRequests, f.upload(token, dropped).Code)
+}
+
 // What could not be stored does not count either.
 func TestToolDecisions_FailedDoesNotCount(t *testing.T) {
 	f := newToolRulesFixture(t)

@@ -92,6 +92,17 @@ const (
 	VendorActorUnattributed   = "unattributed" // the vendor does not say who; Actor is empty
 )
 
+// Products of VendorUsageDay rows that are a user's part of what the vendor bills,
+// not something the user did.
+const (
+	VendorProductCopilotSeats   = "copilot_seats"
+	VendorProductCopilotCredits = "copilot_credits"
+)
+
+// VendorCostProducts are those products. What asks who used a vendor has to leave
+// them out: a seat costs without any use too.
+var VendorCostProducts = []string{VendorProductCopilotSeats, VendorProductCopilotCredits}
+
 // VendorUsageDay is what one user or key did with a product on one UTC day. A
 // vendor corrects earlier days, so a later import replaces the row.
 type VendorUsageDay struct {

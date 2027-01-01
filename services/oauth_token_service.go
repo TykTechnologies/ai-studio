@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -118,6 +120,9 @@ type IssuedTokens struct {
 	RefreshToken string
 	ExpiresIn    time.Duration
 	Scope        string
+	// User names the user of a sign-in, always in the same way (signInUser). Other
+	// clients don't get it.
+	User string
 	// EndedSignIns are the earlier sign-ins that this one revoked.
 	EndedSignIns []EndedSignIn
 	// KeptSignIns are the ones it would have revoked, had it not replaced one.
@@ -125,6 +130,14 @@ type IssuedTokens struct {
 
 	// policyClient is set for an agent that gets its settings from Studio.
 	policyClient *models.PolicyClient
+}
+
+// signInUser names a user for tyk-ai, which keeps what two users of one machine did
+// apart. It is made only from the internal number of the user, never from a name or
+// an e-mail address: without a key, or with a short one (secrets.LookupHash), the
+// number could be guessed from it.
+func signInUser(id uint) string {
+	return secrets.LookupHash("sign-in user " + strconv.FormatUint(uint64(id), 10))
 }
 
 // EndedSignIn is a sign-in that a new one of the same user and client
@@ -815,6 +828,9 @@ func (s *OAuthTokenService) issue(tx *gorm.DB, grant tokenGrant) (*IssuedTokens,
 		RefreshToken: refreshValue,
 		ExpiresIn:    accessTTL,
 		Scope:        grant.scope,
+	}
+	if signIn != nil {
+		issued.User = signInUser(grant.userID)
 	}
 	if slices.Contains(managedAgentTypes, binding.AgentType) {
 		issued.policyClient = &models.PolicyClient{

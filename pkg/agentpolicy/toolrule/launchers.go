@@ -15,13 +15,24 @@ const alwaysRun = `
 		parallel sem script scriptreplay expect socat toybox tmux screen at batch run-parts csh tcsh mksh rbash nu elvish xonsh vim vi nvim view ex ed emacs
 		compgen complete fc repeat bunx cross-env cross-env-shell dotenv concurrently
 		sftp start forfiles runas mshta rundll32 wmic schtasks exist not defined errorlevel cmdextversion
-		irb pry ghci
-		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate`
+		irb pry ghci ipython ipython3 bpython ocaml ftp gunicorn explorer regsvr32
+		invoke-item ii iwmi start-process saps invoke-command icm start-job sajb start-threadjob invoke-wmimethod invoke-cimmethod new-scheduledtaskaction register-scheduledjob add-type nerdctl nix mise asdf op doppler aws-vault emulate conhost pcalua wt
+		uname26 i386 i486 i586 i686 athlon x86_64 ia64 ppc ppc32 ppc64 ppc64le ppcle s390 s390x sparc sparc32 sparc64 mips mips32 mips64 parisc parisc32 parisc64 alpha arm armv7l aarch64
+		runcon choom uclampset openvt newgrp logsave scriptlive catchsegv fakechroot eatmydata nocache cpulimit timelimit trickle softlimit chpst setuidgid envdir envuidgid tini dumb-init
+		debconf debconf-apt-progress debugfs dpkg-architecture ssh-agent gpg-agent gdbserver lldb-server ld-linux.so.2 ld-linux-x86-64.so.2 ld-linux-aarch64.so.1 pee zrun ccache distcc sccache rvm fstab-decode
+		sandbox-exec launchctl dotenvx infisical teller chamber envchain su-exec with-contenv foreman rush open savelog
+		xterm x-terminal-emulator gnome-terminal konsole rvim rview vimdiff vim.tiny vim.basic editor sensible-editor pdb pdb3 ipdb`
 
 // sameAs are the other names of a program.
 var sameAs = map[string]string{"gmake": "make", "fdfind": "fd", "docker-compose": "docker compose", "mamba": "conda", "micromamba": "conda", "gsed": "sed", "mariadb": "mysql", "gawk": "awk", "mawk": "awk", "nawk": "awk", "nodejs": "node"}
 
+// pips are the names of pip for one version of Python.
+var pips = regexp.MustCompile(`^pip[0-9.]+$`)
+
 func sameName(name string) string {
+	if pips.MatchString(name) {
+		return "pip"
+	}
 	if other, ok := sameAs[name]; ok {
 		return other
 	}
@@ -44,15 +55,36 @@ func (w word) anyOption() bool {
 }
 
 // interpreter is a program that runs code from a file, its input or an argument.
-var interpreter = regexp.MustCompile(`^(python|pypy|perl|ruby|node|nodejs|deno|bun|php|lua|luajit|tclsh|wish|osascript|rscript|ts-node|tsx|jshell|groovy|scala|cscript|wscript|julia|elixir|iex|erl|octave|guile|racket|sbcl|clojure|clj|bb|swift|ghc|runghc|r|gnuplot|m4|dc)[0-9.]*$`)
+var interpreter = regexp.MustCompile(`^(python|pythonw|py|pypy|perl|ruby|node|nodejs|deno|bun|php|lua|luajit|tclsh|wish|osascript|rscript|ts-node|tsx|jshell|groovy|scala|cscript|wscript|julia|elixir|iex|erl|octave|guile|racket|sbcl|clojure|clj|bb|swift|ghc|runghc|r|gnuplot|m4|dc)(?:[0-9.]*|[0-9][0-9.]*[dt]?(?:-(?:intel64|dbg|[a-z0-9_]+-(?:linux|darwin)[a-z0-9_-]*))?)$`)
+
+// otherShell is a shell by a name that scripts does not have, such as one with a
+// version or a restricted one.
+var otherShell = regexp.MustCompile(`^(?:git-shell|r?(?:sh|bash|zsh|dash|ksh|mksh|lksh|pdksh|oksh|yash|osh|ysh|posh|fish|ash|hush|csh|tcsh)[0-9.-]*(?:static)?)$`)
+
+// shells are the names that scripts has.
+const shells = "sh bash zsh dash ksh fish ash hush"
 
 // fileOptions are the options of an interpreter that a file can follow. The
 // same letter can stand for code in another one.
-var fileOptions = map[string]string{"python": "-u -B -s -S -E -I -O -OO", "pypy": "-u -B -s -S -E -I -O -OO", "perl": "-w -T", "ruby": "-w", "node": "--test --watch", "nodejs": "--test --watch", "bun": "--watch --hot", "deno": "-A"}
+var fileOptions = map[string]string{"python": "-u -B -s -S -E -I -O -OO", "pythonw": "-u -B -s -S -E -I -O -OO",
+	"py": "-2 -3 -3.8 -3.9 -3.10 -3.11 -3.12 -3.13 -3.14 -u -B -s -S -E -I -O -OO", "pypy": "-u -B -s -S -E -I -O -OO", "perl": "-w -T", "ruby": "-w", "node": "--test --watch", "nodejs": "--test --watch", "bun": "--watch --hot", "deno": "-A"}
+
+// optionsAnywhere are the interpreters that take options, code or - for their
+// input after the file too, or by which that is not known.
+const optionsAnywhere = "py bb clj scala swift octave gnuplot m4 dc ghc osascript cscript wscript julia wish"
+
+// readsInput are the interpreters that go on with their input after a file.
+const readsInput = "r jshell iex erl sbcl"
+
+// fileName is a word that no interpreter reads as code instead.
+var fileName = regexp.MustCompile(`^[\pL\pN_ ./\\:@%+,~*?-]+$`)
 
 func fromFile(name string, args []word) bool {
 	if len(args) == 1 && (args[0].text == "--version" || args[0].text == "--help" || args[0].text == "-V" || args[0].text == "-v" && !strings.HasPrefix(name, "py")) {
 		return true
+	}
+	if has(readsInput, name) {
+		return false
 	}
 	if name == "deno" || name == "bun" {
 		if len(args) > 0 && args[0].text == "run" {
@@ -66,7 +98,12 @@ func fromFile(name string, args []word) bool {
 		case w.expands:
 			return false
 		case !strings.HasPrefix(w.text, "-"):
-			return !device(w.text) && !has("eval repl inspect debug", w.text) && w.text != ""
+			if has(optionsAnywhere, name) && slices.ContainsFunc(args[i+1:], func(w word) bool {
+				return w.expands || strings.HasPrefix(w.text, "-") || strings.HasPrefix(w.text, "//") || device(w.text)
+			}) {
+				return false
+			}
+			return !device(w.text) && !has("eval repl inspect debug", w.text) && fileName.MatchString(w.text)
 		case w.text == "-m" && strings.HasPrefix(name, "py"):
 			// The modules that start nothing are in options.
 			return i+1 < len(args) && !args[i+1].expands && followed("python-m "+args[i+1].text, args[i+2:])
@@ -263,9 +300,12 @@ var checks = map[string]func(args []word) bool{
 		})
 	},
 	"psql": clients["psql"].runsNothing, "mysql": clients["mysql"].runsNothing, "sqlite3": clients["sqlite3"].runsNothing,
-	"sed": sedRunsNothing,
-	"less": func(args []word) bool {
-		return !slices.ContainsFunc(args, func(w word) bool { return w.braces || strings.HasPrefix(w.text, "+") }) && followed("less", args)
+	"sed":  sedRunsNothing,
+	"less": func(args []word) bool { return !startsCommand(args) && followed("less", args) },
+	"more": func(args []word) bool { return !startsCommand(args) && followed("more", args) }, // less on some systems
+	"fd": func(args []word) bool {
+		// Another program with this name reads its arguments as a shell does.
+		return !slices.ContainsFunc(args, func(w word) bool { return strings.ContainsAny(w.text, "=`") || strings.Contains(w.text, "$(") }) && followed("fd", args)
 	},
 	"crontab": func(args []word) bool { return len(args) > 0 && followed("crontab", args) }, // else it reads its input
 	"tar": func(args []word) bool {
@@ -277,12 +317,19 @@ var checks = map[string]func(args []word) bool{
 	},
 }
 
+// startsCommand reports whether less can read an argument as a command of its own.
+func startsCommand(args []word) bool {
+	return slices.ContainsFunc(args, func(w word) bool { return w.braces || strings.HasPrefix(w.text, "+") })
+}
+
 // harmless reports whether a program runs no command that the line gives it,
 // or one that is followed elsewhere. What a script file does is not looked at.
 func harmless(name string, words []word) bool {
 	args := words[1:]
 	if lower := strings.ToLower(name); interpreter.MatchString(lower) {
-		return fromFile(strings.TrimRight(lower, "0123456789."), args)
+		return fromFile(interpreter.FindStringSubmatch(lower)[1], args)
+	} else if otherShell.MatchString(lower) && !has(shells, name) {
+		return false
 	}
 	name = sameName(name)
 	if check, ok := checks[name]; ok {

@@ -702,7 +702,7 @@ func TestHelperFunctions(t *testing.T) {
 			},
 			checkPayload: func(t *testing.T, payload string) {
 				want := `{"system":[{"text":"keep [REDACTED]"}],"messages":[{"role":"user","content":[{"text":"a [REDACTED]"},{"image":{"format":"png","source":{"bytes":"AA"}}}]},` +
-					`{"role":"assistant","content":[{"toolUse":{"toolUseId":"t1","name":"f","input":{"q":"secret"}}}]}]}`
+					`{"role":"assistant","content":[{"toolUse":{"toolUseId":"t1","name":"f","input":{"q":"[REDACTED]"}}}]}]}`
 				if payload != want {
 					t.Errorf("Payload:\n got  %s\n want %s", payload, want)
 				}

@@ -39,7 +39,7 @@ func (i integrity) files(now time.Time, calls ...*models.LedgerCallRows) (opened
 		all, err = models.StoreInstructionFiles(tx, calls, now)
 		return err
 	}))
-	return all.Alerts
+	return int64(len(all.Alerts))
 }
 
 func (i integrity) file(v byte) (f models.InstructionFileVersion) {
@@ -77,7 +77,7 @@ func TestStoreInstructionFiles_Postgres(t *testing.T) {
 		assert.EqualValues(t, 1, i.files(now, unsure, fileCall("c", 3, now, contextledger.FlagChanged)))
 		alerts := i.alerts()
 		require.Len(t, alerts, 1)
-		assert.Equal(t, []any{models.IntegrityInstructionFile, i.file(3).ID, models.IntegrityAlertOpen, []string{contextledger.FlagChanged}},
+		assert.Equal(t, []any{models.IntegrityInstructionFile, i.file(3).ID, models.IntegrityAlertOpen, []string{contextledger.FlagChanged, models.FlagMaybePasted}},
 			[]any{alerts[0].Kind, alerts[0].VersionID, alerts[0].Status, alerts[0].Flags})
 		assert.Nil(t, alerts[0].PreviousVersionID)
 		assert.Empty(t, i.file(3).Flags)
@@ -412,7 +412,7 @@ func TestStoreInstructionFiles_Replicas_Postgres(t *testing.T) {
 	var total int64
 	for r, err := range errs {
 		require.NoError(t, err)
-		total += opened[r].Alerts
+		total += int64(len(opened[r].Alerts))
 	}
 	assert.EqualValues(t, files, total)
 }
@@ -478,7 +478,7 @@ func TestInstructionFiles_EraseSessions_Postgres(t *testing.T) {
 }
 
 // Texts that may be pasted, in any number, leave nothing behind after the
-// retention: only what hides something has an alert, and that goes too.
+// retention: only what hides something or is a change has an alert, and that goes too.
 func TestInstructionFiles_PastedTextsGo_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		migrateFiles(t, db)
@@ -498,22 +498,27 @@ func TestInstructionFiles_PastedTextsGo_Postgres(t *testing.T) {
 		before := tables()
 		assert.Equal(t, [3]int64{3, 3, 3}, before)
 
-		const pastes = 1100 // more than two batches
+		const pastes, changes = 1100, 50 // more than two batches
 		c := fileCall("b", 0, old)
 		c.Files = nil
 		for n := range pastes {
 			f := models.FileSighting{Name: "CLAUDE.md", HashVersion: 1, Hash: slices.Concat([]byte{byte(n >> 8), byte(n)}, hash(9)[2:]), PathHash: hash(200),
 				Flags: []string{contextledger.FlagChanged}, Confidence: "low"}
 			if n%2 == 0 {
-				f.Flags = []string{contextledger.FlagChanged, contextledger.FlagHidden}
+				f.Flags = []string{contextledger.FlagHidden}
+			} else if n > changes*2 {
+				f.Flags = nil
 			}
 			c.Files = append(c.Files, f)
 		}
-		assert.EqualValues(t, pastes/2, i.files(now, c), "those that hide text")
-		assert.Equal(t, [3]int64{3 + pastes, 3 + pastes/2, 3 + pastes/2}, tables())
+		const alerts = pastes/2 + changes
+		assert.EqualValues(t, alerts, i.files(now, c), "those that hide text or are a change")
+		assert.Equal(t, [3]int64{3 + pastes, 3 + alerts, 3 + alerts}, tables())
+		count := map[string]int{}
 		for _, a := range i.alerts()[3:] {
-			assert.Equal(t, []string{contextledger.FlagHidden}, a.Flags)
+			count[fmt.Sprint(a.Flags)]++
 		}
+		assert.Equal(t, map[string]int{"[hidden_characters]": pastes / 2, "[changed_maybe_pasted]": changes}, count)
 		n, err := models.PruneInstructionFiles(db, now)
 		require.NoError(t, err)
 		assert.EqualValues(t, pastes, n)
@@ -535,7 +540,7 @@ func TestInstructionFiles_SeenSurely_Postgres(t *testing.T) {
 			c.Files[0].Confidence = "low"
 			return c
 		}
-		assert.Zero(t, i.files(now, low("a", old, contextledger.FlagChanged)))
+		assert.Zero(t, i.files(now, low("a", old)))
 		assert.Equal(t, "low", i.file(1).Confidence)
 		assert.Zero(t, i.files(now, fileCall("b", 1, old.Add(-time.Minute)))) // earlier, and within the hour
 		f := i.file(1)
@@ -552,6 +557,59 @@ func TestInstructionFiles_SeenSurely_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, n)
 		assert.Len(t, i.alerts(), 1)
+	})
+}
+
+// A change to a text that may be pasted has an alert that says so. Another one
+// is not opened when the change turns out to be sure, or in another session.
+func TestStoreInstructionFiles_MaybePasted_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateFiles(t, db)
+		i := integrity{t, db}
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		require.NoError(t, db.Create(&models.LedgerSettings{ID: 1, RequireApprovedFiles: true}).Error)
+		low := func(session string, v byte, flags ...string) *models.LedgerCallRows {
+			c := fileCall(session, v, now, flags...)
+			c.Files[0].Confidence = "low"
+			return c
+		}
+		flags := func(n int) [][]string {
+			var out [][]string
+			for _, a := range i.alerts() {
+				out = append(out, a.Flags)
+			}
+			require.Len(t, out, n)
+			return out
+		}
+
+		assert.Empty(t, contextledger.KnownFlags([]string{models.FlagMaybePasted}), "no edge can send it")
+		assert.Zero(t, i.files(now, low("a", 1)), "no change, and it needs no approval")
+		assert.EqualValues(t, 1, i.files(now, low("a", 2, contextledger.FlagChanged)))
+		assert.Zero(t, i.files(now, low("b", 2, contextledger.FlagChanged)))
+		assert.Equal(t, [][]string{{models.FlagMaybePasted}}, flags(1))
+		assert.Equal(t, []string{"a", "b"}, i.sessions(i.alerts()[0].ID))
+		assert.Empty(t, i.file(2).Flags, "the version has none")
+		require.NoError(t, db.Model(&models.LedgerSettings{ID: 1}).Update("require_approved_files", false).Error)
+
+		// That the version is a file elsewhere does not make this change sure.
+		assert.Zero(t, i.files(now, fileCall("c", 2, now)))
+		assert.Equal(t, "high", i.file(2).Confidence)
+		assert.Zero(t, i.files(now, low("d", 2, contextledger.FlagChanged)))
+		assert.Equal(t, []string{models.FlagMaybePasted}, flags(1)[0])
+		assert.Zero(t, i.files(now, fileCall("a", 2, now, contextledger.FlagChanged)))
+		assert.Equal(t, []string{contextledger.FlagChanged, models.FlagMaybePasted}, flags(1)[0])
+
+		// In one batch, the sure sighting is another session's and no change.
+		assert.EqualValues(t, 1, i.files(now, low("g", 5, contextledger.FlagChanged), fileCall("h", 5, now)))
+		assert.Equal(t, []string{models.FlagMaybePasted}, flags(2)[1])
+
+		// What it hides counts as before, and an approved version has no alert.
+		assert.EqualValues(t, 1, i.files(now, low("a", 3, contextledger.FlagChanged, contextledger.FlagHidden)))
+		assert.Equal(t, []string{models.FlagMaybePasted, contextledger.FlagHidden}, flags(3)[2])
+		i.files(now, fileCall("e", 4, now))
+		i.approveFile(4)
+		assert.Zero(t, i.files(now, low("e", 4, contextledger.FlagChanged)))
+		flags(3)
 	})
 }
 

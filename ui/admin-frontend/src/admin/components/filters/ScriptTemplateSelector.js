@@ -19,7 +19,7 @@ const TEMPLATES = {
     {
       id: "library-block-secrets",
       name: "Built-in library: block credentials",
-      description: "Block requests carrying API keys, tokens or private keys, using tyk.detect",
+      description: "Block requests with API keys, tokens or private keys in user messages, using tyk.detect",
       script: `// Block requests that carry credentials, using the built-in pattern library.
 // tyk.detect(text, categories) returns one finding per match: detector,
 // category, label, severity and the span. Categories: secrets, pii,
@@ -30,7 +30,9 @@ tyk := import("tyk")
 findings := []
 for msg in input.messages {
     if msg.role == "user" {
-        findings = append(findings, tyk.detect(msg.content, ["secrets"])...)
+        for f in tyk.detect(msg.content, ["secrets"]) {
+            findings = append(findings, f)
+        }
     }
 }
 
@@ -161,7 +163,9 @@ temp_input := {
     messages: temp_messages,
     vendor_name: input.vendor_name,
     model_name: input.model_name,
+    format: input.format,
     is_chat: input.is_chat,
+    is_response: input.is_response,
     context: input.context
 }
 
@@ -186,7 +190,9 @@ temp_input2 := {
     messages: temp_messages2,
     vendor_name: input.vendor_name,
     model_name: input.model_name,
+    format: input.format,
     is_chat: input.is_chat,
+    is_response: input.is_response,
     context: input.context
 }
 

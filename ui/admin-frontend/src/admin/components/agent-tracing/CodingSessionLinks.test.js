@@ -1,11 +1,11 @@
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
 import testTheme from "../../utils/testTheme";
 import { SessionDetailProvider } from "./SessionDetailContext";
-import { SessionHeader } from "./SessionHeader";
+import { SessionHeader, SummaryStrip } from "./SessionHeader";
 import SpanDrawer from "./SpanDrawer";
 import { codingSessionService } from "../../services/codingSessionService";
 import agentTracingService from "../../services/agentTracingService";
@@ -19,11 +19,11 @@ jest.mock("../../context/PermissionsContext", () => ({ usePermissions: () => ({ 
 jest.mock("../coding-agents/useAgentTypeCatalog", () => ({ __esModule: true, default: () => [{ id: "claude_code", name: "Claude Code" }] }));
 
 const appId = detail().session.app_id;
-const show = async (ui, state = {}) => {
+const show = async (ui, state = {}, trace = {}) => {
   render(
     <ThemeProvider theme={testTheme}>
       <MemoryRouter>
-        <SessionDetailProvider detail={detail()} spans={spans} resources={[]} initialState={state}>
+        <SessionDetailProvider detail={{ ...detail(), agents: trace.agents || [] }} spans={trace.spans || spans} resources={[]} initialState={state}>
           {ui}
         </SessionDetailProvider>
       </MemoryRouter>
@@ -96,6 +96,28 @@ describe("The rules of the coding session in the trace header", () => {
     await show(<SessionHeader />);
     expect(codingSessionService.get.mock.calls).toEqual([[5]]);
     expect(factsIn(screen.getByTestId("coding-session-facts"))).toEqual(GOVERNED_FACTS);
+  });
+
+  it.each([
+    ["token", "(verified)", "(verified)"],
+    ["detected", "(not verified)", "(declared, not verified)"],
+  ])("says the same as the trace's own agents about whether the agent was verified: %s", async (source, facts, agents) => {
+    const trace = {
+      agents: [{ id: "a", name: "claude_code", declared: true }],
+      spans: spans.map((s) => ({ ...s, agent_id: "a", attributes: { "tyk.identity.agent_type.id": "claude_code", "tyk.identity.agent_type.source": source } })),
+    };
+    const both = <><SessionHeader /><SummaryStrip /></>;
+    sessions(5);
+    codingSessionService.get.mockResolvedValue(governedSession({ governance: { agent_type_sources: [source] } }));
+    await show(both, {}, trace);
+    expect(factsIn(screen.getByTestId("coding-session-facts"))["Coding agent"]).toContain(`Claude Code 2.1.0 ${facts}`);
+    expect(screen.getByTestId("summary-strip")).toHaveTextContent(`claude_code${agents}`);
+
+    cleanup();
+    mockGranted = (p) => p !== "analytics:read";
+    await show(both, {}, trace);
+    expect(screen.queryByTestId("coding-session-facts")).not.toBeInTheDocument();
+    expect(screen.getByTestId("summary-strip")).toHaveTextContent(`claude_code${agents}`);
   });
 
   it("shows no summary of several", async () => {
