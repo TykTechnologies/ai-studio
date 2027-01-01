@@ -282,10 +282,10 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 	}
 	report, res := reportPolicy(input)
 	if res == nil {
-		out.Unavailable = "The settings cannot be written: " + report.Refused + "."
+		out.Unavailable = "The settings cannot be written: " + emit.RefusalForUsers(policy, report.Refused) + "."
 		return out, nil
 	}
-	for _, w := range report.Warnings {
+	for _, w := range emit.ForUsers(policy, report.Warnings) {
 		if (mode == agentpolicy.CredentialHelper || mode == agentpolicy.CredentialStatic) && w.Field == "credential.mode" && w.Code == emit.WarnRequires && w.Platform == "" {
 			// For administrators only: Notice and KeyEnv have what the user
 			// can do, but for what is different on Windows.
@@ -420,7 +420,7 @@ func setupPolicy(db *gorm.DB, agentType string, projectID, userID uint) (*agentp
 	}
 	policy, err := agentpolicy.Parse([]byte(v.Content))
 	if err != nil {
-		return nil, nil, fmt.Errorf("policy pack %q version %s: %w", a.PackID, a.PackVersion, err)
+		return nil, nil, fmt.Errorf("policy pack %q version %s: %w", a.PackID, a.PackVersion, agentpolicy.LogError(err))
 	}
 	return policy, &SetupPolicy{PackID: a.PackID, PackVersion: a.PackVersion, Locked: append([]string{}, policy.Locked()...)}, nil
 }
