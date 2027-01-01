@@ -1,0 +1,23 @@
+[features]
+hooks = true
+plugins = false
+
+[hooks]
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+timeout = 10
+type = 'command'
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+timeout = 10
+type = 'command'
+
+[mcp_servers]
+[mcp_servers.wiki]
+[mcp_servers.wiki.identity]
+[mcp_servers.wiki.identity.url]
+expression = '.*'
+match = 'regex'

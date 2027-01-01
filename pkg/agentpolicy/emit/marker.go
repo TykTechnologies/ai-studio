@@ -59,8 +59,8 @@ func (d Delivery) OnMachine(s Support) Capability {
 	return c
 }
 
-// NoToolRules and NoMCPMode are the notes of the fields that no emitter
-// writes yet.
+// NoToolRules is the note of an agent without the hook for the rules, and
+// NoMCPMode that of a field that no emitter writes yet.
 const (
 	NoToolRules = "Tool rules are not in the settings yet."
 	NoMCPMode   = "The lists of MCP servers are enforced, not only logged."

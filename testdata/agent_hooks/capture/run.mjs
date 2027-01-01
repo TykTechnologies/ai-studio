@@ -295,4 +295,11 @@ if (process.env.PROBE_EXTRA) {
   (await import(url)).default({ only, add, join, dirname, root, os });
 }
 cases.forEach((c, i) => { c.private = i >= own; });
-for (const c of cases) if (new RegExp(filter).test(c.name) && !(client === "codex" && c.native)) run(c);
+// No case leaves the token behind, also not one that fails. An interrupt ends the client, and then this script after the clean-up.
+let stop = 0;
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(signal, () => { stop = code; });
+for (const c of cases) if (new RegExp(filter).test(c.name) && !(client === "codex" && c.native)) {
+  try { run(c); } finally { rmSync(join(root, `${client}-${c.name}`, "home", ".codex", "auth.json"), { force: true }); }
+  await new Promise((done) => setTimeout(() => setImmediate(done))); // signals arrive only now, between the two
+  if (stop) process.exit(stop);
+}

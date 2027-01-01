@@ -156,6 +156,16 @@ func ParseSeed(raw []byte) (*Seed, *Bundle, error) {
 
 var agentTypes = regexp.MustCompile(`^[a-z0-9_]+$`)
 
+// ProgramPath is where tyk-ai is on an operating system (a GOOS). A hook runs it
+// by this path, not by its name, so that it is the one that the machine pack has
+// checked.
+func ProgramPath(os string) string {
+	if os == "windows" {
+		return `C:\Program Files\tyk-ai\tyk-ai.exe`
+	}
+	return "/opt/tyk-ai/tyk-ai"
+}
+
 // SeedPath is where the seed file for an agent type is on an operating system
 // (a GOOS), next to tyk-ai-policy.json. It is fixed: an environment variable
 // such as %ProgramFiles% is the user's to change. It is "" for what cannot be

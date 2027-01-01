@@ -1,0 +1,21 @@
+[features]
+hooks = true
+unified_exec_tty = false
+
+[hooks]
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+command = 'audit'
+type = 'command'
+
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+timeout = 10
+type = 'command'
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+command = '/opt/tyk-ai/tyk-ai hook codex'
+timeout = 10
+type = 'command'
