@@ -1,6 +1,6 @@
 # Tool Rules on Developers' Machines (Enterprise)
 
-[Tool rules](./coding-agent-tool-rules.md) are checked on the developer's machine. The agent runs `tyk-ai` as a **hook** before each tool call, and `tyk-ai` answers with what the rules say. The command, the path and the arguments stay on the machine.
+[Tool rules](./coding-agent-tool-rules.md) are checked on the developer's machine. The agent runs `tyk-ai` as a **hook** before each tool call, and `tyk-ai` answers with what the rules say. The command, the path and the arguments stay on the machine. At the start of a session, the hook also reports [the repository and revision](./coding-agent-repository-cost.md#report-it-with-tyk-ai-enterprise) to AI Studio.
 
 This works for **Claude Code** and **Codex**. AI Studio has no hook for OpenCode, so tool rules don't apply there.
 

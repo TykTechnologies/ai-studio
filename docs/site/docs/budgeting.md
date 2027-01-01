@@ -188,7 +188,11 @@ PATCH /api/v1/apps/42/budget-settings
 { "alert_thresholds": [50, 90, 100] }
 ```
 
-An empty list returns to the default. `PATCH` keeps the settings that you don't send. `applied: false` in an answer means that AI Studio stores the settings but doesn't use them.
+- **`alert_thresholds`** are the percentages for alerts. An empty list returns to the default.
+- **`on_exhaustion`** says what happens once the budget is used up: requests are refused (`block`) or go on with a [cheaper model](./budget-cheaper-model.md#api) (`downgrade`).
+- **`mode`** is `enforce`, or `log_only` to let requests over the budget go on and only count them. Team and project budgets have no `mode`: they have an enforcement setting of their own.
+
+`PATCH` keeps the settings that you don't send. `applied: false` in an answer means that AI Studio stores the settings but doesn't use them.
 
 ## Distributed Budget Control (Multi-Gateway)
 
