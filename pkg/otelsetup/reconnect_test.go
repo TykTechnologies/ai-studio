@@ -1,0 +1,107 @@
+package otelsetup
+
+import (
+	"context"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	collmetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	colltrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/grpc"
+)
+
+// Every gRPC exporter keeps trying to connect every few seconds while its
+// collector is down, so exports work soon after it is back. With gRPC's own
+// backoff, the sixth wait is already 8 seconds or more.
+func TestGRPCExportersReconnectSoon(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes about 25 seconds")
+	}
+	clearOTELEnv(t)
+	type send func(context.Context) error
+	spans := func(e sdktrace.SpanExporter, err error) (send, error) {
+		return func(ctx context.Context) error {
+			return e.ExportSpans(ctx, tracetest.SpanStubs{{Name: "s"}}.Snapshots())
+		}, err
+	}
+	metrics := func(e sdkmetric.Exporter, err error) (send, error) {
+		return func(ctx context.Context) error { return e.Export(ctx, &metricdata.ResourceMetrics{}) }, err
+	}
+	cfg := func(addr string) ExporterConfig {
+		return ExporterConfig{Endpoint: addr, TLS: TLSConfig{Insecure: true}}
+	}
+	signal := SignalConfig{Enabled: true, Protocol: ProtocolGRPC}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for name, build := range map[string]func(addr string) (send, error){
+		"spans":   func(addr string) (send, error) { return spans(NewSpanExporter(t.Context(), cfg(addr))) },
+		"metrics": func(addr string) (send, error) { return metrics(NewMetricExporter(t.Context(), cfg(addr))) },
+		"TRACING_ENDPOINT": func(addr string) (send, error) {
+			return spans(SignalConfig{Enabled: true, Endpoint: "http://" + addr}.SpanExporter(t.Context()))
+		},
+		"OTEL_* spans": func(addr string) (send, error) {
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+addr)
+			return spans(signal.SpanExporter(t.Context()))
+		},
+		"OTEL_* metrics": func(addr string) (send, error) {
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+addr)
+			return metrics(signal.MetricExporter(t.Context()))
+		},
+	} {
+		lis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		export, err := build(lis.Addr().String())
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		wg.Go(func() {
+			defer lis.Close()
+			try := func() error {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				return export(ctx)
+			}
+			go func() { _ = try() }() // starts the first attempt to connect
+			var last time.Time
+			for i := range 7 {
+				_ = lis.(*net.TCPListener).SetDeadline(time.Now().Add(15 * time.Second))
+				conn, err := lis.Accept()
+				if err != nil {
+					t.Errorf("%s: attempt %d to connect: %v", name, i+1, err)
+					return
+				}
+				conn.Close()
+				// 5 seconds, 20% jitter, and some time for a busy machine.
+				if wait := time.Since(last); i > 0 && wait > 7500*time.Millisecond {
+					t.Errorf("%s: waited %s before attempt %d to connect", name, wait, i+1)
+					return
+				}
+				last = time.Now()
+			}
+
+			_ = lis.(*net.TCPListener).SetDeadline(time.Time{})
+			r := &grpcReceiver{}
+			srv := grpc.NewServer()
+			colltrace.RegisterTraceServiceServer(srv, r)
+			collmetrics.RegisterMetricsServiceServer(srv, metricsService{r: r})
+			go func() { _ = srv.Serve(lis) }()
+			defer srv.Stop()
+			back := time.Now()
+			for err = try(); err != nil; err = try() {
+				if time.Since(back) > 10*time.Second {
+					t.Errorf("%s: exports still fail 10 seconds after the collector is back: %v", name, err)
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		})
+	}
+}
