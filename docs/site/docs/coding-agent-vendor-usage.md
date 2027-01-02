@@ -46,6 +46,11 @@ What is imported is kept apart from the calls through the gateway. It isn't in [
 
 The import starts within a minute or two, with the last 30 days. The key is stored encrypted with `TYK_AI_SECRET_KEY` and is never shown again. To replace it, edit the connector and enter the new one. For another organization or workspace, add a new connector instead: the edited one would keep the days of the old organization beside the new ones.
 
+**Each account needs one connector.** With two, its use and costs would count twice:
+
+- **GitHub Copilot and ChatGPT workspace:** AI Studio refuses a second connector for the same organization or workspace, also if the first one is paused.
+- **The other vendors:** AI Studio can't tell which account a key is for. It refuses a key that another connector has. For a second connector with a different key, you have to confirm that it is for another account. **Check this yourself:** two keys can belong to the same account.
+
 ## What each vendor reports
 
 ### Anthropic (Claude Code)
@@ -137,7 +142,7 @@ The page shows **Failed** and the reason. AI Studio tries again every hour, and 
 ## Pause or delete
 
 - **Pause** keeps what was imported. After **Resume**, the days in between are imported too, as far back as the vendor still has them.
-- **Delete** also deletes everything the connector imported.
+- **Delete** also deletes everything the connector imported. If you add the connector again, it can't restore all of that. For GitHub Copilot, it divides [the seat costs of past days](./coding-agent-developer-costs.md#github-copilot) among today's seat holders.
 
 ## Personal data
 
@@ -155,8 +160,8 @@ All paths are below `/api/v1`. The key is never returned.
 | Route | Permission |
 |---|---|
 | `GET /vendor-connectors` | `vendor-usage` read. Also lists the vendors and the settings each one takes |
-| `POST /vendor-connectors` | `vendor-usage` write |
-| `PATCH /vendor-connectors/{id}` | `vendor-usage` write. What you leave out stays |
+| `POST /vendor-connectors` | `vendor-usage` write. Answers 409 if the connector [would be a second one for the account](#add-a-connector), or if you have to confirm that it isn't |
+| `PATCH /vendor-connectors/{id}` | `vendor-usage` write. What you leave out stays. Answers 409 if it [would become a second connector for an account](#add-a-connector) |
 | `POST /vendor-connectors/{id}/pause`, `/resume` | `vendor-usage` write |
 | `DELETE /vendor-connectors/{id}` | `vendor-usage` delete |
 | `POST /vendor-connectors/{id}/test`, `/run` | `vendor-usage` execute |
@@ -171,7 +176,7 @@ curl -X POST https://studio.example.com/api/v1/vendor-connectors \
   -d '{"vendor": "anthropic", "name": "Claude Console", "api_key": "$SECRET/ANTHROPIC_ADMIN_KEY"}'
 ```
 
-`vendor` is `anthropic`, `openai`, `chatgpt`, `github_copilot` or `grok`. A ChatGPT workspace also needs `"config": {"workspace_id": "…"}`, and GitHub Copilot `"config": {"organization": "…"}`.
+`vendor` is `anthropic`, `openai`, `chatgpt`, `github_copilot` or `grok`. A ChatGPT workspace also needs `"config": {"workspace_id": "…"}`, and GitHub Copilot `"config": {"organization": "…"}`. Anthropic, the OpenAI API and Grok Build have no such setting. To add a second connector for one of them, send `"another_account": true`, which confirms that it is for another account.
 
 In the Community Edition, these routes answer 402. Changes to connectors are in the [audit trail](./audit-trail.md), without the key.
 
