@@ -138,37 +138,19 @@ func (p *AnalyticsPulsePlugin) flushCapture(c *captureOutbox) {
 }
 
 // chunkCapture converts events to proto and splits them into chunks of at
-// most ChunkMaxBytes. An event that alone exceeds the chunk loses its
-// payload; if it still does not fit, it is dropped (spec §10 order).
+// most ChunkMaxBytes.
 func (p *AnalyticsPulsePlugin) chunkCapture(c *captureOutbox, events []*agenttrace.Event) [][]*pb.CaptureEventProto {
-	const perEventOverhead = 8 // field tag and length prefix
 	limit := c.settings.ChunkMaxBytes
 	var chunks [][]*pb.CaptureEventProto
 	var cur []*pb.CaptureEventProto
 	curSize := 0
 	for _, ev := range events {
-		// The content pipeline runs on the edge, off the request path; raw
-		// content never travels (ToProto ignores it).
-		agenttrace.ProcessContent(ev)
-		if c.settings.MetadataOnly && agenttrace.StripPayloadData(ev) {
-			// Say why the content is missing (jyx.164).
-			if ev.Attributes == nil {
-				ev.Attributes = map[string]string{}
-			}
-			ev.Attributes["tyk.content.withheld"] = agenttrace.WithheldEdgeLinkUnverifiedTLS
-		}
-		ev.SetIdempotencyKey(p.edgeID)
-		pe := agenttrace.ToProto(ev)
-		size := proto.Size(pe) + perEventOverhead
-		if size > limit && agenttrace.StripPayloadData(ev) {
-			c.queue.Drop(agenttrace.DropPayload, 1)
-			pe = agenttrace.ToProto(ev)
-			size = proto.Size(pe) + perEventOverhead
-		}
-		if size > limit && agenttrace.StripGatewayEventDetail(ev) {
-			c.queue.Drop(agenttrace.DropGatewayEventDetail, 1)
-			pe = agenttrace.ToProto(ev)
-			size = proto.Size(pe) + perEventOverhead
+		pe, size, err := p.encodeCapture(c, ev)
+		if err != nil {
+			log.Warn().Err(err).Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+				Msg("Agent tracing: dropping a capture event that could not be encoded")
+			c.queue.Drop(agenttrace.DropWriteError, 1)
+			continue
 		}
 		if size > limit {
 			c.queue.Drop(agenttrace.DropSpan, 1)
@@ -185,6 +167,44 @@ func (p *AnalyticsPulsePlugin) chunkCapture(c *captureOutbox, events []*agenttra
 		chunks = append(chunks, cur)
 	}
 	return chunks
+}
+
+// encodeCapture converts one event to proto and returns its size in a chunk. An
+// event that alone exceeds ChunkMaxBytes loses its payload; if it still does not
+// fit, the caller drops it (spec §10 order). A panic in it is an error, so that it
+// costs this event and not the loop.
+func (p *AnalyticsPulsePlugin) encodeCapture(c *captureOutbox, ev *agenttrace.Event) (pe *pb.CaptureEventProto, size int, err error) {
+	defer agenttrace.RecoverEvent(&err)
+	const perEventOverhead = 8 // field tag and length prefix
+	limit := c.settings.ChunkMaxBytes
+	// The content pipeline runs on the edge, off the request path; raw
+	// content never travels (ToProto ignores it).
+	if err := agenttrace.ProcessContent(ev); err != nil {
+		log.Warn().Err(err).Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+			Msg("Agent tracing: dropping the content of a capture event, it could not be processed")
+		c.queue.Drop(agenttrace.DropPayload, 1)
+	}
+	if c.settings.MetadataOnly && agenttrace.StripPayloadData(ev) {
+		// Say why the content is missing (jyx.164).
+		if ev.Attributes == nil {
+			ev.Attributes = map[string]string{}
+		}
+		ev.Attributes["tyk.content.withheld"] = agenttrace.WithheldEdgeLinkUnverifiedTLS
+	}
+	ev.SetIdempotencyKey(p.edgeID)
+	pe = agenttrace.ToProto(ev)
+	size = proto.Size(pe) + perEventOverhead
+	if size > limit && agenttrace.StripPayloadData(ev) {
+		c.queue.Drop(agenttrace.DropPayload, 1)
+		pe = agenttrace.ToProto(ev)
+		size = proto.Size(pe) + perEventOverhead
+	}
+	if size > limit && agenttrace.StripGatewayEventDetail(ev) {
+		c.queue.Drop(agenttrace.DropGatewayEventDetail, 1)
+		pe = agenttrace.ToProto(ev)
+		size = proto.Size(pe) + perEventOverhead
+	}
+	return pe, size, nil
 }
 
 func (p *AnalyticsPulsePlugin) capturePulse(events []*pb.CaptureEventProto) *pb.AnalyticsPulse {

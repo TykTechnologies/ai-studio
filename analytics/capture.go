@@ -153,10 +153,13 @@ func EncodeCaptureRows(source string, events []*agenttrace.Event, onDrop func(re
 			onDrop("unknown_kind", 1)
 			continue
 		}
-		ev.SetIdempotencyKey(source)
-		blob, stripped, err := agenttrace.EncodeStaged(ev)
+		if err := agenttrace.ProcessContent(ev); err != nil {
+			logger.Warnf("Agent tracing: dropping the content of span %s of App %d, it could not be processed: %s", ev.SpanID, ev.Identity.AppID, err)
+			onDrop(agenttrace.DropPayload, 1)
+		}
+		blob, stripped, err := encodeStaged(source, ev)
 		if err != nil {
-			logger.Warnf("Agent tracing: dropping a capture event that could not be encoded: %s", sanitizeError(err))
+			logger.Warnf("Agent tracing: dropping the capture event of span %s of App %d, it could not be encoded: %s", ev.SpanID, ev.Identity.AppID, sanitizeError(err))
 			onDrop(agenttrace.DropWriteError, 1)
 			continue
 		}
@@ -178,6 +181,14 @@ func EncodeCaptureRows(source string, events []*agenttrace.Event, onDrop func(re
 		onDrop(agenttrace.DropNoSealer, noSealer)
 	}
 	return rows
+}
+
+// encodeStaged is agenttrace.EncodeStaged for an event of source. A panic in it is
+// an error, so that it costs this event and not its batch.
+func encodeStaged(source string, ev *agenttrace.Event) (blob []byte, stripped bool, err error) {
+	defer agenttrace.RecoverEvent(&err)
+	ev.SetIdempotencyKey(source)
+	return agenttrace.EncodeStaged(ev)
 }
 
 // writeCaptureBatch stages one batch (on the analytics worker).

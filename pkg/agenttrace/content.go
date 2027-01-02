@@ -202,19 +202,30 @@ func CurrentContentProcessor() ContentProcessor {
 // becomes a dropped part with its size and no data. Error messages are
 // redacted only by a processor; without one an error message longer than
 // maxUnprocessedError is cut.
-func ProcessContent(ev *Event) {
+//
+// When the processor panics, the event keeps its metadata and loses all that the
+// processor would have cleaned, and the error is a PanicError.
+func ProcessContent(ev *Event) error {
 	if ev == nil || ev.contentProcessed {
-		return
+		return nil
 	}
 	ev.contentProcessed = true
 	if p := CurrentContentProcessor(); p != nil {
-		p.Process(ev)
+		parts, raw := ev.Parts, ev.Raw
+		err := runProcessor(p, ev)
 		ev.Raw = nil
-		return
+		if err != nil {
+			ev.Parts = nil
+			for _, part := range parts {
+				ev.Parts = append(ev.Parts, PayloadPart{Part: part.Part, ContentState: StateDropped, MediaType: part.MediaType, Bytes: part.Bytes})
+			}
+			ev.dropRaw(raw)
+			ev.ErrorMessage = ""
+			StripGatewayEventDetail(ev)
+		}
+		return err
 	}
-	for _, r := range ev.Raw {
-		ev.Parts = append(ev.Parts, PayloadPart{Part: r.Part, ContentState: StateDropped, MediaType: r.MediaType, Bytes: r.Bytes})
-	}
+	ev.dropRaw(ev.Raw)
 	ev.Raw = nil
 	if len(ev.ErrorMessage) > maxUnprocessedError {
 		cut := maxUnprocessedError
@@ -222,6 +233,20 @@ func ProcessContent(ev *Event) {
 			cut--
 		}
 		ev.ErrorMessage = ev.ErrorMessage[:cut]
+	}
+	return nil
+}
+
+func runProcessor(p ContentProcessor, ev *Event) (err error) {
+	defer RecoverEvent(&err)
+	p.Process(ev)
+	return nil
+}
+
+// dropRaw adds a dropped part for each raw part: its size and no data.
+func (ev *Event) dropRaw(raw []RawPart) {
+	for _, r := range raw {
+		ev.Parts = append(ev.Parts, PayloadPart{Part: r.Part, ContentState: StateDropped, MediaType: r.MediaType, Bytes: r.Bytes})
 	}
 }
 
