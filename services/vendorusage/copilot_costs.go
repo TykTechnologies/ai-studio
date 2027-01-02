@@ -85,8 +85,8 @@ func copilotCostRows(ctx context.Context, a *Account, day time.Time, use []model
 
 // keepSeatHolders leaves the seats of a day with those who have them already, since
 // GitHub lists only today's holders. What the seats cost now is shared out as it
-// was. Somebody with a seat who had no part gets theirs: GitHub did not bill their
-// plan yet when the day was read first.
+// was. Somebody with a seat who had no part gets theirs, and the others share the
+// rest: GitHub did not bill their plan yet when the day was read first.
 func keepSeatHolders(stored, fetched []models.VendorUsageDay) []models.VendorUsageDay {
 	isSeat := func(r models.VendorUsageDay) bool {
 		return r.Product == models.VendorProductCopilotSeats && r.CostNanos != nil
@@ -99,11 +99,11 @@ func keepSeatHolders(stored, fetched []models.VendorUsageDay) []models.VendorUsa
 		return actor
 	}
 	names, had := map[string]string{}, map[string]bool{}
-	var now int64
+	var rest int64
 	for _, r := range fetched {
 		if isSeat(r) {
 			names[id(r.Actor)] = r.Actor
-			now += *r.CostNanos
+			rest += *r.CostNanos
 		}
 	}
 	var who []string
@@ -122,15 +122,16 @@ func keepSeatHolders(stored, fetched []models.VendorUsageDay) []models.VendorUsa
 		return fetched
 	}
 	var out []models.VendorUsageDay
+	seats := map[string]int64{}
 	for _, r := range fetched {
 		if !isSeat(r) {
 			out = append(out, r)
 		} else if r.Actor != "" && !had[id(r.Actor)] && *r.CostNanos > 0 {
-			who, parts = append(who, r.Actor), append(parts, *r.CostNanos)
+			seats[r.Actor] = *r.CostNanos
+			rest -= *r.CostNanos
 		}
 	}
-	seats := map[string]int64{}
-	Share(seats, now, who, parts)
+	Share(seats, rest, who, parts)
 	return append(out, costRows(models.VendorProductCopilotSeats, seats)...)
 }
 

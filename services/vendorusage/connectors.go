@@ -114,17 +114,16 @@ func Update(db *gorm.DB, id uint, in Input) (before, after *models.VendorConnect
 			}
 		}
 		if v.accountID(c) != was {
-			// The days that are read again become those of this account, whose seats are
-			// not shared among the holders in the other one. See Vendor.Keep.
-			if err := tx.Where("connector_id = ? AND product = ? AND day >= ?", c.ID, models.VendorProductCopilotSeats, v.Corrected(dayOf(time.Now()))).
-				Delete(&models.VendorUsageDay{}).Error; err != nil {
-				return err
+			// The days that would be read again are new ones for this account. What the
+			// other one had stays until then, and none of them is left out.
+			if before := v.Corrected(dayOf(time.Now())).AddDate(0, 0, -1); c.ImportedThrough != nil && before.Before(dayOf(*c.ImportedThrough)) {
+				c.ImportedThrough = &before
 			}
 		}
 		if in.APIKey != nil || in.Config != nil {
 			c.LastRunAt, c.LastError = nil, ""
 		}
-		if err := tx.Model(c).Select("name", "api_key_encrypted", "config", "last_run_at", "last_error").Updates(c).Error; err != nil {
+		if err := tx.Model(c).Select("name", "api_key_encrypted", "config", "last_run_at", "last_error", "imported_through").Updates(c).Error; err != nil {
 			return err
 		}
 		return c.SyncSecretReferences(tx)
@@ -277,8 +276,9 @@ func (v Vendor) onlyOne(tx *gorm.DB, c *models.VendorConnector, confirmed bool) 
 		}
 		return nil
 	}
+	same := sameKey(tx, c)
 	for _, o := range others {
-		if sameKey(tx, c, &o) {
+		if same(&o) {
 			return conflict("%q already has this key. Two connectors for one account would count its use and cost twice", o.Name)
 		}
 	}
@@ -288,33 +288,34 @@ func (v Vendor) onlyOne(tx *gorm.DB, c *models.VendorConnector, confirmed bool) 
 	return nil
 }
 
-// sameKey compares two keys by their values, also of secrets.
-func sameKey(tx *gorm.DB, a, b *models.VendorConnector) bool {
-	refA, errA := a.APIKey()
-	refB, errB := b.APIKey()
-	if errA != nil || errB != nil {
-		return false
-	}
-	if refA == refB {
-		return true
-	}
-	value := func(ref string) string {
+// sameKey returns what tells whether a connector has the key of c. Keys are compared
+// by their values, also of secrets.
+func sameKey(tx *gorm.DB, c *models.VendorConnector) func(o *models.VendorConnector) bool {
+	read := func(c *models.VendorConnector) (ref, key string) {
+		ref, err := c.APIKey()
+		if err != nil {
+			return "", ""
+		}
+		key = ref
 		if name, ok := strings.CutPrefix(ref, secrets.SecretRefPrefix); ok {
 			s, err := secrets.GetSecretByVarName(tx, name, false)
 			if err != nil {
-				return ""
+				return ref, ""
 			}
-			ref = s.Value
+			key = s.Value
 		} else {
-			ref = secrets.ResolveRef(ref)
+			key = secrets.ResolveRef(ref)
 		}
-		if secrets.CheckCredential(ref) != nil {
-			return ""
+		if secrets.CheckCredential(key) != nil {
+			return ref, ""
 		}
-		return strings.TrimSpace(ref)
+		return ref, strings.TrimSpace(key)
 	}
-	key := value(refA)
-	return key != "" && key == value(refB)
+	ref, key := read(c)
+	return func(o *models.VendorConnector) bool {
+		oRef, oKey := read(o)
+		return ref != "" && ref == oRef || key != "" && key == oKey
+	}
 }
 
 // SameAccount returns connectors that read the same account of a vendor, as far as

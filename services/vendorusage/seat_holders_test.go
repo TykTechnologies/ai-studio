@@ -3,7 +3,9 @@ package vendorusage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,20 +147,116 @@ func TestSeatHolders_Postgres(t *testing.T) {
 		assert.Empty(t, s.run(business("6"), alice, dave))
 	})
 
-	t.Run("another organization", func(t *testing.T) {
+	t.Run("a plan that is billed later, while another one is corrected", func(t *testing.T) {
+		gwen := seat{"gwen#5", "enterprise", early}
+		later := [][2]string{{"Business", "9"}, {"Enterprise", "12"}}
 		s := newSeatImport(t, pgtest.OpenSQLite(t))
-		s.run(business("6"), alice, dave)
-		recent := time.Now().UTC().AddDate(0, 0, -2)
-		require.NoError(t, s.db.Model(&models.VendorUsageDay{}).Where("day = ?", dec1).UpdateColumn("day", dayOf(recent)).Error)
-		left := func() (n int64) {
-			require.NoError(t, s.db.Model(&models.VendorUsageDay{}).Where("product = ?", models.VendorProductCopilotSeats).Count(&n).Error)
-			return n
+		s.run(business("6"), alice, dave, gwen)
+		want := map[string]int64{"alice#1": 450, "dave#2": 450, "gwen#5": 1200}
+		assert.Equal(t, want, s.run(later, alice, dave, gwen))
+
+		s = newSeatImport(t, pgtest.OpenSQLite(t))
+		s.run(business("6"), alice, dave, gwen)
+		assert.Equal(t, want, s.run(later, alice, gwen), "Dave's seat is removed")
+
+		s = newSeatImport(t, pgtest.OpenSQLite(t))
+		s.run(business("6"), alice, dave, gwen)
+		assert.Equal(t, want, s.run(later, gwen), "nobody has a seat of the corrected plan now")
+
+		s = newSeatImport(t, pgtest.OpenSQLite(t))
+		s.run(business("6"), alice, dave, gwen)
+		assert.Equal(t, map[string]int64{"gwen#5": 1200}, s.run([][2]string{{"Enterprise", "12"}}, alice, gwen), "the corrected plan costs nothing")
+	})
+}
+
+// With another account, the days that are read again are new ones: none is left
+// out, however long that takes, and nobody of the other account has a part.
+func TestChangedAccount_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrate(t, db)
+		today := dayOf(time.Now())
+		day := func(n int) time.Time { return today.AddDate(0, 0, n) }
+		c, err := Create(db, copilot.ID, gitHubInput("GitHub", "old"))
+		require.NoError(t, err)
+		require.NoError(t, db.Model(c).UpdateColumn("created_at", day(-20)).Error)
+
+		holders := map[string][]string{"old": {"alice#1", "dave#2"}, "new": {"gwen#5", "hugo#6"}}
+		var fails time.Time
+		v := copilot
+		v.Fetch = func(_ context.Context, a *Account, day time.Time) ([]models.VendorUsageDay, error) {
+			if day.Equal(fails) {
+				return nil, errors.New("made up")
+			}
+			seats, now := map[string]int64{}, holders[a.Config[organizationField]]
+			Share(seats, 6e9, now, slices.Repeat([]int64{1}, len(now)))
+			return costRows(models.VendorProductCopilotSeats, seats), nil
 		}
-		_, _, err := Update(s.db, s.id, Input{Config: map[string]string{organizationField: "Example-Org", costsField: "on"}})
+		v.Delay = 0 // a day can be read when it is over
+		now := &clock{at: today.Add(5 * time.Hour)}
+		i := &importer{db: db, leader: leading(), now: func() time.Time { return now.at }, vendor: func(string) (Vendor, bool) { return v, true }}
+		who := func(day time.Time) (out []string) {
+			require.NoError(t, db.Model(&models.VendorUsageDay{}).Where("day = ?", day).Order("actor").Pluck("actor", &out).Error)
+			return out
+		}
+		through := func() time.Time { return dayOf(*reload(t, db, c.ID).ImportedThrough) }
+		change := func(in Input) {
+			t.Helper()
+			_, _, err := Update(db, c.ID, in)
+			require.NoError(t, err)
+		}
+		organization := func(name string) Input {
+			return Input{Config: map[string]string{organizationField: name, costsField: "on"}}
+		}
+		i.pass(context.Background())
+		require.Equal(t, day(-1), through())
+		change(Input{Name: ptr("Renamed"), APIKey: ptr("ghp_made_up_new")})
+		change(organization("OLD"))
+		change(organization("old"))
+		require.Equal(t, day(-1), through(), "it is the same account")
+
+		change(organization("new"))
+		assert.Equal(t, day(-copilotCorrected-1), through())
+		assert.Equal(t, holders["old"], who(day(-1)), "until it is imported again")
+		_, _, err = SetPaused(db, c.ID, true)
 		require.NoError(t, err)
-		assert.EqualValues(t, 2, left(), "it is the same one")
-		_, _, err = Update(s.db, s.id, Input{Config: map[string]string{organizationField: "new-org", costsField: "on"}})
+		now.at = now.at.AddDate(0, 0, 12)
+		i.pass(context.Background())
+		_, _, err = SetPaused(db, c.ID, false)
 		require.NoError(t, err)
-		assert.Zero(t, left(), "its holders get no part in the seats of the other")
+		fails = day(-4)
+		i.pass(context.Background())
+		require.NotEmpty(t, reload(t, db, c.ID).LastError)
+		assert.Equal(t, day(-5), through())
+		assert.Equal(t, holders["old"], who(day(-4)))
+		fails = time.Time{}
+		now.at = now.at.Add(2 * time.Hour)
+		i.pass(context.Background())
+		require.Empty(t, reload(t, db, c.ID).LastError)
+		assert.Equal(t, day(11), through())
+		for n := -copilotCorrected; n < 12; n++ {
+			assert.Equal(t, holders["new"], who(day(n)), "day %d", n)
+		}
+		assert.Equal(t, holders["old"], who(day(-copilotCorrected-1)), "an earlier day stays")
+
+		holders["new"] = []string{"gwen#5"}
+		now.at = now.at.AddDate(0, 0, 1)
+		i.pass(context.Background())
+		assert.Equal(t, []string{"gwen#5", "hugo#6"}, who(day(11)), "it is read again, and keeps its holders")
+		assert.Equal(t, []string{"gwen#5"}, who(day(12)))
+
+		// It only goes back, for each vendor with such a setting.
+		earlier := day(-30)
+		require.NoError(t, db.Model(c).UpdateColumn("imported_through", earlier).Error)
+		change(organization("other"))
+		assert.Equal(t, earlier, through())
+		codex, err := Create(db, chatGPT.ID, Input{Name: ptr("Codex"), APIKey: ptr("made-up-key"), Config: map[string]string{workspaceField: "first"}})
+		require.NoError(t, err)
+		_, _, err = Update(db, codex.ID, Input{Config: map[string]string{workspaceField: "second"}})
+		require.NoError(t, err)
+		assert.Nil(t, reload(t, db, codex.ID).ImportedThrough)
+		require.NoError(t, db.Model(codex).UpdateColumn("imported_through", day(-1)).Error)
+		_, _, err = Update(db, codex.ID, Input{Config: map[string]string{workspaceField: "third"}})
+		require.NoError(t, err)
+		assert.Equal(t, day(-openAICorrected-1), dayOf(*reload(t, db, codex.ID).ImportedThrough))
 	})
 }

@@ -223,12 +223,15 @@ func (i *importer) importDay(ctx context.Context, v Vendor, a *Account, c *model
 		if err != nil {
 			return err
 		}
-		if v.Keep != nil {
+		if v.Keep != nil && !isNew {
 			var stored []models.VendorUsageDay
 			if err := tx.Where("connector_id = ? AND day = ?", c.ID, day).Order("actor").Find(&stored).Error; err != nil {
 				return err
 			}
 			rows = v.Keep(stored, rows)
+			if err := check(rows); err != nil {
+				return fmt.Errorf("%s: %w", day.Format(time.DateOnly), err)
+			}
 		}
 		for n := range rows {
 			rows[n].ID, rows[n].ConnectorID, rows[n].Vendor, rows[n].Day = 0, c.ID, c.Vendor, day

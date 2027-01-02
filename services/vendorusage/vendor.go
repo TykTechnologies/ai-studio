@@ -70,7 +70,8 @@ type Vendor struct {
 	// vendor and the day.
 	Fetch func(ctx context.Context, a *Account, day time.Time) ([]models.VendorUsageDay, error)
 	// Keep returns what is stored for a day that is read again, from what is stored
-	// now and what Fetch returned. Without it, that is what Fetch returned.
+	// now and what Fetch returned. Without it, that is what Fetch returned. After a
+	// change of the account, a day is read as a new one.
 	Keep func(stored, fetched []models.VendorUsageDay) []models.VendorUsageDay
 	// Test makes the smallest requests that tell whether Fetch would work.
 	Test func(ctx context.Context, a *Account, day time.Time) error
