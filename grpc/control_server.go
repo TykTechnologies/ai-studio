@@ -114,6 +114,8 @@ type EdgeInstanceConnection struct {
 type ControlServer struct {
 	pb.UnimplementedConfigurationSyncServiceServer
 
+	vcsReports models.VCSReportsSeen // for LookupVCSReports
+
 	// tokenBindingsPushTimer debounces token binding table pushes
 	// (tokenBindingsChanged), under tokenBindingsPushMu.
 	tokenBindingsPushMu    sync.Mutex

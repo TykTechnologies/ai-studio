@@ -76,6 +76,7 @@ func (e *Edge) Attach(serviceContainer *services.ServiceContainer) {
 	serviceContainer.TokenClients = edgeClient
 	serviceContainer.TokenUsers = edgeClient
 	serviceContainer.AccessTokens = edgeClient
+	serviceContainer.ReportedRepositories = services.NewReportedRepositories(edgeClient)
 	// Users for verified token subjects are provisioned on the
 	// hub, which this edge asks on its control stream, never on
 	// the event bus plugins see: the request carries the token

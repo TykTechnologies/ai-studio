@@ -66,6 +66,14 @@ service ConfigurationSyncService {
   // decide: the edge answers a retryable 503. An older control plane answers
   // Unimplemented, and the user's groups stay as they are.
   rpc SyncTokenUser(SyncTokenUserRequest) returns (SyncTokenUserResponse);
+
+  // LookupVCSReports says on which repository coding agents' sessions work, as
+  // tyk-ai reported it to the control plane (TAS-114). The edge puts it on the
+  // spans of the calls that do not say it themselves, and on nothing else: the
+  // control plane adds it to the usage records on its own. The edge names each
+  // session in full and no call waits for the answer. An older control plane
+  // answers Unimplemented.
+  rpc LookupVCSReports(VCSReportsRequest) returns (VCSReportsResponse);
 }
 
 // SyncTokenUserRequest carries a token the edge validated. The control
@@ -1245,4 +1253,31 @@ message AccessTokenValidationResponse {
   // that holds the token deletes it. Any other refusal (the namespace has no
   // license) says nothing about the token.
   bool token_refused = 7;
+}
+
+// VCSReportsRequest asks for the reports of at most 100 sessions.
+message VCSReportsRequest {
+  string edge_id = 1;
+  string edge_namespace = 2;
+  repeated VCSReportSession sessions = 3;
+}
+
+// VCSReportSession is a session as its usage records name it.
+message VCSReportSession {
+  uint32 app_id = 1;
+  uint32 user_id = 2;     // the signed-in user
+  string session_id = 3;  // the agent's id of it
+}
+
+// VCSReportsResponse has the reports there are. A session without one is left
+// out, whatever the reason.
+message VCSReportsResponse {
+  repeated VCSReport reports = 1;
+}
+
+message VCSReport {
+  uint32 session = 1;  // its place in the request's sessions, from 0
+  string type = 2;
+  string repository = 3;
+  string revision = 4;
 }

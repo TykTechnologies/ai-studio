@@ -47,7 +47,7 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		tokens.SetTokenUserSyncer(serviceContainer.TokenUsers)
 	}
 	pluginAuth := newPluginAuthenticator(serviceContainer, pluginManager, llms)
-	return &proxy.AuthHooks{
+	hooks := &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
 		TokenAuth:  newTokenAuthHook(tokens),
 		CustomAuth: pluginAuth.authenticate,
@@ -71,6 +71,10 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		// Identity refusals go to the control plane's audit trail (TAS-119).
 		IdentityDenied: serviceContainer.IdentityDenied,
 	}
+	if reported := serviceContainer.ReportedRepositories; reported != nil {
+		hooks.ReportedRepository = reported.Find
+	}
+	return hooks
 }
 
 // ===================================

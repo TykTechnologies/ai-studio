@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -153,18 +154,22 @@ func testPolicy(t *testing.T, agent string, public bool, version, address *strin
 	assert.Empty(t, s.vendor.refused())
 }
 
-// mcpServer is a small MCP server. It notes its name in a file when it starts,
-// so the test sees which servers an agent loads.
+// mcpServer is a small MCP server with the tools ping and drop. It notes its
+// name in a file when it starts, so the test sees which servers an agent loads,
+// and in another one each tool that is called.
 const mcpServer = `const name = process.argv[2];
-require("fs").appendFileSync(process.env.HOME + "/mcp-started", name + "\n");
+const note = (file, line) => require("fs").appendFileSync(process.env.HOME + "/" + file, line + "\n");
+note("mcp-started", name);
 require("readline").createInterface({ input: process.stdin }).on("line", line => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   const result = method === "initialize"
     ? { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: "1" } }
     : method === "tools/list"
-      ? { tools: [{ name: "ping", description: "Answers", inputSchema: { type: "object", properties: {} } }] }
-      : {};
+      ? { tools: ["ping", "drop"].map(name => ({ name, description: "Answers", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } })) }
+      : method === "tools/call"
+        ? (note("mcp-called", params.name), { content: [{ type: "text", text: params.name + " was called" }] })
+        : {};
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
 });
 `
@@ -337,13 +342,24 @@ func (s *stack) publish(t *testing.T, pack, agentType string, deny ...string) st
 // publishMCP is publish with the policy's section for MCP servers, nil for none.
 func (s *stack) publishMCP(t *testing.T, pack, agentType string, mcp map[string]any, deny ...string) string {
 	t.Helper()
-	gateway := map[string]any{"anthropic": s.front.url + claudePath}
-	if agentType == "codex" {
-		gateway = map[string]any{"openai_responses": s.front.url + "/llm/call/signin/v1"}
-	}
 	rules := []string{}
 	for _, command := range deny {
 		rules = append(rules, "shell:"+command+" *", "shell:"+command)
+	}
+	sections := map[string]any{"permissions": map[string]any{"enforcement": "lock", "deny": rules}}
+	if mcp != nil {
+		sections["mcp"] = mcp
+	}
+	return s.publishSections(t, pack, agentType, sections)
+}
+
+// publishSections publishes a policy with these sections and those that every
+// policy here has, and returns its version.
+func (s *stack) publishSections(t *testing.T, pack, agentType string, sections map[string]any) string {
+	t.Helper()
+	gateway := map[string]any{"anthropic": s.front.url + claudePath}
+	if agentType == "codex" {
+		gateway = map[string]any{"openai_responses": s.front.url + "/llm/call/signin/v1"}
 	}
 	var out struct {
 		Data struct {
@@ -355,12 +371,9 @@ func (s *stack) publishMCP(t *testing.T, pack, agentType string, mcp map[string]
 		"gateway":        map[string]any{"enforcement": "lock", "base_urls": gateway},
 		"credential":     map[string]any{"enforcement": "lock", "mode": "gateway_login"},
 		"models":         map[string]any{"enforcement": "default", "default": s.model},
-		"permissions":    map[string]any{"enforcement": "lock", "deny": rules},
 		"headers":        map[string]any{"enforcement": "lock", "agent_type": true},
 	}
-	if mcp != nil {
-		policy["mcp"] = mcp
-	}
+	maps.Copy(policy, sections)
 	s.admin.do("POST", "/api/v1/policy-packs/"+pack+"/versions", map[string]any{
 		"confirmed_agent_types": []string{agentType}, "policy": policy}, http.StatusCreated, &out)
 	require.NotEmpty(t, out.Data.Version)
