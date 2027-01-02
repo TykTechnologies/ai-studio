@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -88,8 +90,12 @@ func (b *SessionBatch) Add(recs ...*LLMChatRecord) {
 		}
 		b.merge(key, u, parent)
 		if rec.VCSRepositoryID != nil {
-			b.mergeRepository(key, &WorkUnitRepository{RepositoryID: *rec.VCSRepositoryID,
-				FirstRevision: rec.VCSRevision, FirstSeenAt: at, LastRevision: rec.VCSRevision, LastSeenAt: at})
+			r := &WorkUnitRepository{RepositoryID: *rec.VCSRepositoryID,
+				FirstRevision: rec.VCSRevision, FirstSeenAt: at, LastRevision: rec.VCSRevision, LastSeenAt: at}
+			if rec.VCS.Type != "" {
+				r.Type, r.TypeSeenAt = rec.VCS.Type, &at
+			}
+			b.mergeRepository(key, r)
 		}
 	}
 }
@@ -180,6 +186,29 @@ func (b *SessionBatch) mergeRepository(key SessionKey, r *WorkUnitRepository) {
 	if outranks(r.LastRevision, have.LastRevision, r.LastSeenAt.After(have.LastSeenAt)) {
 		have.LastRevision, have.LastSeenAt = r.LastRevision, r.LastSeenAt
 	}
+	if r.typeOutranks(have) {
+		have.Type, have.TypeSeenAt = r.Type, r.TypeSeenAt
+	}
+}
+
+// typeOutranks reports whether r's type takes the place of have's: a known type
+// goes before vcsref.TypeUnknown, that before none, and between two alike the
+// later one. The text decides between two of the same time, so that the order
+// they arrive in doesn't.
+func (r *WorkUnitRepository) typeOutranks(have *WorkUnitRepository) bool {
+	rank := func(t string) int {
+		switch t {
+		case "":
+			return 0
+		case vcsref.TypeUnknown:
+			return 1
+		}
+		return 2
+	}
+	if c := cmp.Compare(rank(r.Type), rank(have.Type)); c != 0 || r.TypeSeenAt == nil || have.TypeSeenAt == nil {
+		return c > 0
+	}
+	return cmp.Or(r.TypeSeenAt.Compare(*have.TypeSeenAt), cmp.Compare(r.Type, have.Type)) > 0
 }
 
 // outranks reports whether a call takes the place of the first or last one: a
@@ -364,7 +393,7 @@ func recordSessionRepositories(tx *gorm.DB, keys []SessionKey, of map[SessionKey
 }
 
 // extendWorkUnitRepository adds newly seen calls to a stored row, by the rule
-// of outranks. Batches arrive in any order.
+// of outranks and typeOutranks. Batches arrive in any order.
 var extendWorkUnitRepository = clause.OnConflict{
 	Columns: []clause.Column{{Name: "work_unit_id"}, {Name: "repository_id"}},
 	DoUpdates: clause.Assignments(map[string]interface{}{
@@ -372,6 +401,8 @@ var extendWorkUnitRepository = clause.OnConflict{
 		"first_seen_at":  outranksSQL("first", "<", "seen_at"),
 		"last_revision":  outranksSQL("last", ">", "revision"),
 		"last_seen_at":   outranksSQL("last", ">", "seen_at"),
+		"type":           typeOutranksSQL("type"),
+		"type_seen_at":   typeOutranksSQL("type_seen_at"),
 	}),
 }
 
@@ -383,6 +414,16 @@ func outranksSQL(end, op, column string) clause.Expr {
 			" OR (excluded.{end}_revision = '') = (work_unit_repositories.{end}_revision = '')" +
 			" AND excluded.{end}_seen_at {op} work_unit_repositories.{end}_seen_at" +
 			" THEN excluded.{end}_{column} ELSE work_unit_repositories.{end}_{column} END"))
+}
+
+// typeOutranksSQL is the new value of the column, type or type_seen_at.
+func typeOutranksSQL(column string) clause.Expr {
+	const rank = "CASE {row}.type WHEN '' THEN 0 WHEN '" + vcsref.TypeUnknown + "' THEN 1 ELSE 2 END"
+	return gorm.Expr(strings.NewReplacer("{new}", strings.ReplaceAll(rank, "{row}", "excluded"),
+		"{old}", strings.ReplaceAll(rank, "{row}", "work_unit_repositories"), "{column}", column).Replace(
+		"CASE WHEN {new} > {old} OR {new} = {old} AND (excluded.type_seen_at > work_unit_repositories.type_seen_at" +
+			" OR excluded.type_seen_at = work_unit_repositories.type_seen_at AND excluded.type > work_unit_repositories.type)" +
+			" THEN excluded.{column} ELSE work_unit_repositories.{column} END"))
 }
 
 // sessionChunk is how many sessions one lookup or update names.

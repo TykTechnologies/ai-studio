@@ -510,3 +510,51 @@ func TestRepositories_FromReports_Postgres(t *testing.T) {
 		assert.Nil(t, recs[0].VCSRepositoryID)
 	})
 }
+
+// Sessions on one address have the type they name themselves or that was reported
+// for them, not that of the first session, and the address has the cost of all.
+func TestRepositories_TypePerSession_Postgres(t *testing.T) {
+	user := uint(2)
+	for name, sessions := range map[string][]string{"git first": {"git", "jj"}, "jj first": {"jj", "git"}, "without a type first": {"unknown", "hg"}} {
+		for _, reported := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, reported %v", name, reported), func(t *testing.T) {
+				pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+					h, now := edgeBatchHandler(t, db), time.Now().UTC()
+					for i, vcs := range sessions {
+						ref, _ := vcsref.Clean(vcs, shopURL, "r")
+						rec := &models.LLMChatRecord{AppID: 1, Name: "m", TimeStamp: now, Cost: 10000 * float64(i+1), Currency: "USD"}
+						rec.SessionID, rec.IdentityUserID = vcs, &user
+						if reported {
+							require.NoError(t, models.SaveVCSReport(db, models.VCSReport{AppID: 1, UserID: user, SessionID: vcs, Type: ref.Type, Repository: ref.Repository, Revision: ref.Revision}, now))
+						} else {
+							rec.VCS = ref
+						}
+						h.RecordChatRecordsBatch(context.Background(), []*models.LLMChatRecord{rec})
+					}
+					got := map[string]string{}
+					require.Eventually(t, func() bool {
+						var rows []struct{ Session, Type string }
+						if db.Raw(`SELECT w.external_key AS session, r.type FROM work_unit_repositories r JOIN work_units w ON w.id = r.work_unit_id`).Scan(&rows).Error != nil {
+							return false
+						}
+						for _, r := range rows {
+							got[r.Session] = r.Type
+						}
+						return len(got) == len(sessions)
+					}, 10*time.Second, 20*time.Millisecond)
+					for _, vcs := range sessions {
+						assert.Equal(t, vcs, got[vcs])
+					}
+
+					day := now.Truncate(24 * time.Hour)
+					usage, err := models.RepositoryUsages(db, day, day.AddDate(0, 0, 2), 10)
+					require.NoError(t, err)
+					require.Len(t, usage, 1, "one row for the address")
+					assert.Equal(t, shopURL, usage[0].URL)
+					assert.EqualValues(t, 2, usage[0].Requests)
+					assert.InDelta(t, 30000, usage[0].Cost, 0.001)
+				})
+			})
+		}
+	}
+}
