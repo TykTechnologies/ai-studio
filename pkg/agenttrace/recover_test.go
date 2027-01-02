@@ -2,6 +2,7 @@ package agenttrace
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -19,11 +20,16 @@ func (f failingProcessor) Process(ev *Event) {
 func TestProcessContent_Panic(t *testing.T) {
 	t.Cleanup(func() { SetContentProcessor(nil) })
 	var none []string
-	for want, fail := range map[string]func(){
-		"string":              func() { panic(rawCanary) },
-		"*errors.errorString": func() { panic(errors.New(rawCanary)) },
-		"runtime.boundsError": func() { _ = none[len(none)] },
+	for _, tc := range []struct {
+		want, at string
+		fail     func()
+	}{
+		{"string", "", func() { panic(rawCanary) }},
+		{"*fmt.wrapError", "", func() { panic(fmt.Errorf("%s: %w", rawCanary, errors.ErrUnsupported)) }},
+		{"runtime.boundsError", "", func() { _ = none[len(none)] }},
+		{"string", "strings.Repeat:", func() { _ = strings.Repeat(rawCanary, len(none)-1) }}, // in a library
 	} {
+		want, fail := tc.want, tc.fail
 		SetContentProcessor(failingProcessor{fail})
 		ev := &Event{
 			ToolName: "search", ErrorType: "timeout", ErrorMessage: rawCanary,
@@ -35,6 +41,9 @@ func TestProcessContent_Panic(t *testing.T) {
 		var p *PanicError
 		if !errors.As(err, &p) || p.Type != want || !strings.Contains(p.At, "TestProcessContent_Panic") {
 			t.Fatalf("%s: err = %v", want, err)
+		}
+		if !strings.HasPrefix(p.At, tc.at) {
+			t.Fatalf("%s: place = %s", want, p.At)
 		}
 		if strings.Contains(err.Error(), rawCanary) {
 			t.Fatalf("%s: content in the error", want)

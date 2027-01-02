@@ -10,7 +10,7 @@ import (
 // the panic's type and place only: its value can hold captured content.
 type PanicError struct {
 	Type string
-	At   string // function and line
+	At   string // function and line, and for a library's our function that called it
 }
 
 func (e *PanicError) Error() string { return "panic of type " + e.Type + " in " + e.At }
@@ -24,19 +24,33 @@ func RecoverEvent(err *error) {
 	}
 }
 
-// panicPlace is the innermost function below the panic that isn't the runtime's.
+// panicPlace is the innermost function below the panic that isn't the runtime's,
+// and if that is a library's, the first of our own that led to it.
 func panicPlace() string {
-	pcs := make([]uintptr, 32)
+	pcs := make([]uintptr, 64)
 	frames := runtime.CallersFrames(pcs[:runtime.Callers(0, pcs)])
-	panicked := false
+	place, panicked := "", false
 	for {
 		f, more := frames.Next()
 		if panicked && !strings.HasPrefix(f.Function, "runtime.") {
-			return fmt.Sprintf("%s:%d", f.Function, f.Line)
+			at := fmt.Sprintf("%s:%d", f.Function, f.Line)
+			own := strings.HasPrefix(f.Function, "github.com/TykTechnologies/")
+			switch {
+			case place == "" && own:
+				return at
+			case place == "":
+				place = at
+			case own:
+				return place + ", called from " + at
+			}
 		}
 		panicked = panicked || f.Function == "runtime.gopanic"
 		if !more {
-			return "unknown"
+			break
 		}
 	}
+	if place == "" {
+		return "unknown"
+	}
+	return place
 }

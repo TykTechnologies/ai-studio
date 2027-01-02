@@ -87,3 +87,11 @@ func TestCapture_PanicKeepsTheLoopAndTheOtherEvents(t *testing.T) {
 	assert.Contains(t, logs.String(), "panickingProcessor")
 	assert.NotContains(t, logs.String(), edgeContentCanary)
 }
+
+// An event that can't be converted is dropped and counted, and nothing is sent for it.
+func TestCapture_PanicInConversionDropsTheEvent(t *testing.T) {
+	c := &captureOutbox{settings: CaptureSettings{ChunkMaxBytes: 4 << 20}, queue: agenttrace.NewQueue(10, 1<<20, 10, nil)}
+	var p *AnalyticsPulsePlugin // its edge ID can't be read
+	assert.Empty(t, p.chunkCapture(c, []*agenttrace.Event{edgeEvent("a"), edgeEvent("b")}))
+	assert.Equal(t, uint64(2), c.queue.Dropped(agenttrace.DropWriteError))
+}
