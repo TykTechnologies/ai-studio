@@ -355,3 +355,47 @@ func TestReadFileContent(t *testing.T) {
 		assert.Equal(t, FileContent{}, got)
 	})
 }
+
+// The same edit in another session is the version that was approved, also when the
+// agent says how many tokens that session has left. The page shows the file's lines
+// only.
+func TestReadFileContent_ChangeInTwoSessions(t *testing.T) {
+	recording, err := os.ReadFile("../../testdata/agent_tracing/harness/claude-code-2.1.358/notices.jsonl")
+	require.NoError(t, err)
+	requests := map[string]string{}
+	for line := range strings.Lines(string(recording)) {
+		var r struct {
+			Run  string
+			Body json.RawMessage
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &r))
+		requests[r.Run] = string(r.Body)
+	}
+	const changed = "SVC-LINE-20: changed."
+	f := newFileAlerts(t)
+	call := func(run string) {
+		require.Contains(t, requests[run], "tokens left", run)
+		f.call(models.DefaultNamespace, run, contextledger.FormatAnthropic, requests[run], requests[run], changed)
+	}
+	alerts := func() (out []models.IntegrityAlert) {
+		require.NoError(t, f.db.Where("kind = ? AND status = ?", models.IntegrityInstructionFile, models.IntegrityAlertOpen).Find(&out).Error)
+		return out
+	}
+
+	call("cc-IK1-edit")
+	require.Len(t, alerts(), 1)
+	v := f.version("CLAUDE.md", changed, true)
+	assert.Equal(t, v.ID, alerts()[0].VersionID)
+	got := f.compare(v)
+	assert.Equal(t, NoComparisonPart, got.NoComparison)
+	assert.Contains(t, got.Current.Text, "20\t"+changed)
+	assert.NotContains(t, got.Current.Text, "tokens left")
+
+	_, err = models.ApproveIntegrityVersion(f.db, models.IntegrityInstructionFile, v.ID, v.Flags, 1, f.now)
+	require.NoError(t, err)
+	require.Empty(t, alerts())
+	for _, run := range []string{"cc-IK2-edit", "cc-IK4-two-files", "cc-IK5-hook"} {
+		call(run)
+		assert.Empty(t, alerts(), run)
+	}
+}
