@@ -1,0 +1,110 @@
+package workcopy
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
+)
+
+// junction makes one at path, which needs no right.
+func junction(t *testing.T, path, to string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", path, to).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	t.Cleanup(func() { _ = exec.Command("cmd", "/c", "rmdir", path).Run() }) // before its folder
+	names, err := os.ReadDir(path)
+	require.NoError(t, err)
+	require.NotEmpty(t, names, "it leads somewhere")
+}
+
+// A working copy is the same through a junction.
+func TestDetect_ThroughJunction(t *testing.T) {
+	const config = "[remote \"origin\"]\nurl = https://git.example.com/acme/shop\n"
+	want := vcsref.Reference{Type: "git", Repository: "https://git.example.com/acme/shop", Revision: hash}
+	dir := files(t, map[string]string{
+		"shared/net/.git/HEAD": "ref: refs/heads/main", "shared/net/.git/refs/heads/main": hash, "shared/net/.git/config": config,
+		"shared/net/.git/worktrees/w/HEAD": hash, "shared/net/.git/worktrees/w/commondir": "../..", "shared/net/src/a.txt": "a",
+		"shared/hg/.hg/hgrc": "[paths]\ndefault = https://git.example.com/acme/shop\n", "shared/hg/.hg/dirstate": "aaaaaaaaaaaaaaaaaaaa",
+		"tree/a.txt": "a",
+	})
+	at := func(path string) string { return filepath.Join(dir, filepath.FromSlash(path)) }
+	junction(t, at("links/jun"), at("shared/net"))
+	junction(t, at("links/par"), at("shared"))
+	junction(t, at("links/sub"), at("shared/net/src"))
+	junction(t, at("links/two"), at("links/par"))
+	for _, path := range []string{"shared/net", "links/jun", "links/par/net", "links/par/net/src", "links/sub", "links/two/net", "links/two/net/src"} {
+		assert.Equal(t, want, detected(t, at(path)), path)
+	}
+	hg := detected(t, at("links/par/hg"))
+	assert.Equal(t, detected(t, at("shared/hg")), hg)
+	assert.NotEmpty(t, hg.Revision)
+
+	// A linked working tree names its repository through one.
+	require.NoError(t, os.WriteFile(at("tree/.git"), []byte("gitdir: "+filepath.ToSlash(at("links/par/net/.git/worktrees/w"))), 0o600))
+	assert.Equal(t, want, detected(t, at("tree")))
+
+	// One that leads to itself, or nowhere.
+	junction(t, at("links/gone"), at("tree"))
+	require.NoError(t, os.Rename(at("tree"), at("moved")))
+	assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, detected(t, at("links/gone")))
+	require.NoError(t, os.Mkdir(at("tree"), 0o755))
+	require.NoError(t, os.WriteFile(at("tree/a.txt"), nil, 0o600))
+	require.NoError(t, os.Remove(at("links/gone")))
+	junction(t, at("links/loop"), at("tree"))
+	require.NoError(t, os.RemoveAll(at("tree")))
+	require.NoError(t, exec.Command("cmd", "/c", "mklink", "/J", at("tree"), at("links/loop")).Run())
+	t.Cleanup(func() { _ = exec.Command("cmd", "/c", "rmdir", at("tree")).Run() })
+	assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, detected(t, at("links/loop/x")))
+}
+
+// The cases of TestDetect_LinkedSecret that a junction can make.
+func TestDetect_LinkedSecret_Junction(t *testing.T) {
+	const text = "abcdefghijklmnopqrstuvwxyz"
+	head := map[string]string{".git/HEAD": "ref: refs/heads/main"}
+	for name, c := range map[string]struct {
+		vcs, secret string
+		files       map[string]string
+		path, to    string
+	}{
+		"a branch's folder":             {"git", hash, head, ".git/refs/heads", "keys"},
+		"with the same names":           {"git", hash, head, ".git/refs", "refs"},
+		"a common folder":               {"git", hash, map[string]string{".git/HEAD": "ref: refs/heads/main", ".git/commondir": "c"}, ".git/c/refs/heads", "keys"},
+		"a folder in the branch's name": {"git", hash, map[string]string{".git/HEAD": "ref: refs/heads/heads/main", ".git/refs/heads/x": ""}, ".git/refs/heads/heads", "refs/heads"},
+		"git's folder":                  {"git", hash, nil, ".git", "keys"},
+		"Mercurial's folder":            {"hg", text, nil, ".hg", "keys"},
+	} {
+		for _, through := range []bool{false, true} {
+			outside := files(t, map[string]string{"keys/main": c.secret, "keys/HEAD": c.secret, "keys/dirstate": c.secret, "refs/heads/main": c.secret})
+			dir := files(t, c.files)
+			junction(t, filepath.Join(dir, filepath.FromSlash(c.path)), filepath.Join(outside, filepath.FromSlash(c.to)))
+			if through {
+				link := filepath.Join(t.TempDir(), "link")
+				junction(t, link, dir)
+				dir = link
+			}
+			assert.Equal(t, vcsref.Reference{Type: c.vcs}, detected(t, dir), "%s, %v", name, through)
+		}
+	}
+}
+
+// A link to a share is not followed: opening it signs in to its server.
+func TestRealPath_Share(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(`\\server.invalid\share\shop`, link); err != nil {
+		t.Skip("no links here: ", err)
+	}
+	for _, path := range []string{link, filepath.Join(link, "src")} {
+		_, err := realPath(path)
+		assert.ErrorIs(t, err, errFile, "refused by its name alone")
+		_, ok := follow(filepath.Dir(link), path)
+		assert.False(t, ok)
+		assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, detected(t, path))
+	}
+}

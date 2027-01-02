@@ -73,7 +73,7 @@ func detect(ctx context.Context, dir string) vcsref.Reference {
 	if !filepath.IsAbs(dir) || runtime.GOOS == "windows" && !onDrive(dir, "") {
 		return unknown
 	}
-	dir, err := filepath.EvalSymlinks(dir)
+	dir, err := realPath(dir)
 	if err != nil || runtime.GOOS == "windows" && !onDrive(dir, "") {
 		return unknown
 	}
@@ -156,7 +156,8 @@ func readLine(path string) (string, error) {
 
 // openState opens the file name, with slashes, in dir, that has a revision. It is
 // a file of that name and no link: what is read of it leaves this package if it
-// looks like a revision, and some secrets do.
+// looks like a revision, and some secrets do. Junctions on the way to dir are
+// gone by then (realPath, follow), and filepath.EvalSymlinks fails for others.
 func openState(dir, name string) (*os.File, error) {
 	path := filepath.Join(dir, filepath.FromSlash(name))
 	info, err := os.Lstat(path)
@@ -200,7 +201,17 @@ func follow(from, to string) (string, bool) {
 	if !filepath.IsAbs(to) {
 		to = filepath.Join(from, to)
 	}
-	return filepath.Clean(to), true
+	to = filepath.Clean(to)
+	if runtime.GOOS == "windows" { // openState takes no junction
+		real, err := realPath(to)
+		if errors.Is(err, errFile) {
+			return "", false // it leads off the drive
+		}
+		if err == nil {
+			to = real
+		}
+	}
+	return to, true
 }
 
 // onDrive reports whether the Windows path to, or from if it is empty, is on a
