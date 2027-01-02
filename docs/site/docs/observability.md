@@ -489,8 +489,9 @@ other:
 - While agent-trace export is running, a gateway call is described once, by
   the assembled agent trace: the gateway's live hop and phase spans are not
   exported. An edge that sets `AGENT_TRACING_KEEP_LIVE_SPAN=true` exports its
-  live spans to its own `OTEL_*` collector, linked to the agent trace. See
-  [Agent Call Tracing](./agent-tracing.md).
+  live spans to its own `OTEL_*` collector, often in another trace than the
+  agent trace. See [How export runs](./agent-tracing.md#how-export-runs) for
+  how to join them.
 
 ### Examples
 

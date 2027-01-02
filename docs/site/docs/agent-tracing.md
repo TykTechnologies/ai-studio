@@ -579,9 +579,9 @@ A bad exporters file turns export off, not tracing.
 
 - One replica exports, the holder of the `agent_trace_export` lease.
 - A turn is exported once, [after it has ended and been quiet for a while](#when-a-turn-is-exported). Calls that join it later are stored, but not exported.
-- The exported LLM span carries the gateway span id the provider already saw as its parent.
+- The exported LLM span carries the gateway span id the provider already saw as its parent. The trace id is the same only if the client sent one. Otherwise the gateway makes up a trace id for the call, which the provider sees, and the exported span has the trace id of its turn. The span id matches for every call. Only the first span of a turn also has a link with the gateway's trace id (`tyk.link.type` is `provisional_context`).
 - While export runs, Studio and edge gateways leave out their own live proxy span for captured calls, so each call appears once.
-- An edge that sends its own OTel spans to a **different collector** than Studio's export (a regional backend, say) would then get nothing for captured calls. Set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on that edge: it keeps its live span, under its own span id and with a link to the gateway span id the assembled span is exported under, carrying metadata only. The kept span has no failover or fallback attributes; the assembled span carries those. Do not set it when the edge and Studio export to the same collector, or each call appears twice.
+- An edge that sends its own OTel spans to a **different collector** than Studio's export (a regional backend, say) would then get nothing for captured calls. Set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on that edge: it keeps its live span, under its own span id and with a link that has the span id of the assembled span, carrying metadata only. If the client sent no trace id, the kept span and its link have the gateway's trace id, not that of the assembled span: [join the two](./coding-agent-repository-cost.md#in-traces) by the span id in the link. The kept span has no failover or fallback attributes; the assembled span carries those. Do not set it when the edge and Studio export to the same collector, or each call appears twice.
 
 #### If the collector is down
 
