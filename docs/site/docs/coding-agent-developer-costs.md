@@ -106,7 +106,12 @@ What to know:
 
 ## If costs are counted twice
 
-If two connectors read the same account of a vendor, such as one GitHub organization, its costs count twice. AI Studio refuses to add the second one. If you have two from before, both this page and **Vendor usage** show a warning that names them. Delete one of them: this also deletes what it imported. Keep the one that has imported more days.
+If two connectors read the same account of a vendor, its costs count twice.
+
+- **GitHub Copilot and ChatGPT workspace:** AI Studio refuses a second connector for the same organization or workspace. If you have two from before, this page and **Vendor usage** show a warning that names them.
+- **Anthropic, OpenAI API and Grok Build:** AI Studio can't tell which account a key is for, so **there is no warning**. If you have several connectors for one of these vendors, [check that each one is for another account](./coding-agent-vendor-usage.md#add-a-connector).
+
+Delete all but one connector of the account. This also deletes what the others imported, so keep the one that has imported the most days.
 
 ## Personal data
 

@@ -160,8 +160,8 @@ All paths are below `/api/v1`. The key is never returned.
 | Route | Permission |
 |---|---|
 | `GET /vendor-connectors` | `vendor-usage` read. Also lists the vendors and the settings each one takes |
-| `POST /vendor-connectors` | `vendor-usage` write. Answers 409 if the account has a connector already |
-| `PATCH /vendor-connectors/{id}` | `vendor-usage` write. What you leave out stays |
+| `POST /vendor-connectors` | `vendor-usage` write. Answers 409 if the account or the key has a connector already, or if you have to confirm that it is another account |
+| `PATCH /vendor-connectors/{id}` | `vendor-usage` write. What you leave out stays. Answers 409 if another connector has the account or the key |
 | `POST /vendor-connectors/{id}/pause`, `/resume` | `vendor-usage` write |
 | `DELETE /vendor-connectors/{id}` | `vendor-usage` delete |
 | `POST /vendor-connectors/{id}/test`, `/run` | `vendor-usage` execute |
