@@ -1,30 +1,51 @@
 package workcopy
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // maxLinks is as in filepath.EvalSymlinks.
 const maxLinks = 255
 
+var (
+	errOffDrive = errors.New("the path is not on a drive, or leads off it")
+	errLinks    = errors.New("a link that cannot be followed")
+)
+
 // realPath is filepath.EvalSymlinks for a path on a drive that can also lead
-// through junctions: that one fails below them. What it opens stays on a drive.
+// through junctions: that one fails below them.
 func realPath(path string) (string, error) {
-	path = filepath.Clean(path)
+	path, err := withoutLinks(path)
+	if err != nil {
+		return "", err
+	}
+	if path, err = filepath.EvalSymlinks(path); err == nil && !onDrive(path, "") {
+		return "", errOffDrive
+	}
+	return path, err
+}
+
+// withoutLinks returns where a path on a drive leads, without links and
+// junctions. It looks at the text of each before it opens what that leads to. The
+// error is os.ErrNotExist only if a part of the path does not exist.
+func withoutLinks(path string) (string, error) {
+	if !onDrive(path, "") {
+		return "", errOffDrive
+	}
+	path = filepath.Clean(path) // Windows takes "link\.." away too
 	for range maxLinks {
 		next, err := withoutFirstLink(path)
-		if err != nil {
-			return "", err
-		}
-		if next == path {
-			return filepath.EvalSymlinks(path)
+		if err != nil || next == path {
+			return next, err
 		}
 		path = next
 	}
-	return "", errFile
+	return "", errLinks
 }
 
 // withoutFirstLink returns path with its first link or junction replaced by what
@@ -47,10 +68,10 @@ func withoutFirstLink(path string) (string, error) {
 		}
 		to, err := os.Readlink(at)
 		if err != nil {
-			if info.Mode()&fs.ModeSymlink == 0 {
+			if info.Mode()&fs.ModeSymlink == 0 && errors.Is(err, syscall.ENOENT) {
 				continue // something else that is irregular
 			}
-			return "", err
+			return "", errLinks
 		}
 		switch {
 		case strings.HasPrefix(to, `\\?\Volume{`): // a disk without a letter
@@ -62,7 +83,7 @@ func withoutFirstLink(path string) (string, error) {
 			to = filepath.Join(filepath.Dir(at), to)
 		}
 		if !onDrive(to, "") {
-			return "", errFile
+			return "", errOffDrive
 		}
 		return filepath.Join(to, path[end:]), nil
 	}

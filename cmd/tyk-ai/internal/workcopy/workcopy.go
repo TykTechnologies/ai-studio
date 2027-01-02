@@ -73,8 +73,8 @@ func detect(ctx context.Context, dir string) vcsref.Reference {
 	if !filepath.IsAbs(dir) || runtime.GOOS == "windows" && !onDrive(dir, "") {
 		return unknown
 	}
-	dir, err := realPath(dir)
-	if err != nil || runtime.GOOS == "windows" && !onDrive(dir, "") {
+	dir, err := realPath(dir) // on Windows, it is on a drive too
+	if err != nil {
 		return unknown
 	}
 	for range maxParents {
@@ -202,16 +202,11 @@ func follow(from, to string) (string, bool) {
 		to = filepath.Join(from, to)
 	}
 	to = filepath.Clean(to)
-	if runtime.GOOS == "windows" { // openState takes no junction
-		real, err := realPath(to)
-		if errors.Is(err, errFile) {
-			return "", false // it leads off the drive
-		}
-		if err == nil {
-			to = real
-		}
+	real, err := withoutLinks(to) // openState takes no junction
+	if errors.Is(err, os.ErrNotExist) {
+		return to, true
 	}
-	return to, true
+	return real, err == nil
 }
 
 // onDrive reports whether the Windows path to, or from if it is empty, is on a

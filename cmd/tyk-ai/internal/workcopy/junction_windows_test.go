@@ -1,6 +1,7 @@
 package workcopy
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 )
@@ -62,6 +64,10 @@ func TestDetect_ThroughJunction(t *testing.T) {
 	require.NoError(t, exec.Command("cmd", "/c", "mklink", "/J", at("tree"), at("links/loop")).Run())
 	t.Cleanup(func() { _ = exec.Command("cmd", "/c", "rmdir", at("tree")).Run() })
 	assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, detected(t, at("links/loop/x")))
+	_, err := withoutLinks(at("links/loop/x"))
+	assert.ErrorIs(t, err, errLinks)
+	_, ok := follow(dir, "links/loop/x")
+	assert.False(t, ok)
 }
 
 // The cases of TestDetect_LinkedSecret that a junction can make.
@@ -102,9 +108,56 @@ func TestRealPath_Share(t *testing.T) {
 	}
 	for _, path := range []string{link, filepath.Join(link, "src")} {
 		_, err := realPath(path)
-		assert.ErrorIs(t, err, errFile, "refused by its name alone")
+		assert.ErrorIs(t, err, errOffDrive, "refused by its name alone")
 		_, ok := follow(filepath.Dir(link), path)
 		assert.False(t, ok)
 		assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, detected(t, path))
 	}
+}
+
+// A path that cannot be looked at to its end is not used, unless it does not exist.
+func TestFollow_Unchecked(t *testing.T) {
+	dir := t.TempDir()
+	got, ok := follow(dir, "none/x")
+	assert.True(t, ok)
+	assert.Equal(t, filepath.Join(dir, "none", "x"), got)
+
+	_, ok = follow(dir, "a<b/x") // a name that Windows refuses
+	assert.False(t, ok)
+
+	denied := filepath.Join(t.TempDir(), "denied")
+	require.NoError(t, os.MkdirAll(filepath.Join(denied, "x"), 0o755))
+	require.NoError(t, exec.Command("icacls", denied, "/deny", os.Getenv("USERNAME")+":(OI)(CI)(RD,RA)").Run())
+	t.Cleanup(func() { _ = exec.Command("icacls", denied, "/remove:d", os.Getenv("USERNAME")).Run() })
+	if _, err := os.Lstat(filepath.Join(denied, "x")); errors.Is(err, os.ErrPermission) {
+		_, ok = follow(dir, filepath.Join(denied, "x", "y"))
+		assert.False(t, ok)
+	} else {
+		t.Log("NOT CHECKED: a folder without the right to look: ", err)
+	}
+
+	_, err := realPath(`\\server.invalid\share\shop`)
+	assert.ErrorIs(t, err, errOffDrive)
+}
+
+// A repository on a disk that is mounted in a folder keeps its address.
+func TestDetect_MountedDisk(t *testing.T) {
+	dir := files(t, map[string]string{
+		"repo/HEAD": hash, "repo/config": "[remote \"origin\"]\nurl = https://git.example.com/acme/shop\n", "tree/a.txt": "a",
+	})
+	name := make([]uint16, 64)
+	root, err := windows.UTF16PtrFromString(filepath.VolumeName(dir) + `\`)
+	require.NoError(t, err)
+	require.NoError(t, windows.GetVolumeNameForVolumeMountPoint(root, &name[0], uint32(len(name))))
+	mount := filepath.Join(dir, "mount")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", mount, windows.UTF16ToString(name)).CombinedOutput(); err != nil {
+		t.Skipf("NOT CHECKED: no disk mounted: %s", out)
+	}
+	t.Cleanup(func() { _ = exec.Command("cmd", "/c", "rmdir", mount).Run() })
+	repo := mount + filepath.Join(dir, "repo")[len(filepath.VolumeName(dir)):]
+	if _, err := os.Stat(filepath.Join(repo, "HEAD")); err != nil {
+		t.Skip("NOT CHECKED: no disk mounted: ", err)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tree", ".git"), []byte("gitdir: "+filepath.ToSlash(repo)), 0o600))
+	assert.Equal(t, "https://git.example.com/acme/shop", detected(t, filepath.Join(dir, "tree")).Repository)
 }
