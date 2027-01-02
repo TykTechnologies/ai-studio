@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
@@ -138,37 +139,21 @@ func (p *AnalyticsPulsePlugin) flushCapture(c *captureOutbox) {
 }
 
 // chunkCapture converts events to proto and splits them into chunks of at
-// most ChunkMaxBytes. An event that alone exceeds the chunk loses its
-// payload; if it still does not fit, it is dropped (spec §10 order).
+// most ChunkMaxBytes.
 func (p *AnalyticsPulsePlugin) chunkCapture(c *captureOutbox, events []*agenttrace.Event) [][]*pb.CaptureEventProto {
-	const perEventOverhead = 8 // field tag and length prefix
 	limit := c.settings.ChunkMaxBytes
 	var chunks [][]*pb.CaptureEventProto
 	var cur []*pb.CaptureEventProto
 	curSize := 0
 	for _, ev := range events {
-		// The content pipeline runs on the edge, off the request path; raw
-		// content never travels (ToProto ignores it).
-		agenttrace.ProcessContent(ev)
-		if c.settings.MetadataOnly && agenttrace.StripPayloadData(ev) {
-			// Say why the content is missing (jyx.164).
-			if ev.Attributes == nil {
-				ev.Attributes = map[string]string{}
-			}
-			ev.Attributes["tyk.content.withheld"] = agenttrace.WithheldEdgeLinkUnverifiedTLS
-		}
-		ev.SetIdempotencyKey(p.edgeID)
-		pe := agenttrace.ToProto(ev)
-		size := proto.Size(pe) + perEventOverhead
-		if size > limit && agenttrace.StripPayloadData(ev) {
-			c.queue.Drop(agenttrace.DropPayload, 1)
-			pe = agenttrace.ToProto(ev)
-			size = proto.Size(pe) + perEventOverhead
-		}
-		if size > limit && agenttrace.StripGatewayEventDetail(ev) {
-			c.queue.Drop(agenttrace.DropGatewayEventDetail, 1)
-			pe = agenttrace.ToProto(ev)
-			size = proto.Size(pe) + perEventOverhead
+		var pe *pb.CaptureEventProto
+		var size int
+		// A panic costs this event and not the loop.
+		if safe.CallNoValue("agent trace encoding", func() { pe, size = p.encodeCapture(c, ev) }) {
+			log.Warn().Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+				Msg("Agent tracing: dropping a capture event that could not be encoded")
+			c.queue.Drop(agenttrace.DropWriteError, 1)
+			continue
 		}
 		if size > limit {
 			c.queue.Drop(agenttrace.DropSpan, 1)
@@ -185,6 +170,42 @@ func (p *AnalyticsPulsePlugin) chunkCapture(c *captureOutbox, events []*agenttra
 		chunks = append(chunks, cur)
 	}
 	return chunks
+}
+
+// encodeCapture converts one event to proto and returns its size in a chunk. An
+// event that alone exceeds ChunkMaxBytes loses its payload; if it still does not
+// fit, the caller drops it (spec §10 order).
+func (p *AnalyticsPulsePlugin) encodeCapture(c *captureOutbox, ev *agenttrace.Event) (pe *pb.CaptureEventProto, size int) {
+	const perEventOverhead = 8 // field tag and length prefix
+	limit := c.settings.ChunkMaxBytes
+	// The content pipeline runs on the edge, off the request path; raw
+	// content never travels (ToProto ignores it).
+	if safe.CallNoValue("agent trace content", func() { agenttrace.ProcessContent(ev) }) {
+		log.Warn().Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+			Msg("Agent tracing: dropping the content of a capture event, it could not be processed")
+		c.queue.Drop(agenttrace.DropPayload, 1)
+	}
+	if c.settings.MetadataOnly && agenttrace.StripPayloadData(ev) {
+		// Say why the content is missing (jyx.164).
+		if ev.Attributes == nil {
+			ev.Attributes = map[string]string{}
+		}
+		ev.Attributes["tyk.content.withheld"] = agenttrace.WithheldEdgeLinkUnverifiedTLS
+	}
+	ev.SetIdempotencyKey(p.edgeID)
+	pe = agenttrace.ToProto(ev)
+	size = proto.Size(pe) + perEventOverhead
+	if size > limit && agenttrace.StripPayloadData(ev) {
+		c.queue.Drop(agenttrace.DropPayload, 1)
+		pe = agenttrace.ToProto(ev)
+		size = proto.Size(pe) + perEventOverhead
+	}
+	if size > limit && agenttrace.StripGatewayEventDetail(ev) {
+		c.queue.Drop(agenttrace.DropGatewayEventDetail, 1)
+		pe = agenttrace.ToProto(ev)
+		size = proto.Size(pe) + perEventOverhead
+	}
+	return pe, size
 }
 
 func (p *AnalyticsPulsePlugin) capturePulse(events []*pb.CaptureEventProto) *pb.AnalyticsPulse {

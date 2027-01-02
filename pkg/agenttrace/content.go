@@ -2,6 +2,7 @@ package agenttrace
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"unicode/utf8"
 )
@@ -202,19 +203,28 @@ func CurrentContentProcessor() ContentProcessor {
 // becomes a dropped part with its size and no data. Error messages are
 // redacted only by a processor; without one an error message longer than
 // maxUnprocessedError is cut.
+//
+// A panic in the processor passes through, for the transport to recover: the
+// event then has its metadata and none of its content.
 func ProcessContent(ev *Event) {
 	if ev == nil || ev.contentProcessed {
 		return
 	}
 	ev.contentProcessed = true
 	if p := CurrentContentProcessor(); p != nil {
+		// Cloned, since the processor writes its results into ev.Parts.
+		parts, raw, done := slices.Clone(ev.Parts), ev.Raw, false
+		defer func() {
+			if !done {
+				ev.dropContent(parts, raw)
+			}
+		}()
 		p.Process(ev)
 		ev.Raw = nil
+		done = true
 		return
 	}
-	for _, r := range ev.Raw {
-		ev.Parts = append(ev.Parts, PayloadPart{Part: r.Part, ContentState: StateDropped, MediaType: r.MediaType, Bytes: r.Bytes})
-	}
+	ev.dropRaw(ev.Raw)
 	ev.Raw = nil
 	if len(ev.ErrorMessage) > maxUnprocessedError {
 		cut := maxUnprocessedError
@@ -222,6 +232,31 @@ func ProcessContent(ev *Event) {
 			cut--
 		}
 		ev.ErrorMessage = ev.ErrorMessage[:cut]
+	}
+}
+
+// dropContent leaves ev with no content after its processing failed: parts and
+// raw, as they were before it, become dropped parts, and only the attributes a
+// capture may carry stay. A part's fingerprint goes too, as it derives from the
+// content.
+func (ev *Event) dropContent(parts []PayloadPart, raw []RawPart) {
+	ev.Parts, ev.Raw = nil, nil
+	for _, part := range parts {
+		ev.Parts = append(ev.Parts, PayloadPart{
+			Part: part.Part, ContentState: StateDropped, MediaType: part.MediaType, Bytes: part.Bytes,
+			Truncated: part.Truncated, RedactionCount: part.RedactionCount,
+		})
+	}
+	ev.dropRaw(raw)
+	ev.ErrorMessage = ""
+	StripGatewayEventDetail(ev)
+	ev.Attributes = boundAttributes(ev.Attributes)
+}
+
+// dropRaw adds a dropped part for each raw part: its size and no data.
+func (ev *Event) dropRaw(raw []RawPart) {
+	for _, r := range raw {
+		ev.Parts = append(ev.Parts, PayloadPart{Part: r.Part, ContentState: StateDropped, MediaType: r.MediaType, Bytes: r.Bytes})
 	}
 }
 

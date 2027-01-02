@@ -15,7 +15,7 @@
 //     panicked, for per-item work (a handler, one event) whose loop should
 //     carry on with the next item. CallRedacted does so without putting the
 //     panic value in the error log, for code handling data that must not
-//     be logged.
+//     be logged; CallNoValue logs the value at no level at all.
 //   - Loop supervises a long-lived loop: it runs the loop again, after a
 //     backoff, when it panics.
 package safe
@@ -23,7 +23,9 @@ package safe
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -82,9 +84,20 @@ func Call(name string, fn func()) (panicked bool) {
 // panic's type and stack are logged at error level, its value at debug
 // level only.
 func CallRedacted(name string, fn func()) (panicked bool) {
+	return callReporting(name, fn, ReportRedacted)
+}
+
+// CallNoValue is CallRedacted for code whose panic value must not be logged
+// at any level, such as captured content: it logs the panic's type and a
+// stack of function names and lines, without their arguments.
+func CallNoValue(name string, fn func()) (panicked bool) {
+	return callReporting(name, fn, func(name string, r interface{}) { reportType(name, r, callers()) })
+}
+
+func callReporting(name string, fn func(), report func(name string, r interface{})) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			ReportRedacted(name, r)
+			report(name, r)
 			panicked = true
 		}
 	}()
@@ -172,13 +185,31 @@ func report(name string, r interface{}) {
 // stack at error level, the value at debug only, counted like every
 // recovered panic.
 func ReportRedacted(name string, r interface{}) {
+	reportType(name, r, string(debug.Stack()))
+	logger.Current().Debug().Str("goroutine", name).Str("panic", fmt.Sprint(r)).Msg("Recovered panic value")
+}
+
+func reportType(name string, r interface{}, stack string) {
 	panics.Add(1)
-	log := logger.Current()
-	log.Error().
+	logger.Current().Error().
 		Str("goroutine", name).
 		Str("panic_type", fmt.Sprintf("%T", r)).
-		Str("stack", string(debug.Stack())).
+		Str("stack", stack).
 		Msg("Recovered from a panic; the process keeps running")
-	log.Debug().Str("goroutine", name).Str("panic", fmt.Sprint(r)).Msg("Recovered panic value")
 	metrics.RecordGoroutinePanic(context.Background(), name)
+}
+
+// callers is the stack as "function:line" lines. debug.Stack also prints the
+// words of each function's arguments.
+func callers() string {
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	var b strings.Builder
+	for {
+		f, more := frames.Next()
+		fmt.Fprintf(&b, "%s:%d\n", f.Function, f.Line)
+		if !more {
+			return b.String()
+		}
+	}
 }

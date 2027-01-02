@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -153,10 +155,14 @@ func EncodeCaptureRows(source string, events []*agenttrace.Event, onDrop func(re
 			onDrop("unknown_kind", 1)
 			continue
 		}
-		ev.SetIdempotencyKey(source)
-		blob, stripped, err := agenttrace.EncodeStaged(ev)
+		if safe.CallNoValue("agent trace content", func() { agenttrace.ProcessContent(ev) }) {
+			logger.Current().Warn().Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+				Msg("Agent tracing: dropping the content of a capture event, it could not be processed")
+			onDrop(agenttrace.DropPayload, 1)
+		}
+		blob, stripped, err := encodeStaged(source, ev)
 		if err != nil {
-			logger.Warnf("Agent tracing: dropping a capture event that could not be encoded: %s", sanitizeError(err))
+			logger.Warnf("Agent tracing: dropping the capture event of span %s of App %d, it could not be encoded: %s", ev.SpanID, ev.Identity.AppID, sanitizeError(err))
 			onDrop(agenttrace.DropWriteError, 1)
 			continue
 		}
@@ -178,6 +184,20 @@ func EncodeCaptureRows(source string, events []*agenttrace.Event, onDrop func(re
 		onDrop(agenttrace.DropNoSealer, noSealer)
 	}
 	return rows
+}
+
+var errEncodePanic = errors.New("panic while encoding")
+
+// encodeStaged is agenttrace.EncodeStaged for an event of source. A panic in it is
+// an error, so that it costs this event and not its batch.
+func encodeStaged(source string, ev *agenttrace.Event) (blob []byte, stripped bool, err error) {
+	if safe.CallNoValue("agent trace encoding", func() {
+		ev.SetIdempotencyKey(source)
+		blob, stripped, err = agenttrace.EncodeStaged(ev)
+	}) {
+		return nil, false, errEncodePanic
+	}
+	return blob, stripped, err
 }
 
 // writeCaptureBatch stages one batch (on the analytics worker).

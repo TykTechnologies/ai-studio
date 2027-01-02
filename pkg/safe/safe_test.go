@@ -92,6 +92,43 @@ func TestCallRedactedLogsTypeNotValue(t *testing.T) {
 	}
 }
 
+// CallNoValue logs the value at no level, and the stack without arguments.
+func TestCallNoValueNeverLogsTheValue(t *testing.T) {
+	prev, level := *logger.Current(), zerolog.GlobalLevel()
+	t.Cleanup(func() { logger.Use(prev); zerolog.SetGlobalLevel(level) })
+	zerolog.SetGlobalLevel(zerolog.TraceLevel)
+	var buf bytes.Buffer
+	logger.Use(zerolog.New(&buf).Level(zerolog.TraceLevel))
+
+	fail := func() { panic(fmt.Errorf("bad segment %q", "CANARY-TEXT")) }
+	// The same logger shows CallRedacted's debug line.
+	CallRedacted("test redacted", fail)
+	if !strings.Contains(buf.String(), "CANARY") {
+		t.Fatal("the test does not see debug lines")
+	}
+	buf.Reset()
+
+	before := Panics()
+	if !CallNoValue("test no value", fail) {
+		t.Fatal("CallNoValue did not report the panic")
+	}
+	if got := Panics(); got != before+1 {
+		t.Errorf("Panics() = %d, want %d", got, before+1)
+	}
+	out := buf.String()
+	if strings.Contains(out, "CANARY") || strings.Contains(out, "0x") || strings.Count(out, "\n") != 1 {
+		t.Errorf("log = %s", out)
+	}
+	for _, want := range []string{`"panic_type":"*errors.errorString"`, `"goroutine":"test no value"`, "TestCallNoValueNeverLogsTheValue.func"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log lacks %s: %s", want, out)
+		}
+	}
+	if CallNoValue("test no value", func() {}) {
+		t.Error("CallNoValue reported a panic for a function that returned")
+	}
+}
+
 func TestCallReportsPanic(t *testing.T) {
 	if Call("test call", func() {}) {
 		t.Fatal("Call reported a panic for a function that returned")
