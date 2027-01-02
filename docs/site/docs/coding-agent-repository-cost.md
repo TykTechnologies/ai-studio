@@ -262,7 +262,14 @@ If a call names no repository in its headers, a Microgateway asks AI Studio for 
 - **The Microgateway can't reach AI Studio,** or one of the two has a version without this feature.
 - **AI Studio exports agent traces.** See below.
 
-**With [agent trace export](./agent-tracing.md#opentelemetry-export) on, the exported spans of captured calls have no repository,** neither from the headers nor from a report. AI Studio then exports the span of each of these calls, and the Microgateway leaves out its own. To get the repository, set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on the Microgateway. It then also exports its own span, which has the repository. So there are two spans for one call, in the same trace. The Microgateway's span has an ID of its own and a link to the one from AI Studio. If both go to the same collector, each call appears twice there, so don't add up calls, tokens or cost over both.
+**With [agent trace export](./agent-tracing.md#opentelemetry-export) on, the exported spans of captured calls have no repository,** neither from the headers nor from a report. AI Studio then exports the span of each of these calls, and the Microgateway leaves out its own. To get the repository, set `AGENT_TRACING_KEEP_LIVE_SPAN=true` on the Microgateway. It then also exports its own span, which has the repository. So there are two spans for one call. The Microgateway's span has an ID of its own and a link with the span ID of the one from AI Studio. If both go to the same collector, each call appears twice there, so don't add up calls, tokens or cost over both.
+
+**The two spans are usually in different traces.** Claude Code and Codex send no trace context (`traceparent`) in their default setup. The Microgateway then makes up a trace ID for each call, and AI Studio later puts the call in the trace of its turn, which has another ID. The link on the Microgateway's span has the Microgateway's trace ID, so your tracing tool can't open AI Studio's span from it. To join the two:
+
+- **For one call, search for the span ID in the link,** without the trace ID. AI Studio's span has this span ID.
+- **For a whole session, use `gen_ai.conversation.id`.** Both spans have it, with [a few exceptions](./observability.md#coding-agents-on-spans).
+
+If the client does send a `traceparent`, both spans are in the client's trace, and the link leads to AI Studio's span.
 
 **After an [erasure](#report-it-with-tyk-ai-enterprise),** a Microgateway can still put the repository on new spans for up to 60 seconds. A call that is still running then keeps it on its span, which is exported when the call ends. Spans that are already exported stay in your tracing system. Delete them there.
 
