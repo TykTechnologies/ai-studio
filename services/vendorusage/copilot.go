@@ -32,7 +32,7 @@ const (
 var copilot = Vendor{
 	ID: "github_copilot", Name: "GitHub Copilot",
 	Config: []Field{{
-		Key: organizationField, Label: "Organization", Help: "The name of the GitHub organization, as in its address github.com/name.",
+		Key: organizationField, Account: true, Label: "Organization", Help: "The name of the GitHub organization, as in its address github.com/name.",
 		Pattern: regexp.MustCompile(`^[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}\z`),
 	}, copilotCosts},
 	KeyHelp: "A personal access token of GitHub that may read the organization's Copilot metrics: a fine-grained one (github_pat_…) with that permission, or a classic one (ghp_…). " +
@@ -42,7 +42,7 @@ var copilot = Vendor{
 		"GitHub reports user names, not email addresses. Say below which Studio user each of them is.",
 		"The cost of a user's day is in GitHub's AI credits, not in money, and is not what GitHub invoices. Seats are not in it.",
 		"What GitHub bills is read only if you turn that on. GitHub bills the organization, not its users: Studio divides each day's seat costs equally among the seat holders, and the cost of AI credits by the credits each user used. Amounts are after discounts. GitHub names no currency; they are stored as US dollars.",
-		"GitHub lists only today's seat holders. The seat of someone who has given it up since is divided among the others.",
+		"GitHub lists only today's seat holders. Studio keeps who held a seat on a day that it has imported. On the days that GitHub had not reported yet when somebody lost their seat, about the last two, it is divided among the others.",
 		"Requests and tokens are those that GitHub counted for models, from all clients. GitHub can need two days after a day ends.",
 	},
 	CheckKey: func(key string) error {
@@ -60,6 +60,7 @@ var copilot = Vendor{
 	Oldest:    func(today time.Time) time.Time { return today.AddDate(-1, 0, 1) },
 	Corrected: func(today time.Time) time.Time { return today.AddDate(0, 0, -copilotCorrected) },
 	Fetch:     fetchCopilot,
+	Keep:      keepSeatHolders,
 	Test: func(ctx context.Context, a *Account, day time.Time) error {
 		if _, err := copilotLinks(ctx, a, day); err != nil || a.Config[costsField] == "" {
 			return err

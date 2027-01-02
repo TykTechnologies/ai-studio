@@ -141,6 +141,84 @@ func TestVendorConnectors(t *testing.T) {
 	assert.NotContains(t, string(data), "$ENC/")
 }
 
+// An account of a vendor is read by one connector, and the answer names it.
+func TestVendorConnectors_SameAccount(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("Enterprise only")
+	}
+	t.Setenv("TYK_AI_SECRET_KEY", "vendor-connectors-unit-test")
+	const path = "/api/v1/vendor-connectors"
+	api, db := setupTestAPI(t)
+	trail := &reportedChanges{Service: audit.NewService(nil, config.AuditConfig{})}
+	api.SetAuditService(trail)
+	call := func(method, path string, body gin.H, status int, detail string) (id uint) {
+		t.Helper()
+		w := performRequest(api.router, method, path, body)
+		require.Equal(t, status, w.Code, w.Body)
+		assert.NotRegexp(t, `not.a.real.key`, w.Body.String())
+		var out struct {
+			VendorConnectorResponse
+			ErrorResponse
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		if detail != "" {
+			require.Len(t, out.Errors, 1)
+			assert.Equal(t, detail, out.Errors[0].Detail)
+		}
+		return out.Data.ID
+	}
+	gitHub := func(name, organization string) gin.H {
+		return gin.H{"vendor": "github_copilot", "name": name, "api_key": "ghp_not_a_real_key_" + name, "config": gin.H{"organization": organization}}
+	}
+	const taken = `"First" already reads this account. To use another key, change the key of that connector`
+	call("POST", path, gitHub("First", "Acme"), http.StatusCreated, "")
+	call("POST", path, gitHub("Second", "acme"), http.StatusConflict, taken)
+	second := call("POST", path, gitHub("Second", "other"), http.StatusCreated, "")
+	call("PATCH", fmt.Sprintf("%s/%d", path, second), gin.H{"config": gin.H{"organization": "acme"}}, http.StatusConflict, taken)
+
+	claude := func(name, key string, another bool) gin.H {
+		return gin.H{"vendor": "anthropic", "name": name, "api_key": "sk-ant-admin01-not-a-real-key-" + key, "another_account": another}
+	}
+	call("POST", path, claude("Console", "1", false), http.StatusCreated, "")
+	call("POST", path, claude("Console 2", "1", true), http.StatusConflict, `"Console" already has this key. Two connectors for one account would count its use and cost twice`)
+	call("POST", path, claude("Console 2", "2", false), http.StatusConflict, `"Console" is already a connector for this vendor. To use another key, change the key of that connector. If this is another account of the vendor, confirm it with another_account`)
+	call("POST", path, claude("Console 2", "2", true), http.StatusCreated, "")
+	assert.Len(t, trail.changes, 4, "only what was done is on the record")
+
+	var list VendorConnectorsResponse
+	read := func() []VendorConnectorDuplicate {
+		t.Helper()
+		w := performRequest(api.router, "GET", path, nil)
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+		return list.Duplicates
+	}
+	assert.Equal(t, []VendorConnectorDuplicate{}, read())
+	accounts := map[string]bool{}
+	for _, v := range list.Vendors {
+		for _, f := range v.Config {
+			if f.Account {
+				accounts[v.ID+" "+f.Key] = true
+			}
+		}
+	}
+	assert.Equal(t, map[string]bool{"github_copilot organization": true, "chatgpt workspace_id": true}, accounts)
+
+	// Two that were there before this was refused.
+	require.NoError(t, db.Model(&models.VendorConnector{ID: second}).Update("config", models.JSONMap{"organization": "ACME"}).Error)
+	want := []VendorConnectorDuplicate{{Vendor: "github_copilot", VendorName: "GitHub Copilot", Connectors: []string{"First", "Second"}}}
+	assert.Equal(t, want, read())
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		authz.WithContext(c, authz.NewContext(7, false, func() (authz.Set, error) { return authz.NewSet(authz.Read("analytics")), nil }))
+	})
+	router.GET("/costs", api.getDeveloperCosts)
+	w := performRequest(router, "GET", "/costs?start_date=2026-12-01&end_date=2026-12-07", nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body)
+	var report DeveloperCostReport
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &report))
+	assert.Equal(t, want, report.Duplicates)
+}
+
 // Without a key to encrypt with, nothing is stored.
 func TestVendorConnectors_NoEncryptionKey(t *testing.T) {
 	if !config.IsEnterprise() {

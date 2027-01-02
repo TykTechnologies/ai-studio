@@ -93,6 +93,44 @@ describe("VendorUsage", () => {
     );
   });
 
+  test("a second connector of a vendor without an account setting has to be confirmed", async () => {
+    respond([connector()]);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
+    expect(screen.getByText(/There is a connector for Vendor one already: Console\./)).toBeInTheDocument();
+    type("Name", "Two");
+    type("Key", "made-up");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText(/confirm that this is another account/)).toBeInTheDocument();
+    expect(apiClient.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("This is another account"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith("/vendor-connectors", { vendor: "one", name: "Two", api_key: "made-up", another_account: true }),
+    );
+  });
+
+  test("the server tells whether the account of a setting has a connector", async () => {
+    const account = { ...vendors[1], config: [{ ...vendors[1].config[0], account: true }] };
+    apiClient.get.mockResolvedValue({ data: { data: [connector({ vendor: "two", config: { org: "acme" } })], vendors: [account] } });
+    apiClient.post.mockRejectedValue({ response: { data: { errors: [{ detail: '"Console" already reads this account' }] } } });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
+    expect(screen.queryByLabelText("This is another account")).not.toBeInTheDocument();
+    type("Name", "Two");
+    type("Key", "made-up");
+    type("Organization", "acme");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText('"Console" already reads this account')).toBeInTheDocument();
+    expect(apiClient.post.mock.calls[0][1]).not.toHaveProperty("another_account");
+  });
+
+  test("warns about connectors with the same account", async () => {
+    apiClient.get.mockResolvedValue({ data: { data: [connector()], vendors, duplicates: [{ vendor: "two", vendor_name: "Vendor two", connectors: ["A", "B"] }] } });
+    renderPage();
+    expect(await screen.findByText(/These Vendor two connectors read the same account.*: A, B\./)).toBeInTheDocument();
+  });
+
   test("a switch of a vendor is off until it is turned on", async () => {
     const billing = { key: "costs", label: "Read costs", help: "Needs another permission.", switch: true };
     apiClient.get.mockResolvedValue({

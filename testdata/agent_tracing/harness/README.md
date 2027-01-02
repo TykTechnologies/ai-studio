@@ -109,6 +109,10 @@ The kinds seen are `organization-managed policy instructions`, `user's private g
 **Changes.**
 - Between processes (resume): the first block stays as it was. A new one, `Instruction files were re-read when this session started; ...`, has the full new content of each changed file, and `Instructions no longer present: <path>` for each one that is gone. A changed sub-directory file comes again in full when a tool next reads there.
 - While the process runs, a changed file that was loaded later gives a message with role `system`: `Note: <path> changed on disk since you last read it. ...` with numbered lines **around the change only**. The new content cannot be hashed from it.
+  `notices.jsonl` shows what else the message can have. All of it is after an empty line, and each line of the file has its number, also an empty one, whatever line breaks the file uses:
+  - `<total_tokens>N tokens left</total_tokens>` at the end, when Claude Code's reminder of the remaining tokens is on. The number is another one in each session.
+  - Another changed file's `Note: ...`, or what a hook adds as context, which comes first.
+  - Lines about the change itself: `...` between two places, `... [N fewer lines here than before] ...`, and after the lines `... [N lines truncated] ...`.
 - While the process runs, a changed root `CLAUDE.md` gives nothing. Its new text appears only if a tool reads the file, as a normal tool result.
 - After compaction the start block is sent again, with the current content, but in a later message (`messages[3]` here). Sub-directory files come again when a tool reads there.
 
@@ -121,6 +125,8 @@ The kinds seen are `organization-managed policy instructions`, `user's private g
 **Shape of system messages.** The `content` of a `system` message (environment, `Note: ...`) is a list of blocks in one request and can be a plain string in a later one.
 
 `AGENTS.md` files were in the checkout and were not loaded.
+
+**`notices.jsonl`** (2 January 2027, bead `midsommar-clean-p9x9.132`) has the last request of seven sessions, recorded like `memory.jsonl`, with `CLAUDE_CODE_TOTAL_TOKENS_REMINDER=padded-countdown`. Runs `IK1` and `IK2` have the same edit, `IK3` a file whose last line looks like the reminder, `IK4` two changed files, `IK5` a hook with context, `IK6` a change of 3,000 lines and `IK7` removed lines. In two sessions each, nothing around the text differed in the other forms above, nor in those of Codex below.
 
 ### Codex CLI 0.180.0
 

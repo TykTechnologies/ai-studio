@@ -177,6 +177,119 @@ func TestInstructionFiles_Memory(t *testing.T) {
 	}
 }
 
+// Claude Code can put more into the message of a changed file: another changed
+// file, what a hook says, and how many tokens are left, which differs in each
+// session. None of it is the file's.
+func TestInstructionFiles_ChangeNotices(t *testing.T) {
+	key, err := NewKey(1, make([]byte, KeySize))
+	require.NoError(t, err)
+	partial := func(run string) (out []File) {
+		files, _ := InstructionFiles(recorded(t, claudeClient, "notices.jsonl", run)[0], 0, 1000)
+		for _, f := range files {
+			if f.Partial() {
+				assert.Equal(t, ConfidenceHigh, f.Confidence, run)
+				out = append(out, f)
+			}
+		}
+		return out
+	}
+	paths := func(files []File) (out []string) {
+		for _, f := range files {
+			out = append(out, f.Path)
+		}
+		return out
+	}
+	const svc, two = "/work/repo/svc/CLAUDE.md", "/work/repo/two/CLAUDE.md"
+
+	// The same edit in two sessions, which have another number of tokens left.
+	first := partial("cc-IK1-edit")
+	require.Equal(t, []string{svc}, paths(first))
+	assert.True(t, strings.HasPrefix(first[0].Text(), "12\tSVC-LINE-12: rule 12.\n"), first[0].Text())
+	assert.True(t, strings.HasSuffix(first[0].Text(), "\n28\tSVC-LINE-28: rule 28."), first[0].Text())
+	for run, want := range map[string][]string{"cc-IK2-edit": {svc}, "cc-IK4-two-files": {two, svc}, "cc-IK5-hook": {svc}} {
+		got := partial(run)
+		require.Equal(t, want, paths(got), run)
+		assert.Equal(t, key.File(&first[0]), key.File(&got[len(got)-1]), run)
+	}
+	assert.Equal(t, "1\tTWO-FILE: a.\n2\tTWO: b.\n3\tTWO: more.", partial("cc-IK4-two-files")[0].Text())
+
+	// A line of the file that looks like the number of tokens is the file's.
+	last := partial("cc-IK3-edit-last")
+	require.Equal(t, []string{svc}, paths(last))
+	assert.True(t, strings.HasSuffix(last[0].Text(), "\n38\tSVC-LINE-38: rule 38.\n39\t<total_tokens>123 tokens left</total_tokens>"), last[0].Text())
+
+	// What it says of lines that are not there belongs to the change.
+	for run, end := range map[string]string{"cc-IK6-cut": "BIG-LINE-382: new\n\n... [2618 lines truncated] ...",
+		"cc-IK7-fewer": "29\tSVC-LINE-29: rule 29.\n... [10 fewer lines here than before] ..."} {
+		got := partial(run)
+		require.Equal(t, []string{svc}, paths(got), run)
+		assert.True(t, strings.HasSuffix(got[0].Text(), end), "%s %s", run, got[0].Text())
+	}
+}
+
+// No text of a file is left out, whatever it looks like.
+func TestInstructionFiles_ChangeNoticeKeepsText(t *testing.T) {
+	const left, counter = "<total_tokens>123 tokens left</total_tokens>", "\n\n<total_tokens>14998904 tokens left</total_tokens>"
+	note := func(path string) string {
+		return "Note: " + path + " changed on disk since you last read it. Here are the relevant changes (shown with line numbers):\n"
+	}
+	read := func(text string) (out []string) {
+		files, _ := InstructionFiles([]Block{{Kind: KindText, Role: RoleSystem, Body: text}}, 0, 10)
+		for _, f := range files {
+			out = append(out, f.Name+" "+f.Text())
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		lines string
+		want  string // "" is lines
+	}{
+		"plain":                     {"1\tx", ""},
+		"ends like the counter":     {"1\tx\n2\t\n3\t" + left, ""},
+		"only the counter":          {"1\t" + left, ""},
+		"counter and a blank line":  {"1\t" + left + "\n2\t", "1\t" + left + "\n2"},
+		"other line breaks":         {"1\tx\r" + left + "\n2\tx\v" + left + "\f\f" + left + "\u2028\u2028" + left + "\u2029" + left + "\u0085\u0085" + left, ""},
+		"return at the end":         {"1\tx\r\n2\t\r\n3\ty", ""},
+		"begins with the cut lines": {"... [5 fewer lines here than before] ...\n1\tx", ""},
+		"two places":                {"1\tx\n...\n9\ty\n... [1 fewer line here than before] ...", ""},
+		"cut":                       {"1\tx\n\n... [1 lines truncated] ...", ""},
+		"looks like a notice":       {"1\tx\n2\t\n3\t" + note("/w/b.md") + "4\tz", ""},
+	} {
+		want := c.want
+		if want == "" {
+			want = c.lines
+		}
+		want = "a.md " + want
+		assert.Equal(t, []string{want}, read(note("/w/a.md")+c.lines), name)
+		assert.Equal(t, []string{want}, read(note("/w/a.md")+c.lines+counter), "%s, with the counter", name)
+		assert.Equal(t, []string{want}, read(note("/w/a.md")+c.lines+"\n\n<total_tokens>Infinite tokens left</total_tokens>\n\nToday's date is 2027-01-02."), "%s, with more", name)
+		assert.Equal(t, []string{want, want}, read(note("/w/a.md")+c.lines+"\n\n"+note("/v/a.md")+c.lines+counter), "%s, twice", name)
+	}
+	// Lines without a number are a form that is not known: all of it stays.
+	for _, lines := range []string{"x\n\n" + left, "1\tx\ny\n\n" + left, "1\tx\n" + left, left} {
+		assert.Equal(t, []string{"a.md " + lines}, read(note("/w/a.md")+lines), "%q", lines)
+		assert.Equal(t, []string{"a.md " + lines, "b.md 1\tx"}, read(note("/w/a.md")+lines+"\n\n"+note("/w/b.md")+"1\tx"+counter), "%q", lines)
+	}
+	files, _ := InstructionFiles([]Block{{Kind: KindText, Role: RoleSystem, Body: note("/w/a.md") + "1\tx\n2\t" + left + "\u202e" + counter}}, 0, 10)
+	require.Len(t, files, 1)
+	assert.Equal(t, []string{FlagBidi, FlagPartial}, files[0].Flags)
+	assert.Nil(t, read("He said: "+note("/w/a.md")+"1\tx"), "in the middle of a line")
+
+	// Whatever comes before a notice, it is found with its own text.
+	heading := strings.TrimSuffix(note("/w/b.md"), "\n")
+	assert.Equal(t, []string{"b.md ", "a.md 1\tx"}, read(heading+"\n\n"+note("/w/a.md")+"1\tx"+counter), "a notice without lines, then another")
+	parts := []string{heading, note("/w/b.md"), "Note: ", "Note: /w/b.md", "\n", "\n\n", "\r\n", " ", "1\tx", "...", "x", claudeChanged, "(shown with line numbers):"}
+	for _, a := range parts {
+		for _, b := range parts {
+			for _, c := range parts {
+				got := read("x\n\n" + a + b + c + "\n\n" + note("/w/a.md") + "1\tx" + counter)
+				require.NotEmpty(t, got, "%q", a+b+c)
+				require.Equal(t, "a.md 1\tx", got[len(got)-1], "%q", a+b+c)
+			}
+		}
+	}
+}
+
 func TestInstructionFiles_Codex(t *testing.T) {
 	key, err := NewKey(1, make([]byte, KeySize))
 	require.NoError(t, err)

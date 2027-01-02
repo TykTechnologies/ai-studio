@@ -27,6 +27,7 @@ const entry = (over) => ({ day: "2026-12-02", vendor: "", vendor_name: "", produ
 const complete = { counted_from: "2020-01-01", counted_at: "2026-12-31T10:00:00Z", complete: true, recounting: false };
 
 let progress;
+let duplicates;
 const respond = () =>
   apiClient.get.mockImplementation((path, { params }) => {
     if (path.endsWith("/entries"))
@@ -43,7 +44,7 @@ const respond = () =>
       });
     const rows = { developer: [ana], team: [platform], unmatched }[params.group_by];
     return Promise.resolve({
-      data: { data: rows, total: costs({ total: [usd(109), eur(4)] }), progress, meta: { total_count: rows.length, page: 1, page_size: 25 }, developers: 1, unmatched: 4 },
+      data: { data: rows, total: costs({ total: [usd(109), eur(4)] }), progress, duplicates, meta: { total_count: rows.length, page: 1, page_size: 25 }, developers: 1, unmatched: 4 },
     });
   });
 
@@ -61,6 +62,7 @@ describe("DeveloperCosts", () => {
   beforeEach(() => {
     mockGranted = () => true;
     progress = complete;
+    duplicates = [];
     respond();
   });
   afterEach(() => jest.resetAllMocks());
@@ -81,6 +83,12 @@ describe("DeveloperCosts", () => {
     expect(screen.getByText(/those calls would count twice/)).toBeInTheDocument();
     expect(screen.getByText(/GitHub names no currency/)).toBeInTheDocument();
     expect(screen.queryByText(/still being counted/)).not.toBeInTheDocument();
+  });
+
+  test("says when two connectors count the same account", async () => {
+    duplicates = [{ vendor: "github_copilot", vendor_name: "GitHub Copilot", connectors: ["A", "B"] }];
+    renderPage();
+    expect(await screen.findByText(/These GitHub Copilot connectors read the same account.*: A, B\./)).toBeInTheDocument();
   });
 
   test("shows what a person's costs are made of", async () => {

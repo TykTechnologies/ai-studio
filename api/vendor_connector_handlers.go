@@ -35,6 +35,10 @@ type VendorConnectorInput struct {
 	// Config are the vendor's other settings. They are returned, so a value that
 	// looks like a credential is refused.
 	Config map[string]string `json:"config"`
+	// AnotherAccount confirms that the connector reads another account than those of
+	// the vendor that exist. It is needed for a second connector of a vendor without
+	// a setting that says which account it is.
+	AnotherAccount bool `json:"another_account"`
 }
 
 // VendorConnectorUpdate is the body of PATCH /vendor-connectors/{id}. What is not
@@ -62,6 +66,14 @@ type VendorConnector struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// VendorConnectorDuplicate are the names of connectors that read the same account of
+// a vendor. What they import counts more than once, so all but one have to go.
+type VendorConnectorDuplicate struct {
+	Vendor     string   `json:"vendor"`
+	VendorName string   `json:"vendor_name"`
+	Connectors []string `json:"connectors"`
+}
+
 // VendorConnectorVendor is a vendor that a connector can be made for.
 type VendorConnectorVendor struct {
 	ID   string `json:"id"`
@@ -79,6 +91,8 @@ type VendorConnectorVendor struct {
 type VendorConnectorsResponse struct {
 	Data    []VendorConnector       `json:"data"`
 	Vendors []VendorConnectorVendor `json:"vendors"`
+	// Duplicates are connectors with the same account.
+	Duplicates []VendorConnectorDuplicate `json:"duplicates"`
 }
 
 // VendorConnectorResponse is one connector.
@@ -105,6 +119,18 @@ func vendorConnector(c *models.VendorConnector) VendorConnector {
 	return out
 }
 
+func vendorConnectorDuplicates(connectors []models.VendorConnector) []VendorConnectorDuplicate {
+	out := []VendorConnectorDuplicate{}
+	for _, same := range vendorusage.SameAccount(connectors) {
+		d := VendorConnectorDuplicate{Vendor: same[0].Vendor, VendorName: vendorUsageName(same[0].Vendor)}
+		for _, c := range same {
+			d.Connectors = append(d.Connectors, c.Name)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 // vendorConnectorsEnterprise answers 402 and false in Community Edition.
 func vendorConnectorsEnterprise(c *gin.Context) bool {
 	if !config.IsEnterprise() {
@@ -118,6 +144,8 @@ func vendorConnectorError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "there is no such connector")
+	case errors.Is(err, vendorusage.ErrSameAccount):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, vendorusage.ErrInvalid):
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, models.ErrVendorKeyUnusable):
@@ -173,7 +201,7 @@ func (a *API) listVendorConnectors(c *gin.Context) {
 		vendorConnectorError(c, err)
 		return
 	}
-	out := VendorConnectorsResponse{Data: []VendorConnector{}, Vendors: []VendorConnectorVendor{}}
+	out := VendorConnectorsResponse{Data: []VendorConnector{}, Vendors: []VendorConnectorVendor{}, Duplicates: vendorConnectorDuplicates(connectors)}
 	for i := range connectors {
 		out.Data = append(out.Data, vendorConnector(&connectors[i]))
 	}
@@ -188,7 +216,7 @@ func (a *API) listVendorConnectors(c *gin.Context) {
 }
 
 // @Summary Add a vendor usage connector
-// @Description The import starts within a minute or two, with the 30 days before. A key given as $SECRET/NAME needs the right to read that secret (Enterprise).
+// @Description The import starts within a minute or two, with the 30 days before. A key given as $SECRET/NAME needs the right to read that secret. A second connector for the same account of a vendor is refused with 409; if no setting says which account it is, another_account confirms that it is another one (Enterprise).
 // @Tags vendor-usage
 // @Accept json
 // @Produce json
@@ -212,7 +240,7 @@ func (a *API) createVendorConnector(c *gin.Context) {
 	if !a.requireSecretRefsIn(c, 0, nil, map[string]string{"api_key": strings.TrimSpace(in.APIKey)}) {
 		return
 	}
-	created, err := vendorusage.Create(a.service.DB.WithContext(c.Request.Context()), in.Vendor, vendorusage.Input{Name: &in.Name, APIKey: &in.APIKey, Config: in.Config})
+	created, err := vendorusage.Create(a.service.DB.WithContext(c.Request.Context()), in.Vendor, vendorusage.Input{Name: &in.Name, APIKey: &in.APIKey, Config: in.Config, AnotherAccount: in.AnotherAccount})
 	if err != nil {
 		vendorConnectorError(c, err)
 		return
@@ -222,7 +250,7 @@ func (a *API) createVendorConnector(c *gin.Context) {
 }
 
 // @Summary Change a vendor usage connector
-// @Description With another key or setting, it runs again within a minute or two. What was imported stays (Enterprise).
+// @Description With another key or setting, it runs again within a minute or two. What was imported stays. An account that another connector reads is refused with 409 (Enterprise).
 // @Tags vendor-usage
 // @Accept json
 // @Produce json

@@ -31,7 +31,7 @@ const (
 var copilotCosts = Field{
 	Key: costsField, Label: "Also read what GitHub bills", Switch: true, Pattern: regexp.MustCompile(`^on\z`),
 	Help: "Seats and AI credits in money, shared out over the users. For this, the token also needs the organization permission Administration (read), which only an organization administrator can give. " +
-		"It lets the token read much more than costs, such as the settings and members of the organization. Without this setting, the connector works as before. It starts with the last week.",
+		"It lets the token read much more than costs, such as the settings and members of the organization. Without this setting, the connector works as before. A new connector starts with the costs of about four weeks. If you turn this on later, they start with about the last week.",
 }
 
 // copilotSeat is the holder of a seat, whose actor is "" if GitHub names none.
@@ -81,6 +81,58 @@ func copilotCostRows(ctx context.Context, a *Account, day time.Time, use []model
 	byUse := map[string]int64{}
 	Share(byUse, credits, users, used)
 	return append(costRows(models.VendorProductCopilotSeats, seats), costRows(models.VendorProductCopilotCredits, byUse)...), nil
+}
+
+// keepSeatHolders leaves the seats of a day with those who have them already, since
+// GitHub lists only today's holders. What the seats cost now is shared out as it
+// was. Somebody with a seat who had no part gets theirs, and the others share the
+// rest: GitHub did not bill their plan yet when the day was read first.
+func keepSeatHolders(stored, fetched []models.VendorUsageDay) []models.VendorUsageDay {
+	isSeat := func(r models.VendorUsageDay) bool {
+		return r.Product == models.VendorProductCopilotSeats && r.CostNanos != nil
+	}
+	// Somebody can have another user name by now.
+	id := func(actor string) string {
+		if _, id := splitAccount(actor); id != "" {
+			return id
+		}
+		return actor
+	}
+	names, had := map[string]string{}, map[string]bool{}
+	var rest int64
+	for _, r := range fetched {
+		if isSeat(r) {
+			names[id(r.Actor)] = r.Actor
+			rest += *r.CostNanos
+		}
+	}
+	var who []string
+	var parts []int64
+	for _, r := range stored {
+		if !isSeat(r) {
+			continue
+		}
+		if *r.CostNanos < 0 {
+			return fetched // no share of anything
+		}
+		had[id(r.Actor)] = true
+		who, parts = append(who, cmp.Or(names[id(r.Actor)], r.Actor)), append(parts, *r.CostNanos)
+	}
+	if len(who) == 0 {
+		return fetched
+	}
+	var out []models.VendorUsageDay
+	seats := map[string]int64{}
+	for _, r := range fetched {
+		if !isSeat(r) {
+			out = append(out, r)
+		} else if r.Actor != "" && !had[id(r.Actor)] && *r.CostNanos > 0 {
+			seats[r.Actor] = *r.CostNanos
+			rest -= *r.CostNanos
+		}
+	}
+	Share(seats, rest, who, parts)
+	return append(out, costRows(models.VendorProductCopilotSeats, seats)...)
 }
 
 // costRows has no row for nothing. What is nobody's is unattributed.

@@ -123,9 +123,7 @@ const (
 	claudeGone    = "Instructions no longer present: "
 	claudeMemory  = "Auto-memory is shown below."
 	claudeSkill   = "Base directory for this skill: "
-	claudeNote    = "Note: "
 	claudeChanged = " changed on disk since you last read it. "
-	claudeLines   = "(shown with line numbers):\n"
 
 	codexFiles    = "# AGENTS.md instructions for "
 	codexStart    = "\n\n<INSTRUCTIONS>\n"
@@ -151,6 +149,14 @@ var (
 	// claudeQuoted is what Claude Code changes in a file, not alike in all blocks.
 	claudeQuoted = strings.NewReplacer("\n[text of this file, not a heading from Claude Code] ", "\n",
 		`<\/system-reminder>`, reminderEnd, `<\system-reminder>`, "<system-reminder>")
+	// claudeNotice starts a notice of a change, in a message that can have several.
+	// The line break after it can be the first before the next one.
+	claudeNotice = regexp.MustCompile(`(?:\A|\n\n)Note: ([^\n]+?)` + regexp.QuoteMeta(claudeChanged) + `[^\n]*\(shown with line numbers\):(?m:$)`)
+	// claudeLine is a line of a notice: one of the file with its number, or a mark
+	// where lines are not shown or gone. An empty last line has lost its tab here.
+	claudeLine = regexp.MustCompile(`\A(?:\d+\t|\d+\z|\.\.\.(?: \[\d+ [a-z ]+\] \.\.\.)?\z)`)
+	// claudeCut is the mark after the lines of a notice that is too long.
+	claudeCut = regexp.MustCompile(`\A\n\n\.\.\. \[\d+ [a-z ]+\] \.\.\.(?:\n\n|\z)`)
 )
 
 // InstructionFiles are the instruction files and skills in the message blocks of
@@ -197,9 +203,9 @@ func InstructionFiles(messages []Block, first, limit int) (files []File, left in
 		}
 		text := strings.TrimSpace(b.Body)
 		if b.Role == RoleSystem { // no user's
-			if path, lines, ok := changeNotice(text); ok {
+			changeNotices(text, func(path, lines string) {
 				add(File{Name: path, Path: path, Flags: []string{FlagPartial}, Confidence: ConfidenceHigh}, lines)
-			}
+			})
 			continue
 		}
 		if inner, ok := strings.CutPrefix(text, reminderStart); ok {
@@ -288,20 +294,37 @@ func unquoted(path string) string {
 	return path
 }
 
-// changeNotice reads what Claude Code says of a file that changed after it was
-// read: the lines around the change, with their numbers.
-func changeNotice(text string) (path, lines string, ok bool) {
-	rest, ok := strings.CutPrefix(text, claudeNote)
-	if !ok {
-		return "", "", false
+// changeNotices finds what Claude Code says of files that changed after they were
+// read: the lines around each change, with their numbers. The message can have
+// other texts before, between and after them.
+func changeNotices(text string, file func(path, lines string)) {
+	if !strings.Contains(text, claudeChanged) {
+		return
 	}
-	path, rest, ok = strings.Cut(rest, claudeChanged)
-	if !ok || strings.Contains(path, "\n") {
-		return "", "", false
+	starts := claudeNotice.FindAllStringSubmatchIndex(text, -1)
+	for i, h := range starts {
+		end := len(text)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		file(unquoted(text[h[2]:h[3]]), noticeLines(strings.TrimPrefix(text[h[1]:end], "\n")))
 	}
-	path = unquoted(path)
-	_, lines, ok = strings.Cut(rest, claudeLines)
-	return path, lines, ok
+}
+
+// noticeLines is text without what Claude Code adds after the lines of the file,
+// such as the number of tokens left, which is another one in each session.
+//
+// Each line of the file has its number, also an empty one, so none of them is an
+// empty line, and the first of those ends the file's. When a line before it is of
+// any other form, this cannot be known, and the text stays as it is.
+func noticeLines(text string) string {
+	lines, _, _ := strings.Cut(text, "\n\n")
+	for line := range strings.SplitSeq(lines, "\n") {
+		if !claudeLine.MatchString(line) {
+			return text
+		}
+	}
+	return lines + claudeCut.FindString(text[len(lines):])
 }
 
 // codexSplit finds the global file and the project files, which have no boundary
