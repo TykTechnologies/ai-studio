@@ -97,11 +97,16 @@ GitHub bills the organization, not its users, so AI Studio calculates each perso
 
 What to know:
 
-- **Costs start with the last week** before you turn the setting on.
-- **GitHub lists only today's seat holders.** The seat of somebody who has given it up since is divided among the others. Somebody who got a seat after that day has no part of its cost.
+- **How far back costs go:** a new connector with the setting on starts with about the last four weeks. If you turn the setting on later, costs start with about the last week.
+- **GitHub lists only today's seat holders,** so AI Studio keeps who had a part of a day's cost when it was imported. If somebody loses their seat, those days stay as they are. The days that GitHub hadn't reported yet, about the last two, are divided among the remaining holders. The same goes for the days before the first import. Somebody who got a seat after a day has no part of its cost.
+- **If GitHub corrects the amount of a day,** each person's part changes in proportion. If your organization has seats of several plans, a correction of one plan's amount is spread over the holders of all plans.
 - **Amounts are after discounts.** GitHub names no currency. AI Studio shows them as US dollars.
 - **If you turn the setting off,** the costs that were imported stay, except those of the last days. These days are imported again, without costs.
 - **If the token may not read the costs,** the import of this connector stops with an error that says so. Give the token the permission, or turn the setting off.
+
+## If costs are counted twice
+
+If two connectors read the same account of a vendor, such as one GitHub organization, its costs count twice. AI Studio refuses to add the second one. If you have two from before, both this page and **Vendor usage** show a warning that names them. Delete one of them: this also deletes what it imported. Keep the one that has imported more days.
 
 ## Personal data
 

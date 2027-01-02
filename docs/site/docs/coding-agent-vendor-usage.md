@@ -46,6 +46,11 @@ What is imported is kept apart from the calls through the gateway. It isn't in [
 
 The import starts within a minute or two, with the last 30 days. The key is stored encrypted with `TYK_AI_SECRET_KEY` and is never shown again. To replace it, edit the connector and enter the new one. For another organization or workspace, add a new connector instead: the edited one would keep the days of the old organization beside the new ones.
 
+**Each account needs one connector.** With two, its use and costs would count twice:
+
+- **GitHub Copilot and ChatGPT workspace:** AI Studio refuses a second connector for the same organization or workspace, also if the first one is paused.
+- **The other vendors:** AI Studio can't tell which account a key is for. It refuses a key that another connector has. For a second connector with a different key, you have to confirm that it is for another account. **Check this yourself:** two keys can belong to the same account.
+
 ## What each vendor reports
 
 ### Anthropic (Claude Code)
@@ -155,7 +160,7 @@ All paths are below `/api/v1`. The key is never returned.
 | Route | Permission |
 |---|---|
 | `GET /vendor-connectors` | `vendor-usage` read. Also lists the vendors and the settings each one takes |
-| `POST /vendor-connectors` | `vendor-usage` write |
+| `POST /vendor-connectors` | `vendor-usage` write. Answers 409 if the account has a connector already |
 | `PATCH /vendor-connectors/{id}` | `vendor-usage` write. What you leave out stays |
 | `POST /vendor-connectors/{id}/pause`, `/resume` | `vendor-usage` write |
 | `DELETE /vendor-connectors/{id}` | `vendor-usage` delete |
@@ -171,7 +176,7 @@ curl -X POST https://studio.example.com/api/v1/vendor-connectors \
   -d '{"vendor": "anthropic", "name": "Claude Console", "api_key": "$SECRET/ANTHROPIC_ADMIN_KEY"}'
 ```
 
-`vendor` is `anthropic`, `openai`, `chatgpt`, `github_copilot` or `grok`. A ChatGPT workspace also needs `"config": {"workspace_id": "…"}`, and GitHub Copilot `"config": {"organization": "…"}`.
+`vendor` is `anthropic`, `openai`, `chatgpt`, `github_copilot` or `grok`. A ChatGPT workspace also needs `"config": {"workspace_id": "…"}`, and GitHub Copilot `"config": {"organization": "…"}`. For a second connector of another vendor, `"another_account": true` confirms that it is for another account.
 
 In the Community Edition, these routes answer 402. Changes to connectors are in the [audit trail](./audit-trail.md), without the key.
 
