@@ -131,7 +131,7 @@ We checked these settings on Linux, with Claude Code 2.1.358 and Codex 0.180.0.
 
 ### What is stored
 
-AI Studio stores the address of the repository, its type and the revision: with each call, and for each session the first and the last revision. **For this, it stores no file paths, diffs, commit messages or anything about pull requests,** and `tyk-ai` doesn't send them. This is about the cost by repository only: [agent tracing](./agent-tracing.md) can capture the content of requests, if you switch that on.
+AI Studio stores the address of the repository and the revision with each call. For each session, it stores the address, the type, and the first and the last revision. If a session names several types for one address, the latest known one counts. **For this, it stores no file paths, diffs, commit messages or anything about pull requests,** and `tyk-ai` doesn't send them. This is about the cost by repository only: [agent tracing](./agent-tracing.md) can capture the content of requests, if you switch that on.
 
 ### How addresses are stored
 
