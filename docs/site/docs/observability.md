@@ -615,12 +615,12 @@ The hop span of a call from a [recognized coding agent](./coding-agents.md) also
 
 The agent type and version are in `tyk.identity.agent_type.*`. `gen_ai.conversation.id` is also set for other clients that send `X-Tyk-Session-Id`.
 
-If a client [names the repository it works on](./coding-agent-repository-cost.md) in its headers, its span also has these, whether or not it is a recognized coding agent:
+If a client [names the repository it works on](./coding-agent-repository-cost.md) in its headers, its span also has these, whether or not it is a recognized coding agent. On a Microgateway, so do calls of a session for which `tyk-ai` [reported the repository](./coding-agent-repository-cost.md#in-traces) (Enterprise):
 
 | Attribute | Value |
 |---|---|
 | `vcs.repository.url.full` | The repository's address, [without user name and password](./coding-agent-repository-cost.md#how-addresses-are-stored) |
-| `vcs.ref.head.revision` | The revision, if the client named one |
+| `vcs.ref.head.revision` | The revision, if the client or the report named one |
 
 If you also export [agent traces](./agent-tracing.md#opentelemetry-export), some IDs differ between the two:
 

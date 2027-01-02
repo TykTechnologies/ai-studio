@@ -465,7 +465,8 @@ The hop span of a coding agent's call also carries `tyk.turn.id`,
 `tyk.session.parent_external_id`, `tyk.subagent.id`, `tyk.request.class` and
 `tyk.session.autonomy` (`pkg/agentident/agentspan`). See
 [CodingAgents.md](CodingAgents.md#spans). `vcs.repository.url.full` and
-`vcs.ref.head.revision` are on the span of any client that names its repository
+`vcs.ref.head.revision` are on the span of any client that names its repository,
+and on a Microgateway's for a session whose repository `tyk-ai` reported
 (`pkg/vcsref/vcsspan`); see [CodingAgents.md](CodingAgents.md#repositories).
 
 ### OTel export foundation (`pkg/otelsetup`)
