@@ -142,7 +142,7 @@ The page shows **Failed** and the reason. AI Studio tries again every hour, and 
 ## Pause or delete
 
 - **Pause** keeps what was imported. After **Resume**, the days in between are imported too, as far back as the vendor still has them.
-- **Delete** also deletes everything the connector imported.
+- **Delete** also deletes everything the connector imported. If you add the connector again, it can't restore all of that. For GitHub Copilot, it divides [the seat costs of past days](./coding-agent-developer-costs.md#github-copilot) among today's seat holders.
 
 ## Personal data
 

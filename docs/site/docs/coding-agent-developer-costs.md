@@ -99,6 +99,7 @@ What to know:
 
 - **How far back costs go:** a new connector with the setting on starts with about the last four weeks. If you turn the setting on later, costs start with about the last week.
 - **GitHub lists only today's seat holders,** so AI Studio keeps who had a part of a day's cost when it was imported. If somebody loses their seat, those days stay as they are. The days that GitHub hadn't reported yet, about the last two, are divided among the remaining holders. The same goes for the days before the first import. Somebody who got a seat after a day has no part of its cost.
+- **Don't delete a connector only to add it again.** The new one imports about the last four weeks and divides all of these days among today's seat holders. Somebody who lost their seat then has no part any more, and older days are gone. To stop the import for a while, [pause the connector](./coding-agent-vendor-usage.md#pause-or-delete). To use another key, change the key of the connector.
 - **If GitHub corrects the amount of a day,** each person's part changes in proportion. If your organization has seats of several plans, a correction of one plan's amount is spread over the holders of all plans.
 - **Amounts are after discounts.** GitHub names no currency. AI Studio shows them as US dollars.
 - **If you turn the setting off,** the costs that were imported stay, except those of the last days. These days are imported again, without costs.
