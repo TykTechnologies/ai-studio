@@ -273,7 +273,7 @@ This needs the Enterprise Edition and the permission to publish policies. On the
 - whether the agent gets its settings **from AI Studio after sign-in**, and the files hold only the rest, or whether they are **all on the machine**. For OpenCode they are always all on the machine
 - optionally a project, if the policy sends the project with each request
 
-You get a zip file. Its `README.txt` says how to deploy it, and what the agent does not enforce.
+You get a zip file. Its `README.txt` says how to deploy it, how to remove the settings again, and what the agent does not enforce.
 
 | Platform | Claude Code | Codex | OpenCode |
 |---|---|---|---|
@@ -282,9 +282,10 @@ You get a zip file. Its `README.txt` says how to deploy it, and what the agent d
 | Linux | Files with `install.sh` | Files with `install.sh` | Files with `install.sh` |
 
 - **The install scripts don't overwrite settings that did not come from AI Studio.** Move those into the policy first, then run `install.sh --replace` or `install.ps1 -Replace`.
+- **Exit status 3** of an install script means that the files are installed and that [something needs your attention](./coding-agent-tool-rules-machines.md#if-the-install-script-stops-or-needs-attention). Read its message.
 - **Signing the macOS profile:** set `MDM_SIGNING_CERT_PATH` (PEM: the certificate, then its chain) and `MDM_SIGNING_KEY_PATH` (PEM: its RSA or ECDSA key). AI Studio reads them at each download, so a renewed certificate needs no restart. If neither is set, the profile is not signed. If only one is set, or the certificate has expired, the download fails.
 - **A new version needs new files.** Only served settings change by themselves, and tool rules on machines where the user is signed in with `tyk-ai`.
-- **With [tool rules](./coding-agent-tool-rules-machines.md),** the files for Claude Code and Codex have an install script and an uninstall script on every platform. Install `tyk-ai` first, then run the install script, then apply the settings. The first tool rule of a policy in use needs new files on every machine.
+- **With [tool rules](./coding-agent-tool-rules-machines.md),** the files for Claude Code and Codex have an install script and an uninstall script on every platform. Install `tyk-ai` first, then run the install script, then apply the settings. The script checks `tyk-ai` and can [stop because of it](./coding-agent-tool-rules-machines.md#if-the-install-script-stops-or-needs-attention). The first tool rule of a policy in use needs new files on every machine.
 - If the settings use `tyk-ai`, [install it](./tyk-ai-install.md) on the machine too, and have each user sign in once.
 
 With the API, this is `POST /policy-packs/{id}/versions/{version}/mdm-pack`. The audit trail records each download.
