@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -49,9 +50,10 @@ func TestCapture_PanicKeepsTheLoopAndTheOtherEvents(t *testing.T) {
 	agenttrace.SetContentProcessor(panickingProcessor{})
 	t.Cleanup(func() { agenttrace.SetContentProcessor(nil) })
 	logs := &lockedBuffer{}
-	prev := log.Logger
+	prev, level, panics := log.Logger, zerolog.GlobalLevel(), safe.Panics()
+	zerolog.SetGlobalLevel(zerolog.TraceLevel)
 	log.Logger = zerolog.New(logs)
-	t.Cleanup(func() { log.Logger = prev })
+	t.Cleanup(func() { log.Logger = prev; zerolog.SetGlobalLevel(level) })
 
 	client := &fakeSyncClient{}
 	p := newCapturePlugin(t, client, CaptureSettings{MaxEvents: 10, MaxBytes: 1 << 20, FlushMaxEvents: 3, ChunkMaxBytes: 4 << 20})
@@ -83,6 +85,7 @@ func TestCapture_PanicKeepsTheLoopAndTheOtherEvents(t *testing.T) {
 	p.BufferCaptureEvents([]*agenttrace.Event{edgeEvent("a"), edgeEvent("b"), edgeEvent("c")})
 	require.Eventually(t, func() bool { return c.sent.Load() == 6 }, 5*time.Second, 10*time.Millisecond)
 
+	assert.Equal(t, panics+1, safe.Panics())
 	assert.Contains(t, logs.String(), bad.SpanID.String())
 	assert.Contains(t, logs.String(), "panickingProcessor")
 	assert.NotContains(t, logs.String(), edgeContentCanary)

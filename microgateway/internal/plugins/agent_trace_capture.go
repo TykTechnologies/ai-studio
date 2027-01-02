@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
@@ -145,9 +146,11 @@ func (p *AnalyticsPulsePlugin) chunkCapture(c *captureOutbox, events []*agenttra
 	var cur []*pb.CaptureEventProto
 	curSize := 0
 	for _, ev := range events {
-		pe, size, err := p.encodeCapture(c, ev)
-		if err != nil {
-			log.Warn().Err(err).Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+		var pe *pb.CaptureEventProto
+		var size int
+		// A panic costs this event and not the loop.
+		if safe.CallNoValue("agent trace encoding", func() { pe, size = p.encodeCapture(c, ev) }) {
+			log.Warn().Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
 				Msg("Agent tracing: dropping a capture event that could not be encoded")
 			c.queue.Drop(agenttrace.DropWriteError, 1)
 			continue
@@ -171,16 +174,14 @@ func (p *AnalyticsPulsePlugin) chunkCapture(c *captureOutbox, events []*agenttra
 
 // encodeCapture converts one event to proto and returns its size in a chunk. An
 // event that alone exceeds ChunkMaxBytes loses its payload; if it still does not
-// fit, the caller drops it (spec §10 order). A panic in it is an error, so that it
-// costs this event and not the loop.
-func (p *AnalyticsPulsePlugin) encodeCapture(c *captureOutbox, ev *agenttrace.Event) (pe *pb.CaptureEventProto, size int, err error) {
-	defer agenttrace.RecoverEvent(&err)
+// fit, the caller drops it (spec §10 order).
+func (p *AnalyticsPulsePlugin) encodeCapture(c *captureOutbox, ev *agenttrace.Event) (pe *pb.CaptureEventProto, size int) {
 	const perEventOverhead = 8 // field tag and length prefix
 	limit := c.settings.ChunkMaxBytes
 	// The content pipeline runs on the edge, off the request path; raw
 	// content never travels (ToProto ignores it).
-	if err := agenttrace.ProcessContent(ev); err != nil {
-		log.Warn().Err(err).Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+	if safe.CallNoValue("agent trace content", func() { agenttrace.ProcessContent(ev) }) {
+		log.Warn().Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
 			Msg("Agent tracing: dropping the content of a capture event, it could not be processed")
 		c.queue.Drop(agenttrace.DropPayload, 1)
 	}
@@ -204,7 +205,7 @@ func (p *AnalyticsPulsePlugin) encodeCapture(c *captureOutbox, ev *agenttrace.Ev
 		pe = agenttrace.ToProto(ev)
 		size = proto.Size(pe) + perEventOverhead
 	}
-	return pe, size, nil
+	return pe, size
 }
 
 func (p *AnalyticsPulsePlugin) capturePulse(events []*pb.CaptureEventProto) *pb.AnalyticsPulse {

@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -153,8 +155,9 @@ func EncodeCaptureRows(source string, events []*agenttrace.Event, onDrop func(re
 			onDrop("unknown_kind", 1)
 			continue
 		}
-		if err := agenttrace.ProcessContent(ev); err != nil {
-			logger.Warnf("Agent tracing: dropping the content of span %s of App %d, it could not be processed: %s", ev.SpanID, ev.Identity.AppID, err)
+		if safe.CallNoValue("agent trace content", func() { agenttrace.ProcessContent(ev) }) {
+			logger.Current().Warn().Str("span_id", ev.SpanID.String()).Uint("app_id", ev.Identity.AppID).
+				Msg("Agent tracing: dropping the content of a capture event, it could not be processed")
 			onDrop(agenttrace.DropPayload, 1)
 		}
 		blob, stripped, err := encodeStaged(source, ev)
@@ -183,12 +186,18 @@ func EncodeCaptureRows(source string, events []*agenttrace.Event, onDrop func(re
 	return rows
 }
 
+var errEncodePanic = errors.New("panic while encoding")
+
 // encodeStaged is agenttrace.EncodeStaged for an event of source. A panic in it is
 // an error, so that it costs this event and not its batch.
 func encodeStaged(source string, ev *agenttrace.Event) (blob []byte, stripped bool, err error) {
-	defer agenttrace.RecoverEvent(&err)
-	ev.SetIdempotencyKey(source)
-	return agenttrace.EncodeStaged(ev)
+	if safe.CallNoValue("agent trace encoding", func() {
+		ev.SetIdempotencyKey(source)
+		blob, stripped, err = agenttrace.EncodeStaged(ev)
+	}) {
+		return nil, false, errEncodePanic
+	}
+	return blob, stripped, err
 }
 
 // writeCaptureBatch stages one batch (on the analytics worker).

@@ -68,7 +68,7 @@ func EncodeStaged(e *Event) (blob []byte, stripped bool, err error) {
 	}
 	// Raw content never reaches the table: it goes through the content
 	// pipeline first (or is dropped without one, or when it fails).
-	_ = ProcessContent(e)
+	ProcessContent(e)
 	s := CurrentSealer()
 	if s == nil {
 		stripped = StripPayloadData(e)

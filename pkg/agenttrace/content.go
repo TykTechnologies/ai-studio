@@ -2,6 +2,7 @@ package agenttrace
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"unicode/utf8"
 )
@@ -203,27 +204,25 @@ func CurrentContentProcessor() ContentProcessor {
 // redacted only by a processor; without one an error message longer than
 // maxUnprocessedError is cut.
 //
-// When the processor panics, the event keeps its metadata and loses all that the
-// processor would have cleaned, and the error is a PanicError.
-func ProcessContent(ev *Event) error {
+// A panic in the processor passes through, for the transport to recover: the
+// event then has its metadata and none of its content.
+func ProcessContent(ev *Event) {
 	if ev == nil || ev.contentProcessed {
-		return nil
+		return
 	}
 	ev.contentProcessed = true
 	if p := CurrentContentProcessor(); p != nil {
-		parts, raw := ev.Parts, ev.Raw
-		err := runProcessor(p, ev)
-		ev.Raw = nil
-		if err != nil {
-			ev.Parts = nil
-			for _, part := range parts {
-				ev.Parts = append(ev.Parts, PayloadPart{Part: part.Part, ContentState: StateDropped, MediaType: part.MediaType, Bytes: part.Bytes})
+		// Cloned, since the processor writes its results into ev.Parts.
+		parts, raw, done := slices.Clone(ev.Parts), ev.Raw, false
+		defer func() {
+			if !done {
+				ev.dropContent(parts, raw)
 			}
-			ev.dropRaw(raw)
-			ev.ErrorMessage = ""
-			StripGatewayEventDetail(ev)
-		}
-		return err
+		}()
+		p.Process(ev)
+		ev.Raw = nil
+		done = true
+		return
 	}
 	ev.dropRaw(ev.Raw)
 	ev.Raw = nil
@@ -234,13 +233,24 @@ func ProcessContent(ev *Event) error {
 		}
 		ev.ErrorMessage = ev.ErrorMessage[:cut]
 	}
-	return nil
 }
 
-func runProcessor(p ContentProcessor, ev *Event) (err error) {
-	defer RecoverEvent(&err)
-	p.Process(ev)
-	return nil
+// dropContent leaves ev with no content after its processing failed: parts and
+// raw, as they were before it, become dropped parts, and only the attributes a
+// capture may carry stay. A part's fingerprint goes too, as it derives from the
+// content.
+func (ev *Event) dropContent(parts []PayloadPart, raw []RawPart) {
+	ev.Parts, ev.Raw = nil, nil
+	for _, part := range parts {
+		ev.Parts = append(ev.Parts, PayloadPart{
+			Part: part.Part, ContentState: StateDropped, MediaType: part.MediaType, Bytes: part.Bytes,
+			Truncated: part.Truncated, RedactionCount: part.RedactionCount,
+		})
+	}
+	ev.dropRaw(raw)
+	ev.ErrorMessage = ""
+	StripGatewayEventDetail(ev)
+	ev.Attributes = boundAttributes(ev.Attributes)
 }
 
 // dropRaw adds a dropped part for each raw part: its size and no data.
