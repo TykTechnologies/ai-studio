@@ -4242,6 +4242,8 @@ TABLE work_unit_repositories
   column first_seen_at timestamp with time zone(timestamptz) nullable=NO
   column last_revision character varying(varchar) nullable=NO len=255 default=''::character varying
   column last_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column type character varying(varchar) nullable=NO len=16 default=''::character varying
+  column type_seen_at timestamp with time zone(timestamptz) nullable=YES
 TABLE work_units
   constraint work_units_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_work_units_agent_type_started ON work_units USING btree (agent_type, started_at)

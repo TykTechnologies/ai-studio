@@ -536,7 +536,11 @@ const (
 	// 111: agent_spend_days and agent_spend_state (new tables;
 	//     midsommar-clean-p9x9.26, TAS-116): what each user's coding agents cost
 	//     through gateways on a day, and how far that is counted. Additive.
-	SchemaVersion          = 111
+	// 112: work_unit_repositories.type (defaulted '') and type_seen_at (nullable;
+	//     midsommar-clean-p9x9.138, TAS-114): the version control type of a
+	//     session, which was stored once for the address. Additive: an update by
+	//     older code leaves both alone, and its new rows have none.
+	SchemaVersion          = 112
 	MinReaderSchemaVersion = 94
 )
 

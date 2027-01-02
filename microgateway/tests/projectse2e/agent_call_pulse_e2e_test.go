@@ -165,10 +165,10 @@ func TestE2E_AgentCallsReachTheHub(t *testing.T) {
 	require.NoError(t, s.db.Find(&repos).Error)
 	require.Len(t, repos, 1)
 	assert.Equal(t, "https://github.com/acme/shop", repos[0].URL)
-	for session, revision := range map[string]string{"mine": "qpvuntsm (a)", "ses_child12345678": "a1"} {
+	for session, want := range map[string][2]string{"mine": {"jj", "qpvuntsm (a)"}, "ses_child12345678": {"git", "a1"}} {
 		var of models.WorkUnitRepository
 		require.NoError(t, s.db.First(&of, "work_unit_id = ? AND repository_id = ?", units[session].ID, repos[0].ID).Error, session)
-		assert.Equal(t, revision, of.LastRevision)
+		assert.Equal(t, want, [2]string{of.Type, of.LastRevision}, "the type is the session's own, not the address's")
 	}
 	for i, c := range calls {
 		assert.Equal(t, slices.Contains(c.headers, "X-Tyk-Vcs-Type"), recs[i].VCSRepositoryID != nil, c.name)

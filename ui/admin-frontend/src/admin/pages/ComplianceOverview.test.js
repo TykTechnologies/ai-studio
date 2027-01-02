@@ -37,10 +37,12 @@ jest.mock("../components/compliance/ErrorsTab", () => ({ data }) => <div data-te
 jest.mock("../components/compliance/AppRiskModal", () => ({ startDate }) => (
   <span data-testid="app-risk-start">{startDate}</span>
 ));
+// The picker's end date is today, and a range can have 366 days.
+const mockStart = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 // The date picker sets a new start date, or both dates, and applies them.
 jest.mock("../components/common/DateRangePicker", () => ({ onStartDateChange, onEndDateChange, onUpdate }) => (
   <div>
-    <button onClick={() => onStartDateChange("2026-01-01")}>set start</button>
+    <button onClick={() => onStartDateChange(mockStart)}>set start</button>
     {[
       ["2023-01-01", "2024-01-01"],
       ["2023-01-01", "2024-01-02"],
@@ -269,16 +271,16 @@ describe("ComplianceOverview loads each panel on its own", () => {
     expect(callsTo("/compliance/summary")).toHaveLength(1);
     fireEvent.click(screen.getByText("update range"));
 
-    expect(await screen.findByTestId("budget-tab")).toHaveTextContent("budget-alerts@2026-01-01");
-    expect(screen.getByTestId("summary-cards")).toHaveTextContent("summary@2026-01-01");
-    expect(screen.getByTestId("high-risk-table")).toHaveTextContent("high-risk-apps@2026-01-01");
-    expect(callsTo("/compliance/high-risk-apps")[1]).toEqual(expect.objectContaining({ start_date: "2026-01-01", limit: 10 }));
+    expect(await screen.findByTestId("budget-tab")).toHaveTextContent(`budget-alerts@${mockStart}`);
+    expect(screen.getByTestId("summary-cards")).toHaveTextContent(`summary@${mockStart}`);
+    expect(screen.getByTestId("high-risk-table")).toHaveTextContent(`high-risk-apps@${mockStart}`);
+    expect(callsTo("/compliance/high-risk-apps")[1]).toEqual(expect.objectContaining({ start_date: mockStart, limit: 10 }));
     // The Policy tab is closed: it keeps its old data until opened.
     expect(callsTo("/compliance/policy-violations")).toEqual([expect.objectContaining({ start_date: firstStart })]);
     expect(callsTo("/compliance/errors")).toHaveLength(0);
 
     fireEvent.click(screen.getByRole("tab", { name: "Policy Violations" }));
-    expect(await screen.findByTestId("policy-tab")).toHaveTextContent("policy-violations@2026-01-01");
+    expect(await screen.findByTestId("policy-tab")).toHaveTextContent(`policy-violations@${mockStart}`);
     expect(callsTo("/compliance/policy-violations")).toHaveLength(2);
   });
 
@@ -304,12 +306,12 @@ describe("ComplianceOverview loads each panel on its own", () => {
 
     // Update applies it everywhere.
     fireEvent.click(screen.getByText("update range"));
-    await waitFor(() => expect(screen.getByTestId("filter-events-start")).toHaveTextContent("2026-01-01"));
-    expect(screen.getByTestId("app-risk-start")).toHaveTextContent("2026-01-01");
+    await waitFor(() => expect(screen.getByTestId("filter-events-start")).toHaveTextContent(mockStart));
+    expect(screen.getByTestId("app-risk-start")).toHaveTextContent(mockStart);
     fireEvent.click(screen.getByText("Export CSV"));
-    await waitFor(() => expect(exportStarts()).toEqual([applied, "2026-01-01"]));
+    await waitFor(() => expect(exportStarts()).toEqual([applied, mockStart]));
     fireEvent.click(screen.getByRole("tab", { name: "Policy Violations" }));
-    await waitFor(() => expect(screen.getByTestId("policy-start")).toHaveTextContent("2026-01-01"));
+    await waitFor(() => expect(screen.getByTestId("policy-start")).toHaveTextContent(mockStart));
     expect(click).toHaveBeenCalledTimes(2);
 
     click.mockRestore();

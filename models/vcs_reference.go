@@ -8,8 +8,12 @@ import "time"
 // VCSRepository is a repository, by its URL without credentials, query or
 // fragment.
 type VCSRepository struct {
-	ID        uint      `json:"id" gorm:"primaryKey"`
-	Type      string    `json:"type" gorm:"size:16;not null"` // as first reported: git, jj, hg, svn or unknown
+	ID uint `json:"id" gorm:"primaryKey"`
+	// Type is the one the address was first reported with. Nothing reads it: one
+	// address can be worked on with git and with jj, so the type is that of a
+	// session (WorkUnitRepository.Type). It stays because builds from before
+	// schema 112 write it.
+	Type      string    `json:"type" gorm:"size:16;not null"`
 	URL       string    `json:"url" gorm:"size:512;not null;uniqueIndex"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -28,6 +32,11 @@ type WorkUnitRepository struct {
 	FirstSeenAt   time.Time `json:"first_seen_at" gorm:"not null"`
 	LastRevision  string    `json:"last_revision" gorm:"size:255;not null;default:''"`
 	LastSeenAt    time.Time `json:"last_seen_at" gorm:"not null"`
+	// Type is git, jj, hg or svn: that of the latest call that named one, at
+	// TypeSeenAt. It is unknown when none did, and empty when no call since schema
+	// 112 was stored.
+	Type       string     `json:"type" gorm:"size:16;not null;default:''"`
+	TypeSeenAt *time.Time `json:"type_seen_at,omitempty"`
 }
 
 // TableName pins the table name.

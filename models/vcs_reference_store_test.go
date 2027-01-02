@@ -160,6 +160,84 @@ func TestRecordSessions_Repositories_Postgres(t *testing.T) {
 	})
 }
 
+// A session has the type of its latest call that names a known one, however the
+// calls are batched and in whatever order the batches arrive. Other sessions on
+// the same address don't count.
+func TestRecordSessions_RepositoryType_Postgres(t *testing.T) {
+	type call struct {
+		vcs    string
+		second int
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		storeRepositories(t, db, 7, 7, sessionT0)
+		stored := func(session string) models.WorkUnitRepository {
+			t.Helper()
+			var got models.WorkUnitRepository
+			require.NoError(t, db.First(&got, "work_unit_id = ?", sessionUnit(t, db, 1, 2, session).ID).Error)
+			return got
+		}
+		record := func(session string, c call) *models.LLMChatRecord {
+			r := vcsCall(2, session, 7, fmt.Sprint("r", c.second), c.second)
+			r.VCS.Type = c.vcs
+			return r
+		}
+		for i, c := range []struct {
+			calls [3]call
+			want  string
+			at    int
+		}{
+			{[3]call{{"git", 1}, {"git", 2}, {"jj", 3}}, "jj", 3},
+			{[3]call{{"git", 1}, {"jj", 2}, {"unknown", 3}}, "jj", 2},
+			{[3]call{{"unknown", 1}, {"hg", 2}, {"", 3}}, "hg", 2},
+			{[3]call{{"unknown", 1}, {"", 2}, {"unknown", 3}}, "unknown", 3},
+			{[3]call{{"jj", 2}, {"git", 2}, {"svn", 1}}, "jj", 2},
+			{[3]call{{"", 1}, {"", 2}, {"", 3}}, "", 0},
+		} {
+			for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+				name := fmt.Sprint(i, order)
+				var merged models.SessionBatch
+				for _, n := range order {
+					require.NoError(t, recordSessions(db, []*models.LLMChatRecord{record(name, c.calls[n])}))
+					var one models.SessionBatch
+					one.Add(record("merged"+name, c.calls[n]))
+					merged.Merge(&one)
+				}
+				require.NoError(t, merged.Record(db))
+				for _, session := range []string{name, "merged" + name} {
+					got := stored(session)
+					assert.Equal(t, c.want, got.Type, session)
+					if c.at == 0 {
+						assert.Nil(t, got.TypeSeenAt, session)
+					} else if assert.NotNil(t, got.TypeSeenAt, session) {
+						assert.True(t, sessionT0.Add(time.Duration(c.at)*time.Second).Equal(*got.TypeSeenAt), "%s: %s", session, got.TypeSeenAt)
+					}
+				}
+			}
+		}
+
+		// A replica from before schema 112 knows neither column.
+		older := func(session string, second int) {
+			t.Helper()
+			require.NoError(t, db.Exec(`INSERT INTO work_unit_repositories (work_unit_id, repository_id, first_revision, first_seen_at, last_revision, last_seen_at)
+				VALUES (?, 7, 'old', ?, 'old', ?) ON CONFLICT (work_unit_id, repository_id) DO UPDATE SET last_revision = excluded.last_revision, last_seen_at = excluded.last_seen_at`,
+				sessionUnit(t, db, 1, 2, session).ID, sessionT0, sessionT0.Add(time.Duration(second)*time.Second)).Error)
+		}
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{record("kept", call{"jj", 1})}))
+		older("kept", 5)
+		got := stored("kept")
+		assert.Equal(t, "old", got.LastRevision)
+		assert.Equal(t, "jj", got.Type, "an older replica doesn't wipe the type")
+
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{vcsCall(2, "filled", 0, "", 0)}))
+		older("filled", 5)
+		assert.Empty(t, stored("filled").Type)
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{record("filled", call{"jj", 1})}))
+		got = stored("filled")
+		assert.Equal(t, "jj", got.Type, "a row of an older replica gets one")
+		assert.Equal(t, "old", got.LastRevision)
+	})
+}
+
 // Clients name the repositories, so a batch keeps a bounded number of them.
 func TestSessionBatch_RepositoriesAreBounded_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
@@ -198,7 +276,7 @@ func TestVCSColumns_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		for table, want := range map[string]string{
 			"vcs_repositories":       "created_at id type url",
-			"work_unit_repositories": "first_revision first_seen_at last_revision last_seen_at repository_id work_unit_id",
+			"work_unit_repositories": "first_revision first_seen_at last_revision last_seen_at repository_id type type_seen_at work_unit_id",
 			"vcs_reports":            "app_id expires_at id received_at repository revision session_id type user_id",
 			"llm_chat_records":       "vcs_repository_id vcs_revision",
 		} {
