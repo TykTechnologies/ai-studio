@@ -3944,6 +3944,8 @@ TABLE work_unit_repositories
   column `first_seen_at` datetime NOT NULL
   column `last_revision` text NOT NULL DEFAULT ""
   column `last_seen_at` datetime NOT NULL
+  column `type` text NOT NULL DEFAULT ""
+  column `type_seen_at` datetime
   constraint PRIMARY KEY (`work_unit_id`,`repository_id`)
   autoindex origin=pk unique=1 (work_unit_id, repository_id)
   index CREATE INDEX `idx_work_unit_repositories_repository_id` ON `work_unit_repositories`(`repository_id`)
