@@ -1411,7 +1411,8 @@ func TestJunctions(t *testing.T) {
 
 // TestSlowShare: a folder leads to a server that does not answer. What counts is
 // when the process has ended, since a client waits for that. HOOK_TEST_SHARE is a
-// share on such a server, and making the link needs a right.
+// share on such a server, which a link to it does not ask. HOOK_TEST_MAPPED is a
+// drive that is one. Making the link needs a right.
 func TestSlowShare(t *testing.T) {
 	share, seed := os.Getenv("HOOK_TEST_SHARE"), os.Getenv("HOOK_TEST_SEED")
 	if share == "" {
@@ -1433,10 +1434,15 @@ func TestSlowShare(t *testing.T) {
 	work := t.TempDir()
 	b, err := exec.Command("cmd", "/c", "mklink", "/D", filepath.Join(work, "link"), share).CombinedOutput()
 	require.NoError(t, err, "%s", b)
-	for _, p := range []string{"link/a", "link/deep/a"} {
+	paths := []string{filepath.Join(work, "link", "a"), filepath.Join(work, "link", "deep", "a")}
+	mapped := os.Getenv("HOOK_TEST_MAPPED")
+	if mapped != "" {
+		paths = append(paths, mapped+`\a`, mapped+`\deep\a`)
+	}
+	for _, p := range paths {
 		cmd := exec.Command(os.Args[0], "-test.run=TestSlowShare$")
 		cmd.Env = append(os.Environ(), "HOOK_TEST_SEED="+w.seedPath(), "HOOK_TEST_CACHE="+w.cache().Dir)
-		cmd.Stdin = strings.NewReader(payload(t, ClaudeCode, "PreToolUse", "Read", recordedDir()+"/notes.txt", filepath.ToSlash(filepath.Join(work, p)), recordedDir(), filepath.ToSlash(work)))
+		cmd.Stdin = strings.NewReader(payload(t, ClaudeCode, "PreToolUse", "Read", recordedDir()+"/notes.txt", filepath.ToSlash(p), recordedDir(), filepath.ToSlash(work)))
 		started := time.Now()
 		out, err := cmd.CombinedOutput()
 		took := time.Since(started)
@@ -1444,6 +1450,10 @@ func TestSlowShare(t *testing.T) {
 		t.Logf("%s: %s; the process ended after %s, the hook has %s", p, strings.TrimSpace(string(out)), took, Budget)
 		assert.Contains(t, string(out), "deny ")
 		assert.Less(t, took, Budget+time.Second)
+		if mapped == "" || !strings.HasPrefix(p, mapped) {
+			assert.Contains(t, string(out), GapUnresolved+" ", "the server is not asked")
+			assert.Less(t, took, time.Second)
+		}
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/cliflags"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/hook"
@@ -143,12 +144,37 @@ func posixLine(name, value string) string {
 	return "export " + name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-// powerShellLine: PowerShell takes the typographic quotes for ' too.
+// powerShellLine returns a line of printable ASCII: PowerShell reads the output of
+// a program in the console's code page. Every other character is written as its
+// number, outside the quotes, so only ' can end a quoted part.
 func powerShellLine(name, value string) string {
 	if value == "" {
 		return "Remove-Item Env:" + name + " -ErrorAction SilentlyContinue"
 	}
-	return "$env:" + name + " = '" + strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b").Replace(value) + "'"
+	var b strings.Builder
+	b.WriteString("$env:" + name + " = '")
+	quoted := true
+	for _, c := range utf16.Encode([]rune(value)) {
+		plain := c >= ' ' && c <= '~'
+		if plain && !quoted {
+			b.WriteString(" + '")
+		} else if !plain && quoted {
+			b.WriteString("'")
+		}
+		quoted = plain
+		switch {
+		case !plain:
+			fmt.Fprintf(&b, " + [char]%d", c)
+		case c == '\'':
+			b.WriteString("''")
+		default:
+			b.WriteByte(byte(c))
+		}
+	}
+	if quoted {
+		b.WriteString("'")
+	}
+	return b.String()
 }
 
 // startReport reads the event of a session's start and has its working copy

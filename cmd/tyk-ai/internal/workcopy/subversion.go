@@ -19,7 +19,7 @@ func subversion(ctx context.Context, root string) (address, revision string, ok 
 		return "", "", false
 	}
 	program, ok := svnProgram(root)
-	if !ok {
+	if !ok || !isLocal(filepath.Join(root, ".svn")) {
 		return "", "", true
 	}
 	ctx, cancel := context.WithTimeout(ctx, svnTime)
@@ -46,6 +46,16 @@ func subversion(ctx context.Context, root string) (address, revision string, ok 
 		return "", "", true
 	}
 	return info.Entry.Root, info.Entry.Revision, true
+}
+
+// isLocal reports whether what is in dir can be opened by another program: on
+// Windows, no link there leads off the drives.
+func isLocal(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		_, err := withoutLinks(filepath.Join(dir, e.Name()))
+		return err != nil
+	})
 }
 
 // svnProgram returns the svn on the PATH, by its absolute path, but not one that

@@ -73,8 +73,8 @@ func detect(ctx context.Context, dir string) vcsref.Reference {
 	if !filepath.IsAbs(dir) || runtime.GOOS == "windows" && !onDrive(dir, "") {
 		return unknown
 	}
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil || runtime.GOOS == "windows" && !onDrive(dir, "") {
+	dir, err := realPath(dir) // on Windows, it is on a drive too
+	if err != nil {
 		return unknown
 	}
 	for range maxParents {
@@ -114,7 +114,12 @@ func isHash(v string) bool {
 var errFile = errors.New("not a file that can be read")
 
 // open opens a regular file. A pipe or a device could keep the reader waiting.
+// On Windows, no link to a share is opened either.
 func open(path string) (*os.File, error) {
+	path, err := withoutLinks(path)
+	if err != nil {
+		return nil, err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -156,9 +161,13 @@ func readLine(path string) (string, error) {
 
 // openState opens the file name, with slashes, in dir, that has a revision. It is
 // a file of that name and no link: what is read of it leaves this package if it
-// looks like a revision, and some secrets do.
+// looks like a revision, and some secrets do. Junctions on the way to dir are
+// gone by then (realPath, follow), and filepath.EvalSymlinks fails for others.
 func openState(dir, name string) (*os.File, error) {
 	path := filepath.Join(dir, filepath.FromSlash(name))
+	if _, err := withoutLinks(path); err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -186,6 +195,10 @@ func readState(dir, name string) (string, error) {
 }
 
 func isDir(path string) bool {
+	path, err := withoutLinks(path)
+	if err != nil {
+		return false
+	}
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
 }
@@ -200,7 +213,12 @@ func follow(from, to string) (string, bool) {
 	if !filepath.IsAbs(to) {
 		to = filepath.Join(from, to)
 	}
-	return filepath.Clean(to), true
+	to = filepath.Clean(to)
+	real, err := withoutLinks(to) // openState takes no junction
+	if errors.Is(err, os.ErrNotExist) {
+		return to, true
+	}
+	return real, err == nil
 }
 
 // onDrive reports whether the Windows path to, or from if it is empty, is on a

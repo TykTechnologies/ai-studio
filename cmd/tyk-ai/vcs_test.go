@@ -3,14 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,6 +108,44 @@ func TestVCS_Lines(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Empty(t, out)
 	assert.Contains(t, errOut, "posix or powershell")
+}
+
+// PowerShell sets what the value is, whatever is in it, and runs nothing of it. The
+// lines need no code page.
+func TestPowerShellLine(t *testing.T) {
+	values := []string{
+		"X-Note: Z\u00fcrich", "\u00fc", "a\u00fc", "\u00fcb", "\u00fc\u00fc'\u00fc", "\u65e5\u672c \U0001f600!", "\u00a0\u2028\u2029\u0085\ufeff\u200b",
+		"a\nb", "a\r\nb\r", "\n", "\t\x01\x1b[0m\x7f", "'", "''", "a'b''c'", "it's $HOME ${HOME} $(exit 7) $env:PATH `n ` \"x\" \\ # | ; & @{} %20",
+		"'; exit 7; '", "' + (exit 7) + '", "'\n; exit 7 #", "\n'@\nexit 7\n@'", "$", "`", "\\'", "--% ' ; exit 7",
+		strings.Repeat("long ' \u00fc $x ", 500),
+	}
+	for _, quote := range "'\"\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u2032\uff07\u00b4" {
+		q := string(quote)
+		values = append(values, q, "a"+q, q+"; exit 7; "+q, q+q+"; exit 7 #", "\u00fc"+q+"; exit 7; "+q+"\n")
+	}
+	var script, want strings.Builder
+	for _, v := range values {
+		line := powerShellLine("TYK_TEST", v)
+		for _, c := range []byte(line) {
+			require.True(t, c >= ' ' && c <= '~', "%q", line)
+		}
+		file := filepath.Join(t.TempDir(), "line.txt")
+		require.NoError(t, os.WriteFile(file, []byte(line+"\n"), 0o600))
+		fmt.Fprintf(&script, "Get-Content '%s' | Out-String | Invoke-Expression\n[Console]::Out.WriteLine(([int[]][char[]]$env:TYK_TEST) -join ' ')\n", file)
+		var codes []string
+		for _, c := range utf16.Encode([]rune(v)) {
+			codes = append(codes, strconv.Itoa(int(c)))
+		}
+		want.WriteString(strings.Join(codes, " ") + "\n")
+	}
+	if _, err := exec.LookPath("pwsh"); err != nil {
+		t.Skip("pwsh is not installed")
+	}
+	file := filepath.Join(t.TempDir(), "all.ps1")
+	require.NoError(t, os.WriteFile(file, []byte("$ErrorActionPreference = 'Stop'\n"+script.String()), 0o600))
+	got, err := exec.Command("pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file).CombinedOutput()
+	require.NoError(t, err, "%s", got)
+	assert.Equal(t, want.String(), strings.ReplaceAll(string(got), "\r\n", "\n"))
 }
 
 func startEvent(t *testing.T, dir string) string {

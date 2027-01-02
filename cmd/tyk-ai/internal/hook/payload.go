@@ -270,7 +270,7 @@ func resolve(path string) string {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return ""
 		}
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		if err := lstat(path); !errors.Is(err, os.ErrNotExist) {
 			return "" // a link to a file that does not exist yet
 		}
 		// Not with Dir, which takes away "link/..".
@@ -284,7 +284,7 @@ func resolve(path string) string {
 			path += string(filepath.Separator)
 		}
 		if len(path) <= len(filepath.VolumeName(path))+1 {
-			if _, err := os.Lstat(path); err != nil {
+			if err := lstat(path); err != nil {
 				return ""
 			}
 		}
