@@ -102,6 +102,9 @@ type DeveloperCostReport struct {
 	// have without a filter.
 	Developers int `json:"developers"`
 	Unmatched  int `json:"unmatched"`
+	// Duplicates are vendor usage connectors with the same account: the costs that they
+	// import are in the report more than once.
+	Duplicates []VendorConnectorDuplicate `json:"duplicates"`
 }
 
 // DeveloperCostEntry is one thing that makes up someone's costs.
@@ -239,7 +242,13 @@ func (a *API) getDeveloperCosts(c *gin.Context) {
 		analyticsBadRequest(c, "group_by must be developer, team or unmatched")
 		return
 	}
-	report, err := developercosts.Read(a.service.DB.WithContext(c.Request.Context()), from, to, time.Now())
+	db := a.service.DB.WithContext(c.Request.Context())
+	report, err := developercosts.Read(db, from, to, time.Now())
+	if err != nil {
+		developerCostError(c, err)
+		return
+	}
+	connectors, err := vendorusage.List(db)
 	if err != nil {
 		developerCostError(c, err)
 		return
@@ -284,7 +293,7 @@ func (a *API) getDeveloperCosts(c *gin.Context) {
 	out := DeveloperCostReport{Data: append([]DeveloperCostRow{}, costRowsPage(rows, page, size)...), Total: developerCosts(&report.Total),
 		Progress:   DeveloperCostProgress{CountedAt: report.Progress.At, Complete: report.Progress.Filled, Recounting: report.Progress.Recounting},
 		Meta:       CodingSessionPageMeta{TotalCount: int64(len(rows)), Page: page, PageSize: size},
-		Developers: len(report.Developers), Unmatched: len(report.Unmatched)}
+		Developers: len(report.Developers), Unmatched: len(report.Unmatched), Duplicates: vendorConnectorDuplicates(connectors)}
 	if report.Progress.From != nil {
 		day := report.Progress.From.Format(time.DateOnly)
 		out.Progress.CountedFrom = &day

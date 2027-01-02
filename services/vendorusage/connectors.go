@@ -17,11 +17,30 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
-// ErrInvalid is an input that is refused. Its text is for the administrator.
-var ErrInvalid = errors.New("invalid vendor connector")
+// ErrInvalid is an input that is refused: a connector, a seat price or whose a
+// vendor's user is. The text of such an error is for the administrator, and says
+// what is wrong without ErrInvalid's own.
+var ErrInvalid = errors.New("invalid input")
 
-func invalid(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+// ErrSameAccount is a connector that is refused because of another one of the vendor.
+// It is an ErrInvalid too.
+var ErrSameAccount = errors.New("the vendor has a connector already")
+
+type inputError string
+
+func (r inputError) Error() string        { return string(r) }
+func (r inputError) Is(target error) bool { return target == ErrInvalid }
+
+func invalid(format string, args ...any) error { return inputError(fmt.Sprintf(format, args...)) }
+
+type conflictError struct{ inputError }
+
+func (e conflictError) Is(target error) bool {
+	return target == ErrSameAccount || e.inputError.Is(target)
+}
+
+func conflict(format string, args ...any) error {
+	return conflictError{inputError(fmt.Sprintf(format, args...))}
 }
 
 // Input is what an administrator sets. In Update, nil leaves a value as it is.
@@ -30,6 +49,9 @@ type Input struct {
 	// APIKey is the key, or $SECRET/NAME.
 	APIKey *string
 	Config map[string]string
+	// AnotherAccount confirms, in Create, that the connector reads another account
+	// than those of the vendor that exist. It is needed if no setting tells.
+	AnotherAccount bool
 }
 
 // List returns all connectors.
@@ -64,6 +86,9 @@ func Create(db *gorm.DB, vendor string, in Input) (*models.VendorConnector, erro
 		return nil, err
 	}
 	return c, db.Transaction(func(tx *gorm.DB) error {
+		if err := v.onlyOne(tx, c, in.AnotherAccount); err != nil {
+			return err
+		}
 		if err := tx.Create(c).Error; err != nil {
 			return err
 		}
@@ -79,13 +104,26 @@ func Update(db *gorm.DB, id uint, in Input) (before, after *models.VendorConnect
 		if !ok {
 			return invalid("there is no connector for this vendor")
 		}
+		was := v.accountID(c)
 		if err := v.apply(c, in); err != nil {
 			return err
+		}
+		if is := v.accountID(c); is != was || is == "" && in.APIKey != nil {
+			if err := v.onlyOne(tx, c, true); err != nil {
+				return err
+			}
+		}
+		if v.accountID(c) != was {
+			// The days that would be read again are new ones for this account. What the
+			// other one had stays until then, and none of them is left out.
+			if before := v.Corrected(dayOf(time.Now())).AddDate(0, 0, -1); c.ImportedThrough != nil && before.Before(dayOf(*c.ImportedThrough)) {
+				c.ImportedThrough = &before
+			}
 		}
 		if in.APIKey != nil || in.Config != nil {
 			c.LastRunAt, c.LastError = nil, ""
 		}
-		if err := tx.Model(c).Select("name", "api_key_encrypted", "config", "last_run_at", "last_error").Updates(c).Error; err != nil {
+		if err := tx.Model(c).Select("name", "api_key_encrypted", "config", "last_run_at", "last_error", "imported_through").Updates(c).Error; err != nil {
 			return err
 		}
 		return c.SyncSecretReferences(tx)
@@ -203,6 +241,106 @@ func (v Vendor) apply(c *models.VendorConnector, in Input) error {
 		}
 	}
 	return nil
+}
+
+// accountID is the vendor's account that a connector reads, "" if no setting tells.
+func (v Vendor) accountID(c *models.VendorConnector) string {
+	for _, f := range v.Config {
+		if f.Account {
+			id, _ := c.Config[f.Key].(string)
+			return strings.ToLower(id)
+		}
+	}
+	return ""
+}
+
+// onlyOne refuses a connector for an account that another one reads, paused or not.
+// If no setting tells the account, it refuses another's key, and any second connector
+// without a confirmation. tx must go on to store c.
+func (v Vendor) onlyOne(tx *gorm.DB, c *models.VendorConnector, confirmed bool) error {
+	// SQLite has one writer at a time anyway.
+	if tx.Dialector.Name() == "postgres" {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "vendor-connectors:"+v.ID).Error; err != nil {
+			return err
+		}
+	}
+	others, err := List(tx.Where("vendor = ? AND id <> ?", v.ID, c.ID))
+	if err != nil {
+		return err
+	}
+	if account := v.accountID(c); account != "" {
+		for _, o := range others {
+			if v.accountID(&o) == account {
+				return conflict("%q already reads this account. To use another key, change the key of that connector", o.Name)
+			}
+		}
+		return nil
+	}
+	same := sameKey(tx, c)
+	for _, o := range others {
+		if same(&o) {
+			return conflict("%q already has this key. Two connectors for one account would count its use and cost twice", o.Name)
+		}
+	}
+	if len(others) > 0 && !confirmed {
+		return conflict("%q is already a connector for this vendor. To use another key, change the key of that connector. If this is another account of the vendor, confirm it with another_account", others[0].Name)
+	}
+	return nil
+}
+
+// sameKey returns what tells whether a connector has the key of c. Keys are compared
+// by their values, also of secrets.
+func sameKey(tx *gorm.DB, c *models.VendorConnector) func(o *models.VendorConnector) bool {
+	read := func(c *models.VendorConnector) (ref, key string) {
+		ref, err := c.APIKey()
+		if err != nil {
+			return "", ""
+		}
+		key = ref
+		if name, ok := strings.CutPrefix(ref, secrets.SecretRefPrefix); ok {
+			s, err := secrets.GetSecretByVarName(tx, name, false)
+			if err != nil {
+				return ref, ""
+			}
+			key = s.Value
+		} else {
+			key = secrets.ResolveRef(ref)
+		}
+		if secrets.CheckCredential(key) != nil {
+			return ref, ""
+		}
+		return ref, strings.TrimSpace(key)
+	}
+	ref, key := read(c)
+	return func(o *models.VendorConnector) bool {
+		oRef, oKey := read(o)
+		return ref != "" && ref == oRef || key != "" && key == oKey
+	}
+}
+
+// SameAccount returns connectors that read the same account of a vendor, as far as
+// their settings tell. What they import counts more than once.
+func SameAccount(connectors []models.VendorConnector) [][]models.VendorConnector {
+	type account struct{ vendor, id string }
+	by, order := map[account][]models.VendorConnector{}, []account{}
+	for _, c := range connectors {
+		v, _ := vendorByID(c.Vendor)
+		a := account{c.Vendor, v.accountID(&c)}
+		if a.id == "" {
+			continue
+		}
+		if by[a] == nil {
+			order = append(order, a)
+		}
+		by[a] = append(by[a], c)
+	}
+	var out [][]models.VendorConnector
+	for _, a := range order {
+		if len(by[a]) > 1 {
+			out = append(out, by[a])
+		}
+	}
+	return out
 }
 
 func (v Vendor) settings() string {

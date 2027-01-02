@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Dialog,
@@ -25,6 +26,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import Section from "../components/common/Section";
+import DuplicateConnectors from "../components/vendorusage/DuplicateConnectors";
 import SeatPrices from "../components/vendorusage/SeatPrices";
 import VendorIdentities from "../components/vendorusage/VendorIdentities";
 import { usePermissions } from "../context/PermissionsContext";
@@ -56,7 +58,7 @@ const VendorNotes = ({ vendor }) => (
 
 // ConnectorDialog adds a connector (connector.id unset) or edits one. The key is
 // never shown: empty keeps it.
-const ConnectorDialog = ({ connector, vendors, onClose, onSaved }) => {
+const ConnectorDialog = ({ connector, vendors, connectors, onClose, onSaved }) => {
   const isNew = !connector.id;
   const [vendorID, setVendorID] = useState(connector.vendor || vendors[0]?.id || "");
   const [name, setName] = useState(connector.name || "");
@@ -66,13 +68,21 @@ const ConnectorDialog = ({ connector, vendors, onClose, onSaved }) => {
   const [busy, setBusy] = useState(false);
   const vendor = vendors.find((v) => v.id === vendorID);
   const fields = vendor?.config || [];
+  // No setting of these vendors says which account a key is for.
+  const existing = isNew && !fields.some((f) => f.account) ? connectors.filter((c) => c.vendor === vendorID) : [];
+  const [another, setAnother] = useState(false);
 
   const save = async () => {
     if (!name.trim() || (isNew && !apiKey.trim())) {
       setError(isNew ? "Enter a name and a key." : "Enter a name.");
       return;
     }
+    if (existing.length > 0 && !another) {
+      setError("There is a connector for this vendor already. To use another key, edit that one. Otherwise, confirm that this is another account.");
+      return;
+    }
     const input = { name: name.trim() };
+    if (existing.length > 0) input.another_account = true;
     if (apiKey.trim()) input.api_key = apiKey.trim();
     const settings = Object.fromEntries(fields.map((f) => [f.key, (config[f.key] || "").trim()]));
     if (fields.some((f) => settings[f.key] !== (connector.config?.[f.key] || ""))) input.config = settings;
@@ -101,6 +111,7 @@ const ConnectorDialog = ({ connector, vendors, onClose, onSaved }) => {
             disabled={!isNew}
             onChange={(e) => {
               setVendorID(e.target.value);
+              setAnother(false);
               setConfig({});
             }}
           >
@@ -110,6 +121,16 @@ const ConnectorDialog = ({ connector, vendors, onClose, onSaved }) => {
               </MenuItem>
             ))}
           </TextField>
+          {existing.length > 0 && (
+            <Alert severity="warning">
+              {`There is a connector for ${vendor.name} already: ${existing.map((c) => c.name).join(", ")}. To use another key, edit that one. Two connectors for the same account count its use and costs twice.`}
+              <FormControlLabel
+                sx={{ display: "flex" }}
+                control={<Checkbox checked={another} onChange={(e) => setAnother(e.target.checked)} />}
+                label="This is another account"
+              />
+            </Alert>
+          )}
           <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} />
           <TextField
             type="password"
@@ -178,6 +199,7 @@ const VendorUsage = () => {
   const canExecute = can(P.VENDOR_USAGE_EXECUTE);
   const [connectors, setConnectors] = useState(null);
   const [vendors, setVendors] = useState([]);
+  const [duplicates, setDuplicates] = useState([]);
   const [editing, setEditing] = useState(null);
   const [removing, setRemoving] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -189,6 +211,7 @@ const VendorUsage = () => {
       const res = await listVendorConnectors();
       setConnectors(res.connectors);
       setVendors(res.vendors);
+      setDuplicates(res.duplicates);
       setError("");
     } catch (err) {
       setError(errorDetail(err, "The connectors could not be loaded."));
@@ -262,6 +285,7 @@ const VendorUsage = () => {
               {result.text}
             </Alert>
           )}
+          <DuplicateConnectors duplicates={duplicates} />
           {!connectors && !error && <CircularProgress size={24} />}
           {connectors && (
             <Section title="Connectors">
@@ -358,6 +382,7 @@ const VendorUsage = () => {
         <ConnectorDialog
           connector={editing}
           vendors={vendors}
+          connectors={connectors || []}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
