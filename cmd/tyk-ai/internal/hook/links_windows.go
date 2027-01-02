@@ -8,14 +8,15 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/links"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/toolrule"
 )
 
 // follow returns where a path that exists leads to, as Windows names the file:
 // without symbolic links, junctions, drives of subst and short names, of which
-// filepath.EvalSymlinks leaves some in the path. A path that names a share is
-// not even looked at, since that signs in to its server. One that leads to a
-// share through a link or a mapped drive is, and is then not known.
+// filepath.EvalSymlinks leaves some in the path. Opening a file of a share signs
+// in to its server, so a path that names one, or a link to one, is not opened,
+// and is not known. A mapped drive is opened, and is then not known.
 func follow(path string) (string, error) {
 	if toolrule.PlaceOnWindows(path) != toolrule.OnDrive {
 		return "", errors.New("not on a drive")
@@ -37,9 +38,17 @@ func follow(path string) (string, error) {
 	return finalPath(at)
 }
 
+// lstat looks at path itself, and follows only the links above it.
+func lstat(path string) error {
+	_, err := links.Lstat(path)
+	return err
+}
+
+// finalPath fails with os.ErrNotExist only if a part of path does not exist.
 func finalPath(path string) (string, error) {
-	if len(path) >= windows.MAX_PATH-12 && !strings.HasPrefix(path, `\\`) {
-		path = `\\?\` + path
+	path, err := links.Follow(path)
+	if err != nil {
+		return "", err
 	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -57,7 +66,7 @@ func finalPath(path string) (string, error) {
 		// Not with %w: the file is there, only its name is not known.
 		return "", fmt.Errorf("no final path: %v", err)
 	}
-	final, ok := strings.CutPrefix(windows.UTF16ToString(buf[:n]), `\\?\`)
+	final, ok := strings.CutPrefix(windows.UTF16ToString(buf[:n]), links.Literal)
 	if !ok || len(filepath.VolumeName(final)) != 2 {
 		return "", errors.New("it does not lead to a drive")
 	}

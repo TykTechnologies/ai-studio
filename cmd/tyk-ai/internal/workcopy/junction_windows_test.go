@@ -5,12 +5,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/links"
 	"github.com/TykTechnologies/midsommar/v2/pkg/vcsref"
 )
 
@@ -65,7 +67,7 @@ func TestDetect_ThroughJunction(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Command("cmd", "/c", "rmdir", at("tree")).Run() })
 	assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, detected(t, at("links/loop/x")))
 	_, err := withoutLinks(at("links/loop/x"))
-	assert.ErrorIs(t, err, errLinks)
+	assert.ErrorIs(t, err, links.ErrLink)
 	_, ok := follow(dir, "links/loop/x")
 	assert.False(t, ok)
 }
@@ -108,10 +110,52 @@ func TestRealPath_Share(t *testing.T) {
 	}
 	for _, path := range []string{link, filepath.Join(link, "src")} {
 		_, err := realPath(path)
-		assert.ErrorIs(t, err, errOffDrive, "refused by its name alone")
+		assert.ErrorIs(t, err, links.ErrOffDrive, "refused by its name alone")
 		_, ok := follow(filepath.Dir(link), path)
 		assert.False(t, ok)
 		assert.Equal(t, vcsref.Reference{Type: vcsref.TypeUnknown}, detected(t, path))
+	}
+}
+
+// A file or folder of the repository that is a link to a share is not opened.
+func TestDetect_LinkToShare(t *testing.T) {
+	const config = "[remote \"origin\"]\nurl = https://git.example.com/acme/shop\n"
+	out := files(t, map[string]string{
+		"git/HEAD": hash, "git/config": config, "hg/hgrc": "[paths]\ndefault = https://git.example.com/acme/shop\n", "hg/dirstate": "aaaaaaaaaaaaaaaaaaaa", "svn/wc.db": "x",
+	})
+	// This computer's own share of the drive, which an administrator can open.
+	share := `\\localhost\` + strings.Replace(out, ":", "$", 1)
+	if _, err := os.Stat(filepath.Join(share, "git", "HEAD")); err != nil {
+		t.Log("NOT CHECKED: that a share which can be opened is not: ", err)
+	}
+	unknown := vcsref.Reference{Type: vcsref.TypeUnknown}
+	for name, c := range map[string]struct {
+		files    map[string]string
+		path, to string
+		want     vcsref.Reference
+	}{
+		"git's folder":       {nil, ".git", "git", unknown},
+		"git's settings":     {map[string]string{".git/HEAD": hash}, ".git/config", "git/config", vcsref.Reference{Type: "git", Revision: hash}},
+		"git's state":        {map[string]string{".git/config": ""}, ".git/HEAD", "git/HEAD", unknown},
+		"git's file":         {map[string]string{".git": "gitdir: link"}, "link", "git", unknown},
+		"Mercurial's folder": {nil, ".hg", "hg", unknown},
+		"Jujutsu's folder":   {nil, ".jj", "git", unknown},
+		"Subversion's":       {nil, ".svn", "svn", unknown},
+		"a database":         {map[string]string{".svn/entries": ""}, ".svn/wc.db", "svn/wc.db", vcsref.Reference{Type: "svn"}},
+	} {
+		dir := files(t, c.files)
+		link := filepath.Join(dir, filepath.FromSlash(c.path))
+		if err := os.Symlink(filepath.Join(share, filepath.FromSlash(c.to)), link); err != nil {
+			t.Skip("NOT CHECKED: no links here: ", err)
+		}
+		t.Cleanup(func() { _ = os.Remove(link) }) // before its folder
+		assert.Equal(t, c.want, detected(t, dir), name)
+		_, err := open(link)
+		assert.ErrorIs(t, err, links.ErrOffDrive, name)
+		_, err = openState(filepath.Dir(link), filepath.Base(link))
+		assert.ErrorIs(t, err, links.ErrOffDrive, name)
+		assert.False(t, isDir(link), name)
+		assert.False(t, isLocal(filepath.Dir(link)), name)
 	}
 }
 
@@ -137,7 +181,7 @@ func TestFollow_Unchecked(t *testing.T) {
 	}
 
 	_, err := realPath(`\\server.invalid\share\shop`)
-	assert.ErrorIs(t, err, errOffDrive)
+	assert.ErrorIs(t, err, links.ErrOffDrive)
 }
 
 // A repository on a disk that is mounted in a folder keeps its address.

@@ -114,7 +114,12 @@ func isHash(v string) bool {
 var errFile = errors.New("not a file that can be read")
 
 // open opens a regular file. A pipe or a device could keep the reader waiting.
+// On Windows, no link to a share is opened either.
 func open(path string) (*os.File, error) {
+	path, err := withoutLinks(path)
+	if err != nil {
+		return nil, err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -160,6 +165,9 @@ func readLine(path string) (string, error) {
 // gone by then (realPath, follow), and filepath.EvalSymlinks fails for others.
 func openState(dir, name string) (*os.File, error) {
 	path := filepath.Join(dir, filepath.FromSlash(name))
+	if _, err := withoutLinks(path); err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
@@ -187,6 +195,10 @@ func readState(dir, name string) (string, error) {
 }
 
 func isDir(path string) bool {
+	path, err := withoutLinks(path)
+	if err != nil {
+		return false
+	}
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
 }
