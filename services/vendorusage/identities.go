@@ -341,7 +341,7 @@ func ImportAccounts(db *gorm.DB, vendor string, file io.Reader) (*ImportResult, 
 			}
 			user, err := people.one(l.email)
 			if err != nil {
-				refuse(strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+				refuse(err.Error())
 				continue
 			}
 			users[id] = user

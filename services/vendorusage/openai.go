@@ -70,7 +70,7 @@ var openAIPlatform = Vendor{
 var chatGPT = Vendor{
 	ID: "chatgpt", Name: "OpenAI ChatGPT workspace (Codex)", SeatPrice: true,
 	Config: []Field{{
-		Key: workspaceField, Label: "Workspace ID", Help: "The ID of the ChatGPT workspace, from its admin settings.",
+		Key: workspaceField, Account: true, Label: "Workspace ID", Help: "The ID of the ChatGPT workspace, from its admin settings.",
 		Pattern: regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{2,63}\z`),
 	}},
 	KeyHelp: "An Admin key of the ChatGPT workspace, made under Credentials in its Admin Console, with the permission to read the Enterprise analytics API. A key of the OpenAI API Platform does not work.",

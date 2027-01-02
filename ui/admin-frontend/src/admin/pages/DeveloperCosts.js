@@ -3,6 +3,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import DataTable from "../components/common/DataTable";
 import DateRangePicker from "../components/common/DateRangePicker";
 import Section from "../components/common/Section";
+import DuplicateConnectors from "../components/vendorusage/DuplicateConnectors";
 import RequirePermission from "../components/rbac/RequirePermission";
 import { P } from "../rbac/permissions";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
@@ -235,6 +236,7 @@ const DeveloperCostsReport = () => {
       <ContentBox>
         <Stack spacing={2}>
           {error && <Alert severity="error">{apiError(error, "Could not load the costs.")}</Alert>}
+          <DuplicateConnectors duplicates={report?.duplicates} />
           {counting && <Alert severity="info">{counting}</Alert>}
           {report && (
             <Section title="All costs">

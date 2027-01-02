@@ -69,6 +69,9 @@ type Vendor struct {
 	// Fetch reads a day. It sets everything of a row but the connector, the
 	// vendor and the day.
 	Fetch func(ctx context.Context, a *Account, day time.Time) ([]models.VendorUsageDay, error)
+	// Keep returns what is stored for a day that is read again, from what is stored
+	// now and what Fetch returned. Without it, that is what Fetch returned.
+	Keep func(stored, fetched []models.VendorUsageDay) []models.VendorUsageDay
 	// Test makes the smallest requests that tell whether Fetch would work.
 	Test func(ctx context.Context, a *Account, day time.Time) error
 }
@@ -80,7 +83,11 @@ type Field struct {
 	Label string `json:"label"`
 	Help  string `json:"help"`
 	// Switch is a setting that is "on" or left out. All others are required.
-	Switch  bool           `json:"switch"`
+	Switch bool `json:"switch"`
+	// Account is a setting that says which account of the vendor is read. Two
+	// connectors with the same one would count everything twice. Upper and lower case
+	// are the same.
+	Account bool           `json:"account"`
 	Pattern *regexp.Regexp `json:"-"`
 }
 

@@ -5,10 +5,10 @@ import apiClient from "../utils/apiClient";
 
 const path = (id, action) => `/vendor-connectors/${id}${action ? `/${action}` : ""}`;
 
-/** The connectors, and the vendors that one can be made for: { connectors, vendors }. */
+/** The connectors, and the vendors that one can be made for: { connectors, vendors, duplicates }. */
 export const listVendorConnectors = async () => {
   const { data } = await apiClient.get("/vendor-connectors");
-  return { connectors: data?.data || [], vendors: data?.vendors || [] };
+  return { connectors: data?.data || [], vendors: data?.vendors || [], duplicates: data?.duplicates || [] };
 };
 
 export const createVendorConnector = async (input) => (await apiClient.post("/vendor-connectors", input)).data?.data;

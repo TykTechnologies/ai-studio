@@ -178,6 +178,18 @@ func TestVendorSeatPrices(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { call("PUT", path, input(change), http.StatusBadRequest, nil) })
 	}
+	for want, change := range map[string]gin.H{
+		"the number of seats has to be 0 to 1000000":                          {"seats": 2_000_000},
+		"the currency has to be a code of three capital letters, such as USD": {"currency": "usd"},
+		"the seats of this vendor have no price here":                         {"vendor": "a"},
+		"the day is out of range":                                             {"valid_from": "0001-01-01"},
+		"the price is out of range":                                           {"price": 1e6, "seats": 1_000_000},
+	} {
+		var out ErrorResponse
+		call("PUT", path, input(change), http.StatusBadRequest, &out)
+		require.Len(t, out.Errors, 1)
+		assert.Equal(t, want, out.Errors[0].Detail)
+	}
 	call("PUT", path, input(nil), http.StatusNoContent, nil)
 	call("PUT", path, input(gin.H{"seats": 12}), http.StatusNoContent, nil)
 	call("PUT", path, input(gin.H{"valid_from": "2026-12-15", "seats": 0}), http.StatusNoContent, nil)
