@@ -18,7 +18,7 @@ The section `tool_rules` of a [coding agent policy](./CodingAgentPolicies.md): r
 
 ## Rules
 
-- **Deny beats ask, ask beats allow.** A deny or ask rule counts if it matches any part of a call. An allow rule needs every part, and a command line that is understood in full.
+- **Deny beats ask, ask beats allow.** A deny or ask rule counts if it matches any part of a call. An allow rule needs every part, and a command line that is understood in full. Codex takes an allow for a failed hook, so the hook only records it there and gives no answer (`Answer` in `answer.go`).
 - **What can't be decided is a gap, never a silent pass.** The work for one call has a limit (`maxWork`); reaching it is a gap too. A gap blocks only with an enforced deny rule that has `on_unavailable: deny`.
 - **Bundles** (`GET /x/{agentType}/tool-rules/bundle`) are signed with Ed25519 and valid for 7 days. Without an assigned policy the bundle has no rules; every doubt is an error, on which a client keeps what it has. A bundle names all public keys, also the next one, so that clients know it before it signs.
 - **The hook decides without network or keychain,** within 1 second of its start (`Budget`). If that runs out before the call is read, nothing is recorded, and the call is blocked only if the seed has a rule with `on_unavailable: deny`, whatever that rule is about. Exit code 2 always denies, so nothing else may end with it. A failure is another exit code, which blocks the call only if the settings say so, and they do if a rule has `on_unavailable: deny`.

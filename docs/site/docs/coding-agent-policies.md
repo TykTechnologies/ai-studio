@@ -565,7 +565,7 @@ Agents differ in what they can lock. This table is for a locked section in the m
 | `models.default` | Default only | Default only | Default only |
 | `mcp` | Allowed and denied servers | Allowed servers | Allowed and denied servers, by name only |
 | `permissions` | Yes | Ask about or deny commands, deny reading files | Ask or deny, commands by their text; file rules only for OpenCode's read and edit tools |
-| `tool_rules` | Yes, on [machines set up for them](./coding-agent-tool-rules-machines.md) | The same, but lock the `sandbox` section too. A rule that asks denies the call | None |
+| `tool_rules` | Yes, on [machines set up for them](./coding-agent-tool-rules-machines.md) | The same, but lock the `sandbox` section too. A rule that asks denies the call, and an allow rule [changes nothing](./coding-agent-tool-rules-machines.md#what-the-developer-sees) | None |
 | `hooks` | Yes | Yes | None |
 | `client_version` | Yes | None | None |
 | `telemetry` | Yes; with the gateway sign-in only in served settings | Yes | None |
